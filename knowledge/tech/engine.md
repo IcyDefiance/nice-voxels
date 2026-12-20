@@ -6,7 +6,7 @@ tags: [bevy, engine, architecture]
 resource: https://bevyengine.org
 generated:
   by: claude-code/claude-opus-5-5
-  at: "2026-12-20T18:51:40Z"
+  at: "2026-12-20T23:25:34Z"
 ---
 
 # Engine
@@ -36,4 +36,4 @@ The scaffold comes from the Bevy New 2D template, with its 2D demo removed. `src
 
 # Current state
 
-Entering `Screen::Gameplay` spawns nothing yet. The voxel world goes there.
+Entering `Screen::Gameplay` spawns nothing yet. The voxel world goes there. Voxel storage and meshing live in the separate `nice-voxels-world` crate, which the game doesn't use yet; see [Voxel storage and meshing](/tech/voxel-storage.md).

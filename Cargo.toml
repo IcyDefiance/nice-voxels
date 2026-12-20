@@ -4,6 +4,9 @@ authors = ["Icy Defiance <icydefiance@gmail.com>"]
 version = "0.1.0"
 edition = "2024"
 
+[workspace]
+members = ["crates/world"]
+
 [dependencies]
 # Use only the features we need to improve compile time and size
 bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui", "audio"] }
