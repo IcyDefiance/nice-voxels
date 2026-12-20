@@ -197,9 +197,10 @@ jobs:
 
       - name: Install Rust toolchain
         if: ${{ env.is_platform_enabled == 'true' }}
-        uses: dtolnay/rust-toolchain@nightly
-        with:
-          targets: ${{ matrix.targets }}
+        # Installs the toolchain pinned in rust-toolchain.toml, plus this platform's targets.
+        run: |
+          rustup toolchain install
+          rustup target add ${{ matrix.targets }}
 
       - name: Restore Rust cache
         if: ${{ env.is_platform_enabled == 'true' && github.event_name == 'push' }}

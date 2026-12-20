@@ -1,0 +1,15 @@
+# The one place this project's Rust version is set. The Nix dev shell, rustup and CI all read it.
+#
+# Keep `channel` in step with the nightly `bevy_lint` needs, or the Bevy lints job in CI breaks:
+# <https://github.com/TheBevyFlock/bevy_cli/blob/main/rust-toolchain.toml>
+[toolchain]
+channel = "nightly-2026-05-28"
+components = [
+    "rustfmt",
+    "clippy",
+    "rust-src",
+    "rust-analyzer",
+    # Faster debug builds with `-Zcodegen-backend=cranelift`; CI's test job uses it.
+    "rustc-codegen-cranelift-preview",
+]
+profile = "minimal"
