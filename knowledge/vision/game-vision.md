@@ -1,0 +1,32 @@
+---
+type: Design Vision
+title: "Game vision"
+description: "Nice Voxels is a voxel-based automation game that pairs GregTech: New Horizons-style depth with Satisfactory-style polish."
+tags: [vision, design]
+status: draft
+generated:
+  by: claude-code/claude-opus-5-5
+  at: "2026-12-20T18:51:40Z"
+---
+
+# Summary
+
+Nice Voxels is a voxel-based automation game. The player builds factories in a 3D voxel world.
+
+# Inspirations
+
+| Game | What to take from it |
+| --- | --- |
+| GregTech: New Horizons (Minecraft modpack) | Long, deep progression: many tiers of machines and materials, with complex production chains. |
+| Satisfactory | A "fancier" feel: polished visuals and a satisfying factory-building experience. |
+
+The intent is "kinda-sorta" like GregTech: New Horizons rather than a copy of it. Nice Voxels is an original game, and these are reference points for depth and polish, not content to recreate.
+
+# Open questions
+
+Nothing beyond the points above has been decided yet. Still open:
+
+* Progression structure: how many tiers there are, and what gates each one.
+* World: generation, scale, and whether the world is fully editable voxels.
+* Logistics: belts, pipes, power and how they look in a voxel world.
+* Single player, multiplayer, or both.

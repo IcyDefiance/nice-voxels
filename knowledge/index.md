@@ -1,0 +1,19 @@
+---
+okf_version: "0.3"
+title: "Nice Voxels knowledge"
+description: "Design intent, decisions and technical setup for Nice Voxels, a voxel-based automation game; read this before changing the game's direction or its tooling."
+---
+
+# Vision
+
+* [Game vision](/vision/game-vision.md) - What Nice Voxels is meant to be: a voxel automation game with deep progression and polished factory building.
+
+# Decisions
+
+* [Native desktop only](/decisions/native-only.md) - The game targets Linux, Windows and macOS; web (wasm) builds were dropped.
+* [Pinned Rust toolchain](/decisions/pinned-toolchain.md) - One nightly, set in rust-toolchain.toml, used by the dev shell and CI alike.
+
+# Tech
+
+* [Engine](/tech/engine.md) - Bevy 0.20 with only the 3D, UI and audio features, and how the app is structured.
+* [Development environment](/tech/dev-environment.md) - The Nix flake dev shell: Rust, runtime libraries and the GitHub CLI.
