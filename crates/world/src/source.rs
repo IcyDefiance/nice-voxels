@@ -231,9 +231,9 @@ mod tests {
                 let y = (y >> level).div_euclid(CHUNK_SIZE as i32);
                 for dy in -1..=1 {
                     let pos = IVec3::new(x, y + dy, z);
-                    for face in 0..6 {
+                    for (face, d) in FACES.into_iter().enumerate() {
                         steps[0] += check_border(&source, level, pos, face, 0);
-                        let near = pos + FACES[face];
+                        let near = pos + d;
                         let two = IVec3::splat(2);
                         if near.div_euclid(two) != pos.div_euclid(two) {
                             steps[1] += check_border(&source, level, pos, face, 1);

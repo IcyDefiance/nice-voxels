@@ -10,8 +10,12 @@ mod dev_tools;
 mod menus;
 mod screens;
 mod theme;
+mod voxel_world;
 
-use bevy::prelude::*;
+use bevy::{
+    app::{TaskPoolOptions, TaskPoolPlugin, TaskPoolThreadAssignmentPolicy},
+    prelude::*,
+};
 
 fn main() -> AppExit {
     App::new().add_plugins(AppPlugin).run()
@@ -22,16 +26,29 @@ pub struct AppPlugin;
 impl Plugin for AppPlugin {
     fn build(&self, app: &mut App) {
         // Add Bevy plugins.
-        app.add_plugins(
-            DefaultPlugins.set(WindowPlugin {
+        let plugins = DefaultPlugins
+            .set(WindowPlugin {
                 primary_window: Window {
                     title: "Nice Voxels".to_string(),
                     ..default()
                 }
                 .into(),
                 ..default()
-            }),
-        );
+            })
+            .set(task_pools());
+        #[cfg(feature = "benchmark")]
+        let plugins = if voxel_world::benchmark::requested() {
+            plugins
+                .set(WindowPlugin {
+                    primary_window: None,
+                    exit_condition: bevy::window::ExitCondition::DontExit,
+                    ..default()
+                })
+                .disable::<bevy::winit::WinitPlugin>()
+        } else {
+            plugins
+        };
+        app.add_plugins(plugins);
 
         // Add other plugins.
         app.add_plugins((
@@ -42,7 +59,12 @@ impl Plugin for AppPlugin {
             menus::plugin,
             screens::plugin,
             theme::plugin,
+            voxel_world::plugin,
         ));
+        #[cfg(feature = "benchmark")]
+        if voxel_world::benchmark::requested() {
+            app.add_plugins(voxel_world::benchmark::plugin);
+        }
 
         // Order new `AppSystems` variants by adding them here:
         app.configure_sets(
@@ -61,6 +83,23 @@ impl Plugin for AppPlugin {
 
         // Spawn the main camera.
         app.add_systems(Startup, spawn_camera.spawn());
+    }
+}
+
+/// Gives half the CPU's threads to background work such as loading chunks. Bevy's default is at most
+/// four.
+fn task_pools() -> TaskPoolPlugin {
+    TaskPoolPlugin {
+        task_pool_options: TaskPoolOptions {
+            async_compute: TaskPoolThreadAssignmentPolicy {
+                min_threads: 1,
+                max_threads: usize::MAX,
+                percent: 0.5,
+                on_thread_spawn: None,
+                on_thread_destroy: None,
+            },
+            ..default()
+        },
     }
 }
 
