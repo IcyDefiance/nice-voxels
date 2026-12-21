@@ -6,11 +6,17 @@
 
 pub mod chunk;
 pub mod lod;
+pub mod lod_tree;
 pub mod mesh;
 mod packed;
+pub mod source;
+pub mod terrain;
 pub mod world;
 
 pub use chunk::{AIR, CHUNK_AREA, CHUNK_SIZE, CHUNK_VOLUME, Chunk, Voxel, index};
 pub use lod::downsample;
+pub use lod_tree::{Change, LodSettings, LodTree, Node};
 pub use mesh::{ChunkMesher, Quad, has_no_faces};
+pub use source::{ChunkSource, FaceMask, border_masks};
+pub use terrain::Terrain;
 pub use world::{BLOCK, ChunkPos, Dirty, VoxelPos, World, split};
