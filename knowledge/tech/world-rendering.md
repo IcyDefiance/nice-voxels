@@ -6,7 +6,7 @@ tags: [rendering, voxels, lod, streaming, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/src/voxel_world
 generated:
   by: claude-code/claude-opus-5-5
-  at: "2026-12-21T03:21:37Z"
+  at: "2026-12-21T03:35:53Z"
 ---
 
 # Summary
@@ -72,26 +72,36 @@ The last two rows can't keep up at 200 m/s: thousands of chunks are still waitin
 
 ## RTX 5090 at 2560×1440
 
-**Provisional.** A game was keeping this GPU at over 90% load, so these are slower than it can really do.
+Nothing else was using the GPU. "GPU time" adds up the render passes; the rest of the frame is CPU work and waiting.
 
-| View | Load | Frame, standing still (median / 99%) | GPU time in passes |
-| --- | ---: | ---: | ---: |
-| 512 m | 0.4 s | 2.1 / 5.2 ms | 1.7 ms |
-| 16.4 km, 300 m relief | 0.7 s | 2.5 / 5.8 ms | not noted |
+| View | Load | Frame, standing still (median / 99%) | GPU time | Frame, flying at 200 m/s (median / 99% / worst) |
+| --- | ---: | ---: | ---: | ---: |
+| 512 m | 0.25 s | 1.2 / 2.1 ms | 0.67 ms | 1.5 / 2.9 / 3.8 ms |
+| 1 km | 0.33 s | 1.0 / 1.7 ms | 0.63 ms | 1.5 / 2.8 / 4.7 ms |
+| 2 km | 0.36 s | 1.1 / 1.9 ms | 0.70 ms | 1.5 / 2.8 / 4.7 ms |
+| 4.1 km | 0.39 s | 1.1 / 1.9 ms | 0.75 ms | 1.5 / 2.8 / 6.3 ms |
+| 8.2 km | 0.44 s | 1.1 / 1.9 ms | 0.79 ms | 1.6 / 2.9 / 3.9 ms |
+| 16.4 km | 0.47 s | 1.2 / 2.1 ms | 0.75 ms | 1.6 / 2.9 / 4.1 ms |
+| 16.4 km, 300 m relief | 0.59 s | 1.3 / 2.2 ms | 0.92 ms | 1.7 / 3.4 / 6.1 ms |
+| 16.4 km, no shadows | 0.46 s | 0.8 / 1.4 ms | 0.48 ms | 1.3 / 2.5 / 3.7 ms |
+| 16.4 km, full detail to 256 m | 1.5 s | 1.8 / 2.7 ms | 1.27 ms | 2.2 / 4.2 / 6.9 ms |
+| 16.4 km, full detail to 512 m | 5.3 s | 3.7 / 4.8 ms | 2.77 ms | 7.9 / 11.7 / 15.6 ms |
 
-The slowest single frame in flight was about 40 ms. Not yet known: how much of that is the game's own doing.
+* Meshes, quads and mesh buffers match the Radeon table. All programs' GPU memory together grew by about 1.2 to 1.5 GiB for the 128 m rows, 2.5 GiB at 256 m and 7.2 GiB at 512 m.
+* The slowest frame while flying at 50 m/s was 3 to 8 ms, apart from a single 17 ms frame at 4.1 km and 11 ms at 512 m of full detail.
+* Loading kept up at 200 m/s in every row.
 
 # What the numbers say
 
 * **Distance is cheap.** Going from 512 m to 16.4 km covers 1,024 times the area for less than twice the quads.
 * **The full-detail radius is what costs.** Doubling it takes about 3.5 times the quads and memory.
 * **Pixels matter more than quads on a slow GPU.** At 16.4 km, a quarter of the pixels (960×540) took the main pass from about 19 ms to 10 ms. At that size, going from 512 m to 16.4 km added only about 2 ms to it, for almost twice the quads. The table shows a bigger rise at 1080p (12 ms for the whole frame), but an earlier pair of runs showed 4 ms, so part of it is variation between runs. Packing quads wouldn't help with the pixel part.
-* **Shadows are the most expensive single feature,** at nearly half the frame on the Radeon.
-* **Bevy's default mesh buffer sizes are best.** Fixed 8, 32 and 128 MiB buffers avoid a copy when buffers grow (about 15 ms on the 5090), but made every frame slower or used much more memory.
+* **Shadows are the most expensive single feature,** at nearly half the frame on the Radeon and a third on the RTX 5090.
+* **Bevy's default mesh buffer sizes are best.** Fixed 8, 32 and 128 MiB buffers avoid a copy when buffers grow (about 15 ms on the 5090 while it was busy with a game), but made every frame slower or used much more memory.
 
 # Recommendation
 
-Stay with ordinary meshes, and spend the effort on editing and networking. At 16.4 km they take about 600 MiB and draw at about 26 fps on a two-unit integrated GPU. A mid-range card has very roughly 20 times its computing power, so 60 fps at 1440p looks well within reach. That's an estimate, not a measurement.
+Stay with ordinary meshes, and spend the effort on editing and networking. At 16.4 km they take about 600 MiB and draw at about 26 fps on a two-unit integrated GPU, and in about 1.2 ms on an RTX 5090. A mid-range card has very roughly 20 times the computing power of the integrated one, so 60 fps at 1440p looks well within reach. That's an estimate, not a measurement.
 
 Look at packed quads (8 bytes instead of 92) again if:
 
@@ -106,6 +116,7 @@ If a slow GPU needs help before then, start with shadow distance, antialiasing a
 * **Sparkles.** Greedy meshing leaves stray pixels where quads of different sizes meet, about 70 in a 1080p frame. They are hard to see against a normal sky.
 * **Travelling far.** Positions are `f32` metres, accurate to 1–2 mm at 16 km from the origin and worse beyond. Travelling much further needs a moving origin. `transform` in `streaming.rs` is the one place chunk positions become floats.
 * **Terrain is a height map.** Chunks entirely above or below `surface_range` are never loaded. Caves and player edits must widen that range.
-* **Level changes pop.** There is no blending when a chunk changes level.
+* **Level changes pop.** There is no blending when a chunk changes level, and it's noticeable in play.
+* **The distance shimmers** when the camera moves. The likely cause, not confirmed, is that distant voxel steps are thinner than a pixel, so their light tops and dark sides flicker. Ideas to try: temporal antialiasing, softer contrast between faces with distance, or a larger full-detail radius.
 * **Distant ground looks darker,** because coarse voxels show more of their unlit sides.
 * **Shadows stop at 300 m.**
