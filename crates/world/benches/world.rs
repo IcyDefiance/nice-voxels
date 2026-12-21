@@ -3,14 +3,16 @@
 //! Run with `cargo bench -p nice-voxels-world`. Each scene is a 3×3×3 block of chunks; the
 //! benchmarks work on the centre chunk so its neighbours are real.
 
+mod scenes;
+
 use std::sync::LazyLock;
 
 use divan::{Bencher, black_box, counter::ItemsCount};
 use glam::IVec3;
 use nice_voxels_world::{
-    AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkMesher, Dirty, Scene, VoxelPos, World, downsample,
-    index, material::STONE,
+    AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkMesher, Dirty, VoxelPos, World, downsample, index,
 };
+use scenes::{Scene, material::STONE};
 
 fn main() {
     divan::main();

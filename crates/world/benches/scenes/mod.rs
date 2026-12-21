@@ -1,4 +1,4 @@
-//! Test scenes for benchmarks.
+//! Test scenes, shared by the benchmarks and `examples/report.rs`.
 //!
 //! Each scene is a function of world voxel position. A chunk at LOD level k samples it at the
 //! centre of each 2ᵏ-voxel cell, the way far terrain would be generated straight from noise.
@@ -8,12 +8,11 @@ use std::fmt;
 use fastnoise_lite::{FastNoiseLite, FractalType, NoiseType};
 use glam::IVec3;
 
-use crate::chunk::{AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, Voxel, index};
-use crate::world::{ChunkPos, World};
+use nice_voxels_world::{AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkPos, Voxel, World, index};
 
 /// Materials used by the scenes.
 pub mod material {
-    use crate::chunk::Voxel;
+    use nice_voxels_world::Voxel;
 
     pub const STONE: Voxel = 1;
     pub const DIRT: Voxel = 2;

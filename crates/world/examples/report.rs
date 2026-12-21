@@ -10,15 +10,17 @@
 //! - `--mix <scene=share,...>`: what surface chunks contain (default
 //!   `terrain=0.9,house-1m=0.05,house-carved=0.05`).
 
+#[path = "../benches/scenes/mod.rs"]
+mod scenes;
+
 use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::time::{Duration, Instant};
 
 use glam::IVec3;
-use nice_voxels_world::{
-    AIR, CHUNK_SIZE, Chunk, ChunkMesher, Dirty, Scene, World, index, material::STONE,
-};
+use nice_voxels_world::{AIR, CHUNK_SIZE, Chunk, ChunkMesher, Dirty, World, index};
 use rayon::prelude::*;
+use scenes::{Scene, material::STONE};
 
 const LEVELS: u32 = 4;
 const CHUNK_M: f64 = CHUNK_SIZE as f64 * 0.25;

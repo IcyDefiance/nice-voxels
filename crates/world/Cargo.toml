@@ -7,13 +7,13 @@ publish = false
 
 [dependencies]
 binary-greedy-meshing = "0.6.4"
-fastnoise-lite = "1.1.1"
 # Keep in step with the version Bevy uses, so our `IVec3` is the same type as Bevy's.
 glam = "0.33"
 rustc-hash = "2"
 
 [dev-dependencies]
 divan = "0.1.21"
+fastnoise-lite = "1.1.1"
 lz4_flex = "0.14.2"
 rayon = "1"
 
