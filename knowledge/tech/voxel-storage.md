@@ -7,7 +7,7 @@ status: draft
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/world
 generated:
   by: claude-code/claude-opus-5-5
-  at: "2026-12-20T23:25:34Z"
+  at: "2026-12-21T01:25:16Z"
 ---
 
 # Summary
@@ -22,6 +22,7 @@ The page is a draft because the rendering approach and LOD scheme are recommenda
 * **Uniform chunks** (all air, all stone) are a single `u16`: 16 bytes in all.
 * **Other chunks** store a palette of materials and packed indices at 1, 2, 4, 8 or 16 bits per voxel. Each 62-voxel row takes a whole number of `u64` words (about 3% spare bits), so rows unpack without straddling words. A chunk that drops back to one material collapses to uniform.
 * **The world** is a hash map from chunk position to chunk. A missing chunk is air.
+* **Positions** are `IVec3` from `glam`, the maths crate Bevy re-exports, so the crate needs no Bevy dependency. Its `glam` version must stay in step with Bevy's, or the two `IVec3`s are different types.
 
 # Meshing
 

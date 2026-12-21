@@ -3,6 +3,8 @@
 //! A chunk is a 62³ cube of voxels. 62 is the most that fits the `u64` column masks the mesher
 //! uses: 62 voxels plus one neighbour voxel at each end makes 64 bits.
 
+use crate::packed::PackedIndices;
+
 /// A voxel's material id. `0` is air.
 pub type Voxel = u16;
 
@@ -10,11 +12,11 @@ pub type Voxel = u16;
 pub const AIR: Voxel = 0;
 
 /// Voxels along one edge of a chunk.
-pub const CS: usize = 62;
+pub const CHUNK_SIZE: usize = 62;
 /// Voxels in one layer of a chunk.
-pub const CS2: usize = CS * CS;
+pub const CHUNK_AREA: usize = CHUNK_SIZE * CHUNK_SIZE;
 /// Voxels in a chunk.
-pub const CS3: usize = CS * CS * CS;
+pub const CHUNK_VOLUME: usize = CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE;
 
 /// The index of local voxel `(x, y, z)` within a chunk.
 ///
@@ -22,7 +24,7 @@ pub const CS3: usize = CS * CS * CS;
 /// one contiguous copy.
 #[inline]
 pub const fn index(x: usize, y: usize, z: usize) -> usize {
-    z + x * CS + y * CS2
+    z + x * CHUNK_SIZE + y * CHUNK_AREA
 }
 
 /// A chunk's voxels.
@@ -41,86 +43,17 @@ pub struct Paletted {
     palette: Vec<Voxel>,
     /// How many voxels use each palette entry.
     counts: Vec<u32>,
-    /// log2 of the bits per voxel: 0 to 4, so 1, 2, 4, 8 or 16 bits. Power-of-two widths mean
-    /// no index spans two words.
-    log_bits: u32,
-    /// Packed palette indices.
-    words: Vec<u64>,
+    /// Each voxel's position in `palette`.
+    indices: PackedIndices,
 }
 
 impl Paletted {
-    /// Each row of 62 voxels (one `x, y`) takes a whole number of words: `2^log_bits` of them,
-    /// leaving two voxels' worth of bits spare. Rows then unpack without straddling words.
-    fn words_for(log_bits: u32) -> usize {
-        CS2 << log_bits
-    }
-
     fn from_uniform(voxel: Voxel) -> Self {
         Self {
             palette: vec![voxel],
-            counts: vec![CS3 as u32],
-            log_bits: 0,
-            words: vec![0; Self::words_for(0)],
+            counts: vec![CHUNK_VOLUME as u32],
+            indices: PackedIndices::zeroed(1),
         }
-    }
-
-    /// The word and bit shift of voxel index `i`.
-    #[inline]
-    fn locate(&self, i: usize) -> (usize, usize) {
-        let (row, z) = (i / CS, i % CS);
-        let per_word_shift = 6 - self.log_bits;
-        let word = (row << self.log_bits) + (z >> per_word_shift);
-        let shift = (z & ((1 << per_word_shift) - 1)) << self.log_bits;
-        (word, shift)
-    }
-
-    #[inline]
-    fn get_index(&self, i: usize) -> usize {
-        let (word, shift) = self.locate(i);
-        let mask = (1u64 << (1 << self.log_bits)) - 1;
-        ((self.words[word] >> shift) & mask) as usize
-    }
-
-    #[inline]
-    fn set_index(&mut self, i: usize, p: usize) {
-        let (word, shift) = self.locate(i);
-        let mask = (1u64 << (1 << self.log_bits)) - 1;
-        let word = &mut self.words[word];
-        *word = (*word & !(mask << shift)) | ((p as u64) << shift);
-    }
-
-    /// Unpacks one row, with the bit width fixed at compile time so the loop unrolls. Returns
-    /// a mask with bit `z` set where voxel `z` is solid.
-    #[inline]
-    fn unpack_row<const LOG_BITS: u32>(&self, row: usize, out: &mut [Voxel; CS]) -> u64 {
-        debug_assert_eq!(LOG_BITS, self.log_bits);
-        let per_word = 64 >> LOG_BITS;
-        let mask = (1u64 << (1 << LOG_BITS)) - 1;
-        let words = &self.words[row << LOG_BITS..(row + 1) << LOG_BITS];
-        for (out, &word) in out.chunks_mut(per_word).zip(words) {
-            for (j, o) in out.iter_mut().enumerate() {
-                *o = self.palette[((word >> (j << LOG_BITS)) & mask) as usize];
-            }
-        }
-        solid_mask(out)
-    }
-    /// Doubles the bits per voxel.
-    fn grow(&mut self) {
-        assert!(
-            self.log_bits < 4,
-            "a chunk can't hold more than 65536 materials"
-        );
-        let mut grown = Self {
-            palette: Vec::new(),
-            counts: Vec::new(),
-            log_bits: self.log_bits + 1,
-            words: vec![0; Self::words_for(self.log_bits + 1)],
-        };
-        for i in 0..CS3 {
-            grown.set_index(i, self.get_index(i));
-        }
-        self.log_bits = grown.log_bits;
-        self.words = grown.words;
     }
 
     /// The palette index for `voxel`, adding it if needed.
@@ -134,8 +67,8 @@ impl Paletted {
         }
         self.palette.push(voxel);
         self.counts.push(0);
-        if self.palette.len() > 1 << (1 << self.log_bits) {
-            self.grow();
+        if self.palette.len() > self.indices.capacity() {
+            self.indices.grow();
         }
         self.palette.len() - 1
     }
@@ -143,7 +76,7 @@ impl Paletted {
 
 /// A mask with bit `z` set where `row[z]` is solid.
 #[inline]
-fn solid_mask(row: &[Voxel; CS]) -> u64 {
+fn solid_mask(row: &[Voxel; CHUNK_SIZE]) -> u64 {
     let mut mask = 0;
     for (z, &v) in row.iter().enumerate() {
         mask |= u64::from(v != AIR) << z;
@@ -155,12 +88,12 @@ impl Chunk {
     /// A chunk of air.
     pub const AIR: Chunk = Chunk::Uniform(AIR);
 
-    /// Builds a chunk from `CS3` voxels in [`index`] order.
+    /// Builds a chunk from `CHUNK_VOLUME` voxels in [`index`] order.
     pub fn from_dense(voxels: &[Voxel]) -> Self {
-        assert_eq!(voxels.len(), CS3);
+        assert_eq!(voxels.len(), CHUNK_VOLUME);
         let mut palette: Vec<Voxel> = Vec::new();
         let mut counts: Vec<u32> = Vec::new();
-        let mut indices: Vec<u16> = Vec::with_capacity(CS3);
+        let mut indices: Vec<u16> = Vec::with_capacity(CHUNK_VOLUME);
         let mut last = (voxels[0], usize::MAX);
         for &v in voxels {
             let p = if last.0 == v && last.1 != usize::MAX {
@@ -183,20 +116,15 @@ impl Chunk {
         if palette.len() == 1 {
             return Chunk::Uniform(palette[0]);
         }
-        let mut log_bits = 0;
-        while palette.len() > 1 << (1 << log_bits) {
-            log_bits += 1;
+        let mut packed = PackedIndices::zeroed(palette.len());
+        for (i, &p) in indices.iter().enumerate() {
+            packed.set(i, p as usize);
         }
-        let mut paletted = Paletted {
+        Chunk::Paletted(Box::new(Paletted {
             palette,
             counts,
-            log_bits,
-            words: vec![0; Paletted::words_for(log_bits)],
-        };
-        for (i, &p) in indices.iter().enumerate() {
-            paletted.set_index(i, p as usize);
-        }
-        Chunk::Paletted(Box::new(paletted))
+            indices: packed,
+        }))
     }
 
     /// The voxel at index `i`.
@@ -204,7 +132,7 @@ impl Chunk {
     pub fn get(&self, i: usize) -> Voxel {
         match self {
             Chunk::Uniform(v) => *v,
-            Chunk::Paletted(p) => p.palette[p.get_index(i)],
+            Chunk::Paletted(p) => p.palette[p.indices.get(i)],
         }
     }
 
@@ -221,15 +149,15 @@ impl Chunk {
         let Chunk::Paletted(p) = self else {
             unreachable!()
         };
-        let old = p.get_index(i);
+        let old = p.indices.get(i);
         if p.palette[old] == voxel {
             return false;
         }
         p.counts[old] -= 1;
         let new = p.find_or_insert(voxel);
         p.counts[new] += 1;
-        p.set_index(i, new);
-        if p.counts[new] == CS3 as u32 {
+        p.indices.set(i, new);
+        if p.counts[new] == CHUNK_VOLUME as u32 {
             *self = Chunk::Uniform(voxel);
         }
         true
@@ -238,28 +166,25 @@ impl Chunk {
     /// Writes row `(x, y, 0..62)` into `out`. Returns a mask with bit `z` set where voxel `z`
     /// is solid.
     #[inline]
-    pub fn unpack_row(&self, x: usize, y: usize, out: &mut [Voxel; CS]) -> u64 {
-        let row = x + y * CS;
+    pub fn unpack_row(&self, x: usize, y: usize, out: &mut [Voxel; CHUNK_SIZE]) -> u64 {
+        let row = x + y * CHUNK_SIZE;
         match self {
             Chunk::Uniform(v) => {
                 out.fill(*v);
-                if *v == AIR { 0 } else { (1 << CS) - 1 }
+                if *v == AIR { 0 } else { (1 << CHUNK_SIZE) - 1 }
             }
-            Chunk::Paletted(p) => match p.log_bits {
-                0 => p.unpack_row::<0>(row, out),
-                1 => p.unpack_row::<1>(row, out),
-                2 => p.unpack_row::<2>(row, out),
-                3 => p.unpack_row::<3>(row, out),
-                _ => p.unpack_row::<4>(row, out),
-            },
+            Chunk::Paletted(p) => {
+                p.indices.unpack_row(row, &p.palette, out);
+                solid_mask(out)
+            }
         }
     }
 
-    /// Writes all `CS3` voxels into `out` in [`index`] order.
+    /// Writes all `CHUNK_VOLUME` voxels into `out` in [`index`] order.
     pub fn unpack(&self, out: &mut [Voxel]) {
-        assert_eq!(out.len(), CS3);
-        for (row, out) in out.chunks_mut(CS).enumerate() {
-            self.unpack_row(row % CS, row / CS, out.try_into().unwrap());
+        assert_eq!(out.len(), CHUNK_VOLUME);
+        for (row, out) in out.chunks_mut(CHUNK_SIZE).enumerate() {
+            self.unpack_row(row % CHUNK_SIZE, row / CHUNK_SIZE, out.try_into().unwrap());
         }
     }
 
@@ -267,7 +192,7 @@ impl Chunk {
     pub fn bits(&self) -> u32 {
         match self {
             Chunk::Uniform(_) => 0,
-            Chunk::Paletted(p) => 1 << p.log_bits,
+            Chunk::Paletted(p) => p.indices.bits(),
         }
     }
 
@@ -287,7 +212,7 @@ impl Chunk {
                 size_of::<Paletted>()
                     + p.palette.capacity() * size_of::<Voxel>()
                     + p.counts.capacity() * size_of::<u32>()
-                    + p.words.capacity() * size_of::<u64>()
+                    + p.indices.heap_bytes()
             }
         }
     }
@@ -301,12 +226,12 @@ impl Chunk {
                 out
             }
             Chunk::Paletted(p) => {
-                let mut out = vec![1, p.log_bits as u8];
+                let mut out = vec![1, p.indices.bits() as u8];
                 out.extend_from_slice(&(p.palette.len() as u32).to_le_bytes());
                 for v in &p.palette {
                     out.extend_from_slice(&v.to_le_bytes());
                 }
-                for w in &p.words {
+                for w in p.indices.words() {
                     out.extend_from_slice(&w.to_le_bytes());
                 }
                 out
@@ -330,11 +255,11 @@ mod tests {
     #[test]
     fn set_and_get_match_a_plain_array() {
         let mut chunk = Chunk::AIR;
-        let mut dense = vec![AIR; CS3];
+        let mut dense = vec![AIR; CHUNK_VOLUME];
         let mut seed = 1;
         // 300 materials forces the palette through every width up to 16 bits.
         for step in 0..20_000 {
-            let i = (rng(&mut seed) % CS3 as u64) as usize;
+            let i = (rng(&mut seed) % CHUNK_VOLUME as u64) as usize;
             let v = (rng(&mut seed) % (1 + (step / 60) as u64)) as Voxel;
             assert_eq!(chunk.set(i, v), dense[i] != v);
             dense[i] = v;
@@ -344,7 +269,7 @@ mod tests {
             assert_eq!(chunk.get(i), v);
         }
         assert_eq!(Chunk::from_dense(&dense), {
-            let mut out = vec![AIR; CS3];
+            let mut out = vec![AIR; CHUNK_VOLUME];
             chunk.unpack(&mut out);
             Chunk::from_dense(&out)
         });
@@ -361,13 +286,13 @@ mod tests {
 
     #[test]
     fn from_dense_round_trips() {
-        let dense: Vec<Voxel> = (0..CS3).map(|i| (i % 5) as Voxel).collect();
+        let dense: Vec<Voxel> = (0..CHUNK_VOLUME).map(|i| (i % 5) as Voxel).collect();
         let chunk = Chunk::from_dense(&dense);
         assert_eq!(chunk.bits(), 4);
         assert_eq!(chunk.palette_len(), 5);
-        let mut out = vec![AIR; CS3];
+        let mut out = vec![AIR; CHUNK_VOLUME];
         chunk.unpack(&mut out);
         assert_eq!(out, dense);
-        assert_eq!(Chunk::from_dense(&vec![9; CS3]), Chunk::Uniform(9));
+        assert_eq!(Chunk::from_dense(&vec![9; CHUNK_VOLUME]), Chunk::Uniform(9));
     }
 }

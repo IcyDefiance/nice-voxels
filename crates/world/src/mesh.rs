@@ -5,12 +5,13 @@
 //! they stay air. Every non-air voxel counts as opaque; there is no transparency yet.
 
 use binary_greedy_meshing as bgm;
+use glam::IVec3;
 
-use crate::chunk::{AIR, CS, Chunk, Voxel, index};
-use crate::world::{ChunkPos, FACES, World, add};
+use crate::chunk::{AIR, CHUNK_SIZE, Chunk, Voxel, index};
+use crate::world::{ChunkPos, FACES, World};
 
 /// Voxels along one edge of the padded buffer.
-const P: usize = CS + 2;
+const P: usize = CHUNK_SIZE + 2;
 const P2: usize = P * P;
 const P3: usize = P * P * P;
 
@@ -22,7 +23,7 @@ pub struct ChunkMesher {
     voxels: Box<[Voxel]>,
     opaque: Box<[u64]>,
     transparent: Box<[u64]>,
-    mesher: bgm::Mesher<CS>,
+    mesher: bgm::Mesher<CHUNK_SIZE>,
 }
 
 impl Default for ChunkMesher {
@@ -67,13 +68,13 @@ impl ChunkMesher {
 
     /// Fills the padded buffer and opaque mask from the chunk at `pos` and its neighbours.
     pub fn gather(&mut self, world: &World, pos: ChunkPos) {
-        let get = |d: [i32; 3]| world.chunk(add(pos, d)).unwrap_or(&Chunk::AIR);
-        let center = get([0; 3]);
+        let get = |d: IVec3| world.chunk(pos + d).unwrap_or(&Chunk::AIR);
+        let center = get(IVec3::ZERO);
         let [nx, px, ny, py, nz, pz] = FACES.map(get);
-        for ly in 0..CS {
-            for lx in 0..CS {
+        for ly in 0..CHUNK_SIZE {
+            for lx in 0..CHUNK_SIZE {
                 let row = self.fill_row(lx + 1, ly + 1, center, lx, ly);
-                let below = nz.get(index(lx, ly, CS - 1));
+                let below = nz.get(index(lx, ly, CHUNK_SIZE - 1));
                 let above = pz.get(index(lx, ly, 0));
                 self.voxels[row] = below;
                 self.voxels[row + P - 1] = above;
@@ -81,10 +82,10 @@ impl ChunkMesher {
                 self.opaque[r] |= (below != AIR) as u64 | ((above != AIR) as u64) << (P - 1);
             }
         }
-        for l in 0..CS {
-            self.fill_row(0, l + 1, nx, CS - 1, l);
+        for l in 0..CHUNK_SIZE {
+            self.fill_row(0, l + 1, nx, CHUNK_SIZE - 1, l);
             self.fill_row(P - 1, l + 1, px, 0, l);
-            self.fill_row(l + 1, 0, ny, l, CS - 1);
+            self.fill_row(l + 1, 0, ny, l, CHUNK_SIZE - 1);
             self.fill_row(l + 1, P - 1, py, l, 0);
         }
     }
@@ -94,7 +95,7 @@ impl ChunkMesher {
     #[inline]
     fn fill_row(&mut self, px: usize, py: usize, src: &Chunk, lx: usize, ly: usize) -> usize {
         let row = px * P + py * P2;
-        let dst: &mut [Voxel; CS] = (&mut self.voxels[row + 1..row + 1 + CS])
+        let dst: &mut [Voxel; CHUNK_SIZE] = (&mut self.voxels[row + 1..row + 1 + CHUNK_SIZE])
             .try_into()
             .unwrap();
         self.opaque[px + py * P] = src.unpack_row(lx, ly, dst) << 1;
@@ -116,7 +117,7 @@ pub fn has_no_faces(world: &World, pos: ChunkPos) -> bool {
         None | Some(Chunk::Uniform(AIR)) => true,
         Some(Chunk::Uniform(_)) => FACES
             .iter()
-            .all(|&d| matches!(world.chunk(add(pos, d)), Some(Chunk::Uniform(v)) if *v != AIR)),
+            .all(|&d| matches!(world.chunk(pos + d), Some(Chunk::Uniform(v)) if *v != AIR)),
         Some(Chunk::Paletted(_)) => false,
     }
 }
@@ -129,9 +130,9 @@ mod tests {
     #[test]
     fn single_cube_has_six_quads() {
         let mut world = World::new();
-        world.set_voxel([10, 20, 30], 1, &mut Dirty::default());
+        world.set_voxel(IVec3::new(10, 20, 30), 1, &mut Dirty::default());
         let mut mesher = ChunkMesher::new();
-        assert_eq!(mesher.mesh_chunk(&world, [0; 3]), 6);
+        assert_eq!(mesher.mesh_chunk(&world, IVec3::ZERO), 6);
     }
 
     #[test]
@@ -139,20 +140,20 @@ mod tests {
         let mut world = World::new();
         let mut dirty = Dirty::default();
         // Two cubes touching across the border at x = 62.
-        world.set_voxel([61, 5, 5], 1, &mut dirty);
-        world.set_voxel([62, 5, 5], 1, &mut dirty);
+        world.set_voxel(IVec3::new(61, 5, 5), 1, &mut dirty);
+        world.set_voxel(IVec3::new(62, 5, 5), 1, &mut dirty);
         let mut mesher = ChunkMesher::new();
-        assert_eq!(mesher.mesh_chunk(&world, [0, 0, 0]), 5);
-        assert_eq!(mesher.mesh_chunk(&world, [1, 0, 0]), 5);
+        assert_eq!(mesher.mesh_chunk(&world, IVec3::ZERO), 5);
+        assert_eq!(mesher.mesh_chunk(&world, IVec3::X), 5);
     }
 
     #[test]
     fn flat_slab_merges_into_few_quads() {
         let mut world = World::new();
-        world.fill_box([0; 3], [62, 4, 62], 1, &mut Dirty::default());
+        world.fill_box(IVec3::ZERO, IVec3::new(62, 4, 62), 1, &mut Dirty::default());
         let mut mesher = ChunkMesher::new();
         // Top, bottom and four sides, each merged into one quad.
-        assert_eq!(mesher.mesh_chunk(&world, [0; 3]), 6);
+        assert_eq!(mesher.mesh_chunk(&world, IVec3::ZERO), 6);
     }
 
     #[test]
@@ -161,11 +162,11 @@ mod tests {
         for x in -1..=1 {
             for y in -1..=1 {
                 for z in -1..=1 {
-                    world.insert([x, y, z], Chunk::Uniform(1));
+                    world.insert(IVec3::new(x, y, z), Chunk::Uniform(1));
                 }
             }
         }
-        assert!(has_no_faces(&world, [0; 3]));
-        assert!(!has_no_faces(&world, [1, 0, 0]));
+        assert!(has_no_faces(&world, IVec3::ZERO));
+        assert!(!has_no_faces(&world, IVec3::X));
     }
 }

@@ -7,10 +7,11 @@
 pub mod chunk;
 pub mod lod;
 pub mod mesh;
+mod packed;
 pub mod scenes;
 pub mod world;
 
-pub use chunk::{AIR, CS, CS2, CS3, Chunk, Voxel, index};
+pub use chunk::{AIR, CHUNK_AREA, CHUNK_SIZE, CHUNK_VOLUME, Chunk, Voxel, index};
 pub use lod::downsample;
 pub use mesh::{ChunkMesher, Quad, has_no_faces};
 pub use scenes::{Scene, material};

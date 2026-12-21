@@ -6,9 +6,10 @@
 use std::sync::LazyLock;
 
 use divan::{Bencher, black_box, counter::ItemsCount};
+use glam::IVec3;
 use nice_voxels_world::{
-    AIR, CS, CS3, Chunk, ChunkMesher, Dirty, Scene, VoxelPos, World, downsample, index,
-    material::STONE,
+    AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkMesher, Dirty, Scene, VoxelPos, World, downsample,
+    index, material::STONE,
 };
 
 fn main() {
@@ -23,7 +24,7 @@ fn world(scene: Scene) -> &'static World {
 }
 
 fn center(scene: Scene) -> &'static Chunk {
-    world(scene).chunk([0; 3]).unwrap()
+    world(scene).chunk(IVec3::ZERO).unwrap()
 }
 
 /// The material an edit toggles to: stone where there's air, air where there's anything.
@@ -33,12 +34,12 @@ fn toggled(v: u16) -> u16 {
 
 /// The highest solid voxel in local column `(x, z)` of the centre chunk, or its bottom voxel.
 fn surface(world: &World, x: usize, z: usize) -> VoxelPos {
-    let chunk = world.chunk([0; 3]).unwrap();
-    let y = (0..CS)
+    let chunk = world.chunk(IVec3::ZERO).unwrap();
+    let y = (0..CHUNK_SIZE)
         .rev()
         .find(|&y| chunk.get(index(x, y, z)) != AIR)
         .unwrap_or(0);
-    [x as i32, y as i32, z as i32]
+    IVec3::new(x as i32, y as i32, z as i32)
 }
 
 /// Remeshes every dirty chunk; returns the total quads so the work isn't optimised away.
@@ -64,7 +65,7 @@ mod storage {
                 seed = seed
                     .wrapping_mul(6364136223846793005)
                     .wrapping_add(1442695040888963407);
-                (seed >> 33) as usize % CS3
+                (seed >> 33) as usize % CHUNK_VOLUME
             })
             .collect();
         bencher.counter(ItemsCount::new(READS)).bench_local(|| {
@@ -79,9 +80,9 @@ mod storage {
     #[divan::bench(args = Scene::ALL)]
     fn unpack(bencher: Bencher, scene: Scene) {
         let chunk = center(scene);
-        let mut out = vec![AIR; CS3];
+        let mut out = vec![AIR; CHUNK_VOLUME];
         bencher
-            .counter(ItemsCount::new(CS3))
+            .counter(ItemsCount::new(CHUNK_VOLUME))
             .bench_local(|| chunk.unpack(black_box(&mut out)));
     }
 
@@ -113,16 +114,16 @@ mod storage {
     /// Places a 1 m block inside the centre chunk, then removes it, alternately.
     #[divan::bench(args = Scene::ALL)]
     fn place_block_inside(bencher: Bencher, scene: Scene) {
-        toggle_block(bencher, scene, [5, 5, 5]);
+        toggle_block(bencher, scene, IVec3::splat(5));
     }
 
     /// Places a 1 m block across the corner where eight chunks meet, then removes it.
     #[divan::bench(args = Scene::ALL)]
     fn place_block_corner(bencher: Bencher, scene: Scene) {
-        toggle_block(bencher, scene, [15, 15, 15]);
+        toggle_block(bencher, scene, IVec3::splat(15));
     }
 
-    fn toggle_block(bencher: Bencher, scene: Scene, cell: [i32; 3]) {
+    fn toggle_block(bencher: Bencher, scene: Scene, cell: IVec3) {
         let mut world = world(scene).clone();
         let mut dirty = Dirty::default();
         let mut n = 0;
@@ -142,7 +143,12 @@ mod storage {
         bencher.bench_local(|| {
             n ^= 1;
             dirty.0.clear();
-            world.fill_box([20; 3], [36; 3], [AIR, STONE][n], &mut dirty);
+            world.fill_box(
+                IVec3::splat(20),
+                IVec3::splat(36),
+                [AIR, STONE][n],
+                &mut dirty,
+            );
         });
     }
 }
@@ -154,14 +160,14 @@ mod mesh {
     #[divan::bench(args = Scene::ALL)]
     fn gather(bencher: Bencher, scene: Scene) {
         let mut mesher = ChunkMesher::new();
-        bencher.bench_local(|| mesher.gather(world(scene), [0; 3]));
+        bencher.bench_local(|| mesher.gather(world(scene), IVec3::ZERO));
     }
 
     /// `fast_mesh` alone, on an already gathered buffer.
     #[divan::bench(args = Scene::ALL)]
     fn fast_mesh(bencher: Bencher, scene: Scene) {
         let mut mesher = ChunkMesher::new();
-        mesher.gather(world(scene), [0; 3]);
+        mesher.gather(world(scene), IVec3::ZERO);
         bencher.bench_local(|| {
             mesher.mesh();
             mesher.quad_count()
@@ -172,7 +178,7 @@ mod mesh {
     #[divan::bench(args = Scene::ALL)]
     fn mesh_chunk(bencher: Bencher, scene: Scene) {
         let mut mesher = ChunkMesher::new();
-        bencher.bench_local(|| mesher.mesh_chunk(world(scene), [0; 3]));
+        bencher.bench_local(|| mesher.mesh_chunk(world(scene), IVec3::ZERO));
     }
 }
 
@@ -216,7 +222,7 @@ mod edit {
         bencher.bench_local(|| {
             n ^= 1;
             dirty.0.clear();
-            world.place_block([15, 15, 15], [AIR, STONE][n], &mut dirty);
+            world.place_block(IVec3::splat(15), [AIR, STONE][n], &mut dirty);
             remesh(&mut mesher, &world, &dirty)
         });
     }
@@ -231,7 +237,7 @@ mod lod {
         let world = world(scene);
         let children: [&Chunk; 8] = std::array::from_fn(|i| {
             world
-                .chunk([(i & 1) as i32, ((i >> 1) & 1) as i32, (i >> 2) as i32])
+                .chunk(IVec3::from([i & 1, (i >> 1) & 1, i >> 2].map(|c| c as i32)))
                 .unwrap()
         });
         bencher.bench_local(|| downsample(black_box(children)));

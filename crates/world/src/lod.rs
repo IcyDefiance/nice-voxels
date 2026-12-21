@@ -4,9 +4,9 @@
 //! coarse voxel takes the 2×2×2 voxels under it: solid if at least half are solid, using the
 //! most common solid material. A 1 m block is 4 voxels, so it survives intact to level 2.
 
-use crate::chunk::{AIR, CS, CS3, Chunk, Voxel, index};
+use crate::chunk::{AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, Voxel, index};
 
-const HALF: usize = CS / 2;
+const HALF: usize = CHUNK_SIZE / 2;
 
 /// Downsamples eight chunks into one. Child `i` is the octant at offset
 /// `(i & 1, (i >> 1) & 1, (i >> 2) & 1)`.
@@ -16,8 +16,8 @@ pub fn downsample(children: [&Chunk; 8]) -> Chunk {
     {
         return Chunk::Uniform(*v);
     }
-    let mut out = vec![AIR; CS3];
-    let mut fine = vec![AIR; CS3];
+    let mut out = vec![AIR; CHUNK_VOLUME];
+    let mut fine = vec![AIR; CHUNK_VOLUME];
     for (i, child) in children.iter().enumerate() {
         let off = [i & 1, (i >> 1) & 1, (i >> 2) & 1].map(|o| o * HALF);
         if let Chunk::Uniform(v) = child {
@@ -66,6 +66,8 @@ fn coarse_voxel(cell: [Voxel; 8]) -> Voxel {
 
 #[cfg(test)]
 mod tests {
+    use glam::IVec3;
+
     use super::*;
     use crate::world::{Dirty, World};
 
@@ -79,10 +81,15 @@ mod tests {
     fn half_solid_is_solid() {
         let mut world = World::new();
         // A floor 2 voxels thick across the bottom four children.
-        world.fill_box([0; 3], [124, 2, 124], 3, &mut Dirty::default());
+        world.fill_box(
+            IVec3::ZERO,
+            IVec3::new(124, 2, 124),
+            3,
+            &mut Dirty::default(),
+        );
         let children: [&Chunk; 8] = std::array::from_fn(|i| {
             world
-                .chunk([(i & 1) as i32, ((i >> 1) & 1) as i32, (i >> 2) as i32])
+                .chunk(IVec3::from([i & 1, (i >> 1) & 1, i >> 2].map(|c| c as i32)))
                 .unwrap_or(&Chunk::AIR)
         });
         let coarse = downsample(children);

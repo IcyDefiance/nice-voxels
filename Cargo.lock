@@ -3925,6 +3925,7 @@ dependencies = [
  "binary-greedy-meshing",
  "divan",
  "fastnoise-lite",
+ "glam",
  "lz4_flex",
  "rayon",
  "rustc-hash 2.1.3",

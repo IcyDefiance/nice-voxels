@@ -14,11 +14,14 @@ use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::time::{Duration, Instant};
 
-use nice_voxels_world::{AIR, CS, Chunk, ChunkMesher, Dirty, Scene, World, index, material::STONE};
+use glam::IVec3;
+use nice_voxels_world::{
+    AIR, CHUNK_SIZE, Chunk, ChunkMesher, Dirty, Scene, World, index, material::STONE,
+};
 use rayon::prelude::*;
 
 const LEVELS: u32 = 4;
-const CHUNK_M: f64 = CS as f64 * 0.25;
+const CHUNK_M: f64 = CHUNK_SIZE as f64 * 0.25;
 
 struct Args {
     radius: f64,
@@ -101,11 +104,11 @@ struct Stats {
 }
 
 fn measure(world: &World) -> Stats {
-    let chunk = world.chunk([0; 3]).unwrap();
+    let chunk = world.chunk(IVec3::ZERO).unwrap();
     let mut mesher = ChunkMesher::new();
-    let quads = mesher.mesh_chunk(world, [0; 3]);
+    let quads = mesher.mesh_chunk(world, IVec3::ZERO);
     let mesh = median(51, || {
-        mesher.mesh_chunk(world, [0; 3]);
+        mesher.mesh_chunk(world, IVec3::ZERO);
     });
     Stats {
         bytes: size_of::<Chunk>() + chunk.heap_bytes(),
@@ -120,12 +123,12 @@ fn measure(world: &World) -> Stats {
 /// Median time to toggle one voxel at local `(x, surface, 31)` of the centre chunk and remesh.
 fn edit_us(world: &World, x: usize) -> f64 {
     let mut world = world.clone();
-    let chunk = world.chunk([0; 3]).unwrap();
-    let y = (0..CS)
+    let chunk = world.chunk(IVec3::ZERO).unwrap();
+    let y = (0..CHUNK_SIZE)
         .rev()
         .find(|&y| chunk.get(index(x, y, 31)) != AIR)
         .unwrap_or(0);
-    let p = [x as i32, y as i32, 31];
+    let p = IVec3::new(x as i32, y as i32, 31);
     let original = world.get_voxel(p);
     let values = [original, if original == AIR { STONE } else { AIR }];
     let mut mesher = ChunkMesher::new();
@@ -150,7 +153,7 @@ fn main() {
     let threads = rayon::current_num_threads();
 
     println!("# Per-scene results, centre chunk of a 3×3×3 block\n");
-    println!("Chunks are {CS}³ voxels ({CHUNK_M} m). Quads are 8 bytes each.\n");
+    println!("Chunks are {CHUNK_SIZE}³ voxels ({CHUNK_M} m). Quads are 8 bytes each.\n");
     let mut stats: HashMap<(Scene, u32), Stats> = HashMap::new();
     let mut worlds: HashMap<Scene, World> = HashMap::new();
     for scene in Scene::ALL {
@@ -213,7 +216,7 @@ fn main() {
     let start = Instant::now();
     let total_quads: usize = (0..jobs)
         .into_par_iter()
-        .map_init(ChunkMesher::new, |m, _| m.mesh_chunk(terrain, [0; 3]))
+        .map_init(ChunkMesher::new, |m, _| m.mesh_chunk(terrain, IVec3::ZERO))
         .sum();
     let parallel_us = us(start.elapsed()) / jobs as f64;
     std::hint::black_box(total_quads);

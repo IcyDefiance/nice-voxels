@@ -6,8 +6,9 @@
 use std::fmt;
 
 use fastnoise_lite::{FastNoiseLite, FractalType, NoiseType};
+use glam::IVec3;
 
-use crate::chunk::{AIR, CS, CS3, Chunk, Voxel, index};
+use crate::chunk::{AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, Voxel, index};
 use crate::world::{ChunkPos, World};
 
 /// Materials used by the scenes.
@@ -66,7 +67,7 @@ impl Scene {
 
     /// Generates the chunk at `pos` of LOD level `level`.
     pub fn chunk(self, level: u32, pos: ChunkPos) -> Chunk {
-        let sample: &dyn Fn([i32; 3]) -> Voxel = match self {
+        let sample: &dyn Fn(IVec3) -> Voxel = match self {
             Scene::Air => return Chunk::AIR,
             Scene::Stone => return Chunk::Uniform(STONE),
             Scene::Terrain => return terrain_chunk(level, pos),
@@ -74,10 +75,10 @@ impl Scene {
             Scene::HouseCarved => &|p| house(p, true),
             Scene::Noise => &noise,
         };
-        let mut dense = vec![AIR; CS3];
-        for y in 0..CS {
-            for x in 0..CS {
-                for z in 0..CS {
+        let mut dense = vec![AIR; CHUNK_VOLUME];
+        for y in 0..CHUNK_SIZE {
+            for x in 0..CHUNK_SIZE {
+                for z in 0..CHUNK_SIZE {
                     dense[index(x, y, z)] = sample(world_pos(level, pos, [x, y, z]));
                 }
             }
@@ -91,7 +92,8 @@ impl Scene {
         for x in -radius..=radius {
             for y in -radius..=radius {
                 for z in -radius..=radius {
-                    world.insert([x, y, z], self.chunk(level, [x, y, z]));
+                    let pos = IVec3::new(x, y, z);
+                    world.insert(pos, self.chunk(level, pos));
                 }
             }
         }
@@ -106,9 +108,10 @@ impl fmt::Display for Scene {
 }
 
 /// The world voxel a local voxel of an LOD-level chunk samples: the centre of its cell.
-fn world_pos(level: u32, pos: ChunkPos, local: [usize; 3]) -> [i32; 3] {
+fn world_pos(level: u32, pos: ChunkPos, local: [usize; 3]) -> IVec3 {
     let half = (1 << level) >> 1;
-    std::array::from_fn(|a| ((pos[a] * CS as i32 + local[a] as i32) << level) + half)
+    let local = IVec3::from(local.map(|c| c as i32));
+    ((pos * CHUNK_SIZE as i32 + local) << level) + half
 }
 
 fn terrain_chunk(level: u32, pos: ChunkPos) -> Chunk {
@@ -118,14 +121,15 @@ fn terrain_chunk(level: u32, pos: ChunkPos) -> Chunk {
     noise.set_fractal_octaves(Some(4));
     noise.set_frequency(Some(0.004));
     let step = 1 << level;
-    let mut dense = vec![AIR; CS3];
-    for x in 0..CS {
-        for z in 0..CS {
-            let [wx, _, wz] = world_pos(level, pos, [x, 0, z]);
+    let mut dense = vec![AIR; CHUNK_VOLUME];
+    for x in 0..CHUNK_SIZE {
+        for z in 0..CHUNK_SIZE {
+            let column = world_pos(level, pos, [x, 0, z]);
             // ±15 m of hills around y = 31 voxels.
-            let height = (31.0 + 60.0 * noise.get_noise_2d(wx as f32, wz as f32)) as i32;
-            for y in 0..CS {
-                let wy = world_pos(level, pos, [x, y, z])[1];
+            let height =
+                (31.0 + 60.0 * noise.get_noise_2d(column.x as f32, column.z as f32)) as i32;
+            for y in 0..CHUNK_SIZE {
+                let wy = world_pos(level, pos, [x, y, z]).y;
                 dense[index(x, y, z)] = if wy >= height {
                     AIR
                 } else if wy + step >= height {
@@ -176,12 +180,12 @@ fn opening(along: i32, cy: i32, front: bool) -> Option<Opening> {
     })
 }
 
-fn house(p: [i32; 3], carved: bool) -> Voxel {
-    let [x, y, z] = p;
+fn house(p: IVec3, carved: bool) -> Voxel {
+    let [x, y, z] = p.to_array();
     if y < GROUND {
         return if y == GROUND - 1 { GRASS } else { STONE };
     }
-    let [cx, cy, cz] = p.map(|c| c.div_euclid(4));
+    let [cx, cy, cz] = p.div_euclid(IVec3::splat(4)).to_array();
     let in_x = (LO..=HI).contains(&cx);
     let in_z = (LO..=HI).contains(&cz);
     // Outer faces of the walls, in voxels.
@@ -254,8 +258,8 @@ fn house(p: [i32; 3], carved: bool) -> Voxel {
     AIR
 }
 
-fn noise(p: [i32; 3]) -> Voxel {
-    let mut h = (p[0] as u32 as u64) | ((p[1] as u32 as u64) << 21) ^ ((p[2] as u32 as u64) << 42);
+fn noise(p: IVec3) -> Voxel {
+    let mut h = (p.x as u32 as u64) | ((p.y as u32 as u64) << 21) ^ ((p.z as u32 as u64) << 42);
     h ^= h >> 33;
     h = h.wrapping_mul(0xFF51_AFD7_ED55_8CCD);
     h ^= h >> 33;
