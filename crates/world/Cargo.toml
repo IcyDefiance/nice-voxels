@@ -1,0 +1,22 @@
+[package]
+name = "nice-voxels-world"
+description = "Voxel storage and meshing for Nice Voxels, without a Bevy dependency."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+binary-greedy-meshing = "0.6.4"
+# Keep in step with the version Bevy uses, so our `IVec3` is the same type as Bevy's.
+glam = "0.33"
+rustc-hash = "2"
+
+[dev-dependencies]
+divan = "0.1.21"
+fastnoise-lite = "1.1.1"
+lz4_flex = "0.14.2"
+rayon = "1"
+
+[[bench]]
+name = "world"
+harness = false
