@@ -5,15 +5,15 @@ description: "The world is 0.25 m voxels, four times Minecraft's resolution per 
 tags: [world, voxels, building, decision]
 generated:
   by: claude-code/claude-opus-5-5
-  at: "2026-12-20T23:25:34Z"
+  at: "2026-12-21T03:12:20Z"
 ---
 
 # Decision
 
 * Voxels are 0.25 m: four times Minecraft's resolution along each axis, 64 times as many voxels per volume.
-* The view distance is to be much larger than Minecraft's. The target distance isn't set yet.
+* The view distance is to be much larger than Minecraft's. See [View distance](/decisions/view-distance.md).
 * Players build at two scales and can switch back and forth:
-  * **1 m mode** places 1 m blocks, each an aligned 4×4×4 group of voxels.
+  * **1 m mode**, the default, places 1 m blocks, each an aligned 4×4×4 group of voxels.
   * **0.25 m mode** places or carves single voxels.
 
 For example, a player can build a house entirely from 1 m blocks, then carve details into it in 0.25 m mode.
@@ -23,9 +23,9 @@ For example, a player can build a house entirely from 1 m blocks, then carve det
 * There is one voxel grid at 0.25 m. A 1 m block is not a separate kind of object; placing one writes 64 voxels.
 * The 1 m grid is aligned to the world, not to chunks. Chunks are 62 voxels wide (see [Voxel storage and meshing](/tech/voxel-storage.md)), so some 1 m blocks cross a chunk border and write to up to eight chunks.
 * Halving resolution twice for level of detail gives exactly the 1 m grid, so structures built only from 1 m blocks look the same at that distance. Only 0.25 m detail is lost.
+* Machines follow the same two grids; see [Machine placement](/decisions/machine-placement.md).
 * Machines, belts and other simulated things are expected to be entities rather than voxels, so their cost doesn't grow with voxel resolution. This is a recommendation, not yet a decision.
 
 # Open questions
 
-* Whether machines snap to the 1 m grid.
 * How the building tools present the two modes.
