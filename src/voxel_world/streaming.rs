@@ -29,8 +29,9 @@ use crate::{AppSystems, screens::Screen};
 pub const VOXEL_SIZE: f32 = 0.25;
 /// How far the camera moves before the wanted chunks are worked out again, in voxels.
 const UPDATE_DISTANCE: f64 = 8.0;
-/// Jobs queued for each worker thread, so none runs dry between frames.
-const JOBS_PER_THREAD: usize = 4;
+/// Jobs queued for each worker thread. Many chunks turn out to be all air or stone and finish at
+/// once, so it takes a lot to keep the threads busy until the next frame.
+const JOBS_PER_THREAD: usize = 32;
 
 pub(super) fn plugin(app: &mut App) {
     app.add_systems(OnEnter(Screen::Gameplay), start);

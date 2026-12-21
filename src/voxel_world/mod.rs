@@ -29,7 +29,7 @@ impl Default for WorldSettings {
     fn default() -> Self {
         Self {
             seed: 1,
-            relief: 100.0,
+            relief: 300.0,
         }
     }
 }
@@ -52,7 +52,7 @@ impl Default for VoxelViewSettings {
     fn default() -> Self {
         Self {
             detail_radius: 128.0,
-            view_radius: 512.0,
+            view_radius: 16_384.0,
             shadow_distance: 300.0,
             upload_bytes_per_frame: 8 * 1024 * 1024,
         }

@@ -55,7 +55,10 @@ pub fn requested() -> bool {
 
 /// Replaces the window and menus with a benchmark run.
 pub fn plugin(app: &mut App) {
-    let mut view = VoxelViewSettings::default();
+    let mut view = VoxelViewSettings {
+        view_radius: 512.0,
+        ..default()
+    };
     let mut world = WorldSettings {
         relief: 30.0,
         ..default()
@@ -254,7 +257,9 @@ fn run(
         Phase::Fly(50.0) => Phase::Fly(200.0),
         _ => Phase::Done,
     };
-    benchmark.started = now;
+    // Restart the clock, so the time spent reporting isn't counted as a slow frame.
+    benchmark.started = Instant::now();
+    benchmark.last_frame = benchmark.started;
     benchmark.frames.clear();
     benchmark.backlog = 0;
 }
