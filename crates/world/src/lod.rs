@@ -91,7 +91,7 @@ mod tests {
         );
         let children: [&Chunk; 8] = std::array::from_fn(|i| {
             world
-                .chunk(IVec3::new(i as i32 & 1, (i as i32 >> 1) & 1, i as i32 >> 2))
+                .chunk(IVec3::from([i & 1, (i >> 1) & 1, i >> 2].map(|c| c as i32)))
                 .unwrap_or(&Chunk::AIR)
         });
         let coarse = downsample(children);
