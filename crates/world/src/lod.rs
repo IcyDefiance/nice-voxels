@@ -49,7 +49,7 @@ pub fn downsample(children: [&Chunk; 8]) -> Chunk {
 
 /// The coarse voxel for eight fine ones.
 #[inline]
-fn coarse_voxel(cell: [Voxel; 8]) -> Voxel {
+pub(crate) fn coarse_voxel(cell: [Voxel; 8]) -> Voxel {
     let solid = cell.iter().filter(|&&v| v != AIR).count();
     if solid < 4 {
         return AIR;

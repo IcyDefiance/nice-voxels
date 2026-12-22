@@ -1,5 +1,11 @@
 # Directory Update Log
 
+## 2026-12-21
+
+* **Editing**: The world can be edited in the game, in 1 m blocks and 0.25 m voxels. Added the [building controls](/decisions/building-controls.md) decisions (locked cursor, left click removes, right click places, Tab, keys 1-8, 4.5 m reach, placing fills only air, no undo yet).
+* **Voxels**: Added [editing](/tech/voxel-storage.md#editing) to voxel storage, with edit timings: a 1 m block at an 8-chunk corner applies and remeshes in 234 µs on all threads, and every edit shows in the next frame. Chunk generation and mesh building got faster on the way.
+* **Rendering and multiplayer**: [World rendering](/tech/world-rendering.md#edits) explains how edits remesh without gaps. [Multiplayer](/decisions/multiplayer.md) and the [server-authoritative draft](/tech/server-authority.md) record the single command path and what editing showed about it.
+
 ## 2026-12-20
 
 * **World rendering**: The game now draws the voxel world. Added [world rendering](/tech/world-rendering.md) with GPU measurements out to 16.4 km, and a recommendation to stay with ordinary Bevy meshes.

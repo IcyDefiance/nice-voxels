@@ -11,27 +11,12 @@ mod streaming;
 
 use bevy::prelude::*;
 
+pub use environment::look_around;
+pub use streaming::VOXEL_SIZE;
+
 pub(super) fn plugin(app: &mut App) {
-    app.init_resource::<WorldSettings>()
-        .init_resource::<VoxelViewSettings>()
+    app.init_resource::<VoxelViewSettings>()
         .add_plugins((environment::plugin, streaming::plugin));
-}
-
-/// What the world is generated from.
-#[derive(Resource, Clone, Copy, Debug)]
-pub struct WorldSettings {
-    pub seed: u64,
-    /// Metres between the lowest and highest possible ground.
-    pub relief: f32,
-}
-
-impl Default for WorldSettings {
-    fn default() -> Self {
-        Self {
-            seed: 1,
-            relief: 300.0,
-        }
-    }
 }
 
 /// How the world is drawn. Read when gameplay starts. Distances are in metres.

@@ -7,8 +7,8 @@ use std::ops::Range;
 
 use glam::IVec3;
 
-use crate::chunk::{AIR, CHUNK_SIZE, Chunk, index};
-use crate::world::{ChunkPos, FACES};
+use crate::chunk::{AIR, CHUNK_SIZE, Chunk, Voxel, index};
+use crate::world::{ChunkPos, FACES, VoxelPos, split};
 
 /// Which voxels in one outer layer of a chunk are solid: one bit per voxel, in 62 rows.
 ///
@@ -35,6 +35,12 @@ pub trait ChunkSource: Send + Sync {
         chunk_face_mask(&self.chunk(level, pos), face)
     }
 
+    /// The voxel at `p`, in voxels of LOD level `level`.
+    fn voxel(&self, level: u32, p: VoxelPos) -> Voxel {
+        let (pos, l) = split(p);
+        self.chunk(level, pos).get(index(l.x, l.y, l.z))
+    }
+
     /// The heights, in full-detail voxels, that can hold any surface. Everything below is solid
     /// and everything from the end up is air.
     fn surface_range(&self) -> Range<i32>;
@@ -46,6 +52,18 @@ pub fn chunk_face_mask(chunk: &Chunk, face: usize) -> FaceMask {
         return [if *v == AIR { 0 } else { FULL_ROW }; CHUNK_SIZE];
     }
     let layer = if face & 1 == 0 { 0 } else { CHUNK_SIZE - 1 };
+    // Rows of ±x and ±y faces run along z, the order voxels are stored in, so they unpack whole.
+    if face / 2 < 2 {
+        let mut voxels = [AIR; CHUNK_SIZE];
+        return std::array::from_fn(|row| {
+            let (x, y) = if face / 2 == 0 {
+                (layer, row)
+            } else {
+                (row, layer)
+            };
+            chunk.unpack_row(x, y, &mut voxels)
+        });
+    }
     std::array::from_fn(|row| {
         (0..CHUNK_SIZE).fold(0, |bits, bit| {
             let i = match face / 2 {
@@ -164,7 +182,7 @@ mod tests {
     }
 
     /// Which cells on the `face` side of a chunk have a face pointing out of it.
-    fn drawn_faces(source: &Terrain, level: u32, pos: ChunkPos, face: usize) -> FaceMask {
+    fn drawn_faces(source: &dyn ChunkSource, level: u32, pos: ChunkPos, face: usize) -> FaceMask {
         let mut mesher = ChunkMesher::new();
         let borders = border_masks(source, level, pos, 9);
         mesher.mesh_with_borders(&source.chunk(level, pos), &borders);
@@ -193,7 +211,13 @@ mod tests {
     /// Checks that every step between air and solid across the border has a face, for a chunk at
     /// `level` and the neighbour on its `face` side drawn `coarser` levels up. Returns the number
     /// of steps.
-    fn check_border(source: &Terrain, level: u32, pos: ChunkPos, face: usize, coarser: u32) -> u32 {
+    fn check_border(
+        source: &dyn ChunkSource,
+        level: u32,
+        pos: ChunkPos,
+        face: usize,
+        coarser: u32,
+    ) -> u32 {
         let near = pos + FACES[face];
         let far = near.div_euclid(IVec3::splat(1 << coarser));
         let a = source.face_mask(level, pos, face);
@@ -244,5 +268,59 @@ mod tests {
         }
         // Make sure the test met real steps.
         assert!(steps.iter().all(|&s| s > 100), "{steps:?}");
+    }
+
+    #[test]
+    fn no_gaps_around_edits() {
+        use crate::edit::{EditCommand, EditOp, EditShape};
+        use crate::edited::EditedWorld;
+        use crate::material::WOOD;
+
+        let terrain = Terrain::new(7, 30.0);
+        // The corner where eight chunks meet, in the chunk layer holding the ground there.
+        let size = CHUNK_SIZE as i32;
+        let h = terrain.height(size, size);
+        let corner = IVec3::new(size, h - h.rem_euclid(size) + size, size);
+        let world = EditedWorld::new(terrain);
+        // Dig and build 1 m blocks all round the corner.
+        let mut i = 0;
+        for x in -3..3 {
+            for y in -3..3 {
+                for z in -3..3 {
+                    i += 1;
+                    let op = if i % 3 == 0 {
+                        EditOp::Remove
+                    } else {
+                        EditOp::Place(WOOD)
+                    };
+                    let cell = EditShape::block_of(corner) + IVec3::new(x, y, z);
+                    if (x + y + z) % 2 == 0 {
+                        world.apply(&EditCommand {
+                            shape: EditShape::Block(cell),
+                            op,
+                        });
+                    }
+                }
+            }
+        }
+        let mut steps = 0;
+        for level in 0..3 {
+            let around = corner.div_euclid(IVec3::splat(size << level));
+            for x in -1..=0 {
+                for y in -1..=0 {
+                    for z in -1..=0 {
+                        let pos = around + IVec3::new(x, y, z);
+                        for (face, d) in FACES.into_iter().enumerate() {
+                            steps += check_border(&world, level, pos, face, 0);
+                            let two = IVec3::splat(2);
+                            if (pos + d).div_euclid(two) != pos.div_euclid(two) {
+                                steps += check_border(&world, level, pos, face, 1);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(steps > 100, "{steps}");
     }
 }

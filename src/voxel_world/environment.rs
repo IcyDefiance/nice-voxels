@@ -1,15 +1,19 @@
 //! Light, sky, fog and the flying camera.
 
+use std::f32::consts::FRAC_PI_2;
+
 use bevy::{
     camera::{ClearColorConfig, Hdr},
     camera_controller::free_camera::{FreeCamera, FreeCameraPlugin, FreeCameraState},
+    input::mouse::AccumulatedMouseMotion,
     light::{CascadeShadowConfigBuilder, light_consts::lux},
     prelude::*,
+    window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
 use nice_voxels_world::Terrain;
 
-use super::{VoxelViewSettings, WorldSettings, streaming::VOXEL_SIZE};
-use crate::{Pause, screens::Screen};
+use super::{VoxelViewSettings, streaming::VOXEL_SIZE};
+use crate::{AppSystems, Pause, screens::Screen, simulation::WorldSettings};
 
 /// How far above the ground the camera starts, in metres.
 const START_HEIGHT: f32 = 20.0;
@@ -20,7 +24,11 @@ pub(super) fn plugin(app: &mut App) {
     app.add_systems(OnExit(Screen::Gameplay), reset_camera);
     app.add_systems(
         Update,
-        stop_camera_while_paused.run_if(state_changed::<Pause>),
+        (
+            stop_camera_while_paused.run_if(state_changed::<Pause>),
+            lock_cursor,
+            look_around.in_set(AppSystems::RecordInput),
+        ),
     );
 }
 
@@ -86,6 +94,10 @@ fn set_up_camera(
         FreeCamera {
             walk_speed: 20.0,
             run_speed: 100.0,
+            // [`look_around`] turns the camera instead: the mouse buttons build, and the cursor
+            // stays locked during play. Bind the camera's own grab to inputs nobody presses.
+            mouse_key_cursor_grab: MouseButton::Other(u16::MAX),
+            keyboard_key_toggle_cursor_grab: KeyCode::F35,
             ..default()
         },
     ));
@@ -105,5 +117,52 @@ fn stop_camera_while_paused(pause: Res<State<Pause>>, mut cameras: Query<&mut Fr
         camera.enabled = !pause.get().0;
         // Don't drift on when unpaused.
         camera.velocity = Vec3::ZERO;
+    }
+}
+
+/// Locks and hides the cursor while playing, and frees it in menus, while paused, and when the
+/// window loses focus.
+fn lock_cursor(
+    screen: Res<State<Screen>>,
+    pause: Res<State<Pause>>,
+    mut windows: Query<(&Window, &mut CursorOptions), With<PrimaryWindow>>,
+) {
+    for (window, mut cursor) in &mut windows {
+        let lock = *screen.get() == Screen::Gameplay && !pause.get().0 && window.focused;
+        let grab_mode = if lock {
+            CursorGrabMode::Locked
+        } else {
+            CursorGrabMode::None
+        };
+        if cursor.grab_mode != grab_mode {
+            cursor.grab_mode = grab_mode;
+            cursor.visible = !lock;
+        }
+    }
+}
+
+/// Turns the camera with the mouse while the cursor is locked.
+pub fn look_around(
+    motion: Res<AccumulatedMouseMotion>,
+    windows: Query<&CursorOptions, With<PrimaryWindow>>,
+    mut camera: Query<(&mut Transform, &mut FreeCameraState, &FreeCamera)>,
+) {
+    // The same rate as Bevy's free camera.
+    const RADIANS_PER_DOT: f32 = 1.0 / 180.0;
+    let locked = windows
+        .iter()
+        .any(|c| c.grab_mode == CursorGrabMode::Locked);
+    if !locked || motion.delta == Vec2::ZERO {
+        return;
+    }
+    for (mut transform, mut state, config) in &mut camera {
+        // The free camera reads its starting angles before Update runs.
+        if !state.enabled {
+            continue;
+        }
+        let turn = motion.delta * RADIANS_PER_DOT * config.sensitivity;
+        state.pitch = (state.pitch - turn.y).clamp(-FRAC_PI_2, FRAC_PI_2);
+        state.yaw -= turn.x;
+        transform.rotation = Quat::from_euler(EulerRot::ZYX, 0.0, state.yaw, state.pitch);
     }
 }

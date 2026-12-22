@@ -120,6 +120,32 @@ impl PackedIndices {
             }
         }
     }
+
+    /// Stores a whole row of indices at once. Each must be less than [`Self::capacity`].
+    #[inline]
+    pub fn pack_row(&mut self, row: usize, values: &[u16; CHUNK_SIZE]) {
+        match self.log_bits {
+            0 => self.pack_row_at::<0>(row, values),
+            1 => self.pack_row_at::<1>(row, values),
+            2 => self.pack_row_at::<2>(row, values),
+            3 => self.pack_row_at::<3>(row, values),
+            _ => self.pack_row_at::<4>(row, values),
+        }
+    }
+
+    /// [`Self::pack_row`] with the width fixed at compile time.
+    #[inline]
+    fn pack_row_at<const LOG_BITS: u32>(&mut self, row: usize, values: &[u16; CHUNK_SIZE]) {
+        debug_assert_eq!(LOG_BITS, self.log_bits);
+        let per_word = 64 >> LOG_BITS;
+        let words = &mut self.words[row << LOG_BITS..(row + 1) << LOG_BITS];
+        for (word, values) in words.iter_mut().zip(values.chunks(per_word)) {
+            *word = values
+                .iter()
+                .enumerate()
+                .fold(0, |w, (j, &v)| w | u64::from(v) << (j << LOG_BITS));
+        }
+    }
 }
 
 #[cfg(test)]

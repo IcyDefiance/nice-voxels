@@ -7,3 +7,4 @@
 * [View distance](view-distance.md) - The target view distance is 16.4 km, starting with full detail to 128 m and halving detail beyond.
 * [Machine placement](machine-placement.md) - Machines snap to 1 m by default, or 0.25 m steps, with 90 degree rotations; ports connect only when they line up exactly.
 * [Multiplayer](multiplayer.md) - Single-player and co-op, maybe larger servers later, with three rules from the start that keep it possible.
+* [Building controls](building-controls.md) - Locked cursor, left click removes, right click places, Tab switches 1 m / 0.25 m, keys 1-8 pick a material, 4.5 m reach, no undo yet.
