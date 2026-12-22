@@ -7,14 +7,14 @@ status: draft
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/world
 generated:
   by: claude-code/claude-opus-5-5
-  at: "2026-12-21T01:25:16Z"
+  at: "2026-12-21T03:12:29Z"
 ---
 
 # Summary
 
-The `nice-voxels-world` crate ([`crates/world`](https://github.com/IcyDefiance/nice-voxels/tree/main/crates/world)) holds voxel storage, meshing and LOD, with no Bevy dependency. It started as a benchmark to check whether [two-scale building](/decisions/two-scale-building.md) at 0.25 m with a long view distance is practical. On the CPU side it is: see [Results](#results). GPU drawing hasn't been measured yet.
+The `nice-voxels-world` crate ([`crates/world`](https://github.com/IcyDefiance/nice-voxels/tree/main/crates/world)) holds voxel storage, meshing and LOD, with no Bevy dependency. It started as a benchmark to check whether [two-scale building](/decisions/two-scale-building.md) at 0.25 m with a long view distance is practical. On the CPU side it is: see [Results](#results). The game draws it with [World rendering](/tech/world-rendering.md), which has the GPU measurements.
 
-The page is a draft because the rendering approach and LOD scheme are recommendations, not decisions.
+The page is a draft because the LOD scheme is a recommendation, not a decision.
 
 # Chunks
 
@@ -35,7 +35,8 @@ The page is a draft because the rendering approach and LOD scheme are recommenda
 
 * A chunk at level k+1 covers 2×2×2 chunks of level k at half resolution. Chunk count per ring stays roughly constant while each ring doubles in radius.
 * Each coarse voxel is solid if at least half the 2×2×2 voxels under it are, using the most common solid material. `lod::downsample` implements this for edited chunks.
-* Far terrain should be generated directly at its LOD level from the world-generation function, not generated at full detail and downsampled. The benchmark scenes work this way.
+* Far terrain is generated directly at its LOD level, not at full detail and then downsampled. The `ChunkSource` trait provides chunks at any level, and `Terrain` is the placeholder generator behind it.
+* `LodTree` chooses which chunks to draw at which level, and `border_masks` keeps levels from leaving gaps where they meet. [World rendering](/tech/world-rendering.md) explains both.
 
 # Results
 
@@ -87,6 +88,5 @@ Quads are 8 bytes each on the GPU: 145 MiB for the 2 km case. World generation i
 
 # Not yet measured
 
-* GPU draw cost of tens of millions of quads in Bevy. That decides whether one Bevy `Mesh` per chunk is enough or a custom pipeline with packed quads is needed.
-* World-generation speed.
+* Speed of real world generation; the current terrain is a placeholder.
 * Lighting, collision and saving.

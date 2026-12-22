@@ -1,6 +1,6 @@
 //! A sparse map of chunks, and edits in world coordinates.
 
-use glam::IVec3;
+use glam::{IVec3, USizeVec3};
 use rustc_hash::FxHashMap;
 
 use crate::chunk::{CHUNK_SIZE, Chunk, Voxel, index};
@@ -9,6 +9,8 @@ use crate::chunk::{CHUNK_SIZE, Chunk, Voxel, index};
 pub type ChunkPos = IVec3;
 /// A voxel's position, in voxels (0.25 m each).
 pub type VoxelPos = IVec3;
+/// A position within a chunk, in voxels from its lowest corner.
+pub type LocalPos = USizeVec3;
 
 /// Voxels along one edge of a 1 m block.
 pub const BLOCK: i32 = 4;
@@ -25,10 +27,9 @@ pub const FACES: [IVec3; 6] = [
 
 /// The chunk holding a voxel, and the voxel's local coordinates in it.
 #[inline]
-pub fn split(p: VoxelPos) -> (ChunkPos, [usize; 3]) {
+pub fn split(p: VoxelPos) -> (ChunkPos, LocalPos) {
     let size = IVec3::splat(CHUNK_SIZE as i32);
-    let local = p.rem_euclid(size).to_array().map(|c| c as usize);
-    (p.div_euclid(size), local)
+    (p.div_euclid(size), p.rem_euclid(size).as_usizevec3())
 }
 
 /// Chunks that need remeshing after an edit.
@@ -43,7 +44,7 @@ impl Dirty {
     }
 
     /// Marks `pos`, and each face neighbour whose shared face the edit touched.
-    fn push_touching(&mut self, pos: ChunkPos, lo: [usize; 3], hi: [usize; 3]) {
+    fn push_touching(&mut self, pos: ChunkPos, lo: LocalPos, hi: LocalPos) {
         self.push(pos);
         for axis in 0..3 {
             let d = IVec3::AXES[axis];
@@ -87,17 +88,17 @@ impl World {
 
     /// The voxel at `p`.
     pub fn get_voxel(&self, p: VoxelPos) -> Voxel {
-        let (pos, [x, y, z]) = split(p);
+        let (pos, l) = split(p);
         self.chunk(pos)
-            .map_or(crate::AIR, |c| c.get(index(x, y, z)))
+            .map_or(crate::AIR, |c| c.get(index(l.x, l.y, l.z)))
     }
 
     /// Sets one voxel and marks the chunks to remesh.
     pub fn set_voxel(&mut self, p: VoxelPos, voxel: Voxel, dirty: &mut Dirty) {
-        let (pos, [x, y, z]) = split(p);
+        let (pos, l) = split(p);
         let chunk = self.chunks.entry(pos).or_insert(Chunk::AIR);
-        if chunk.set(index(x, y, z), voxel) {
-            dirty.push_touching(pos, [x, y, z], [x + 1, y + 1, z + 1]);
+        if chunk.set(index(l.x, l.y, l.z), voxel) {
+            dirty.push_touching(pos, l, l + 1);
         }
     }
 
@@ -111,23 +112,17 @@ impl World {
                 for cz in cmin.z..=cmax.z {
                     let pos = IVec3::new(cx, cy, cz);
                     let origin = pos * cs;
-                    let lo = (min - origin)
-                        .max(IVec3::ZERO)
-                        .to_array()
-                        .map(|c| c as usize);
-                    let hi = (max - origin)
-                        .min(IVec3::splat(cs))
-                        .to_array()
-                        .map(|c| c as usize);
+                    let lo = (min - origin).max(IVec3::ZERO).as_usizevec3();
+                    let hi = (max - origin).min(IVec3::splat(cs)).as_usizevec3();
                     let chunk = self.chunks.entry(pos).or_insert(Chunk::AIR);
                     let mut changed = false;
-                    if lo == [0; 3] && hi == [CHUNK_SIZE; 3] {
+                    if lo == LocalPos::ZERO && hi == LocalPos::splat(CHUNK_SIZE) {
                         changed = *chunk != Chunk::Uniform(voxel);
                         *chunk = Chunk::Uniform(voxel);
                     } else {
-                        for y in lo[1]..hi[1] {
-                            for x in lo[0]..hi[0] {
-                                for z in lo[2]..hi[2] {
+                        for y in lo.y..hi.y {
+                            for x in lo.x..hi.x {
+                                for z in lo.z..hi.z {
                                     changed |= chunk.set(index(x, y, z), voxel);
                                 }
                             }
@@ -160,7 +155,7 @@ mod tests {
         assert_eq!(world.get_voxel(IVec3::new(-1, -62, 62)), 5);
         assert_eq!(
             split(IVec3::new(-1, -62, 62)),
-            (IVec3::new(-1, -1, 1), [61, 0, 0])
+            (IVec3::new(-1, -1, 1), LocalPos::new(61, 0, 0))
         );
         // x = 61 touches +x; y = 0 touches -y; z = 0 touches -z.
         assert_eq!(

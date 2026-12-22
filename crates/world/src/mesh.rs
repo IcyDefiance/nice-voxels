@@ -8,6 +8,7 @@ use binary_greedy_meshing as bgm;
 use glam::IVec3;
 
 use crate::chunk::{AIR, CHUNK_SIZE, Chunk, Voxel, index};
+use crate::source::{FULL_ROW, FaceMask};
 use crate::world::{ChunkPos, FACES, World};
 
 /// Voxels along one edge of the padded buffer.
@@ -90,6 +91,36 @@ impl ChunkMesher {
         }
     }
 
+    /// Meshes `chunk`, culling its border faces against `borders`: the solid voxels around it, one
+    /// mask for each of [`FACES`]. See [`border_masks`](crate::source::border_masks). Returns the
+    /// quad count.
+    pub fn mesh_with_borders(&mut self, chunk: &Chunk, borders: &[FaceMask; 6]) -> usize {
+        let buried = || borders.iter().flatten().all(|&row| row == FULL_ROW);
+        if matches!(chunk, Chunk::Uniform(v) if *v == AIR || buried()) {
+            for q in &mut self.mesher.quads {
+                q.clear();
+            }
+            return 0;
+        }
+        let [nx, px, ny, py, nz, pz] = borders;
+        for ly in 0..CHUNK_SIZE {
+            for lx in 0..CHUNK_SIZE {
+                self.fill_row(lx + 1, ly + 1, chunk, lx, ly);
+                self.opaque[lx + 1 + (ly + 1) * P] |=
+                    (nz[ly] >> lx & 1) | (pz[ly] >> lx & 1) << (P - 1);
+            }
+        }
+        // Only the masks matter here: the mesher never reads the materials of border voxels.
+        for l in 0..CHUNK_SIZE {
+            self.opaque[(l + 1) * P] = nx[l] << 1;
+            self.opaque[P - 1 + (l + 1) * P] = px[l] << 1;
+            self.opaque[l + 1] = ny[l] << 1;
+            self.opaque[l + 1 + (P - 1) * P] = py[l] << 1;
+        }
+        self.mesh();
+        self.quad_count()
+    }
+
     /// Copies local row `(lx, ly, 0..62)` of `src` into padded row `(px, py)` and sets that
     /// row's mask to just those voxels. Returns the padded index of the row's first voxel.
     #[inline]
@@ -145,6 +176,23 @@ mod tests {
         let mut mesher = ChunkMesher::new();
         assert_eq!(mesher.mesh_chunk(&world, IVec3::ZERO), 5);
         assert_eq!(mesher.mesh_chunk(&world, IVec3::X), 5);
+    }
+
+    #[test]
+    fn border_masks_match_real_neighbours() {
+        use crate::source::chunk_face_mask;
+        use crate::{ChunkSource, Terrain};
+        let terrain = Terrain::new(5, 30.0);
+        let mut world = World::new();
+        for d in FACES.into_iter().chain([IVec3::ZERO]) {
+            world.insert(d, terrain.chunk(0, d));
+        }
+        let borders =
+            std::array::from_fn(|f| chunk_face_mask(world.chunk(FACES[f]).unwrap(), f ^ 1));
+        let (mut a, mut b) = (ChunkMesher::new(), ChunkMesher::new());
+        a.mesh_chunk(&world, IVec3::ZERO);
+        assert!(b.mesh_with_borders(world.chunk(IVec3::ZERO).unwrap(), &borders) > 0);
+        assert_eq!(a.quads(), b.quads());
     }
 
     #[test]

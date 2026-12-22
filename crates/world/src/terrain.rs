@@ -1,0 +1,298 @@
+//! Placeholder terrain: rolling hills, with mountains when there's enough relief.
+//!
+//! The terrain depends only on the seed, the relief and the position, so a client and a server
+//! generate the same voxels. That relies on using only basic float operations and `sqrt`, which
+//! give the same result on every machine. Don't use functions like `sin` or `powf` here.
+
+use std::ops::Range;
+use std::sync::{Arc, Mutex};
+
+use fastnoise_lite::{FastNoiseLite, NoiseType};
+use rustc_hash::FxHashMap;
+
+use crate::chunk::{AIR, CHUNK_AREA, CHUNK_SIZE, CHUNK_VOLUME, Chunk, Voxel, index};
+use crate::source::{ChunkSource, FaceMask};
+use crate::world::ChunkPos;
+
+/// Materials the terrain is made of.
+pub mod material {
+    use crate::chunk::Voxel;
+
+    pub const STONE: Voxel = 1;
+    pub const DIRT: Voxel = 2;
+    pub const GRASS: Voxel = 3;
+    pub const SNOW: Voxel = 4;
+}
+use material::*;
+
+/// Depth of dirt over stone, in voxels.
+const DIRT_DEPTH: i32 = 12;
+/// Height above which the ground is snow instead of grass, in voxels.
+const SNOW_HEIGHT: i32 = 280;
+/// The most relief that comes from hills, in metres. The rest comes from mountains.
+const HILL_RELIEF: f32 = 30.0;
+/// Hill wavelength, in voxels.
+const HILL_WAVELENGTH: f32 = 250.0;
+/// Octaves in each of the hills and mountains, each half the size of the last.
+const OCTAVES: u32 = 4;
+/// Heightmaps kept in each half of the cache; each is 15 KiB.
+const CACHED_MAPS: usize = 2048;
+
+/// The placeholder terrain generator.
+pub struct Terrain {
+    octaves: Vec<Octave>,
+    /// The surface stays within this many voxels of zero.
+    max_height: f32,
+    cache: Mutex<Cache>,
+}
+
+struct Octave {
+    noise: FastNoiseLite,
+    wavelength: f32,
+    /// In voxels.
+    amplitude: f32,
+}
+
+/// Surface heights for one chunk's columns, indexed by `z + x * CHUNK_SIZE`.
+struct HeightMap {
+    /// The first height, in full-detail voxels, that is air.
+    heights: [i32; CHUNK_AREA],
+    min: i32,
+    max: i32,
+}
+
+/// Recently used heightmaps. Vertically stacked and neighbouring chunks share them.
+#[derive(Default)]
+struct Cache {
+    new: FxHashMap<(u32, i32, i32), Arc<HeightMap>>,
+    /// Dropped when `new` fills up and replaces it.
+    old: FxHashMap<(u32, i32, i32), Arc<HeightMap>>,
+}
+
+impl Terrain {
+    /// Terrain for a world seed, with `relief` metres between the lowest and highest possible
+    /// ground.
+    pub fn new(seed: u64, relief: f32) -> Self {
+        let hills = relief.min(HILL_RELIEF);
+        let mountains = relief - hills;
+        let mut octaves = Vec::new();
+        // Mountains are 10 times as wide as they are tall.
+        for (relief, wavelength) in [(hills, HILL_WAVELENGTH), (mountains, mountains * 40.0)] {
+            // Amplitudes halve each octave; scale them to add up to half the relief.
+            let mut amplitude = relief * 4.0 / 2.0 / (2.0 - 0.5 / (1 << (OCTAVES - 2)) as f32);
+            let mut wavelength = wavelength;
+            for _ in 0..OCTAVES {
+                if amplitude > 0.0 {
+                    let mut noise =
+                        FastNoiseLite::with_seed(octave_seed(seed, octaves.len() as u64));
+                    noise.set_noise_type(Some(NoiseType::OpenSimplex2));
+                    noise.set_frequency(Some(1.0 / wavelength));
+                    octaves.push(Octave {
+                        noise,
+                        wavelength,
+                        amplitude,
+                    });
+                }
+                amplitude /= 2.0;
+                wavelength /= 2.0;
+            }
+        }
+        Self {
+            max_height: octaves.iter().map(|o| o.amplitude).sum(),
+            octaves,
+            cache: Mutex::default(),
+        }
+    }
+
+    /// The first air voxel above the ground at column `(x, z)`, at full detail.
+    pub fn height(&self, x: i32, z: i32) -> i32 {
+        self.height_at_level(0, x, z)
+    }
+
+    /// Leaves out detail too fine for the level's voxels, which would only add noise.
+    fn height_at_level(&self, level: u32, x: i32, z: i32) -> i32 {
+        let finest = (4 << level) as f32;
+        self.octaves
+            .iter()
+            .filter(|o| o.wavelength >= finest)
+            .map(|o| o.amplitude * o.noise.get_noise_2d(x as f32, z as f32).clamp(-1.0, 1.0))
+            .sum::<f32>()
+            .floor() as i32
+    }
+
+    fn height_map(&self, level: u32, x: i32, z: i32) -> Arc<HeightMap> {
+        let key = (level, x, z);
+        {
+            let cache = self.cache.lock().unwrap();
+            if let Some(map) = cache.new.get(&key).or_else(|| cache.old.get(&key)) {
+                return map.clone();
+            }
+        }
+        let mut heights = [0; CHUNK_AREA];
+        for (i, height) in heights.iter_mut().enumerate() {
+            let x = voxel_centre(level, x, i / CHUNK_SIZE);
+            let z = voxel_centre(level, z, i % CHUNK_SIZE);
+            *height = self.height_at_level(level, x, z);
+        }
+        let map = Arc::new(HeightMap {
+            min: *heights.iter().min().unwrap(),
+            max: *heights.iter().max().unwrap(),
+            heights,
+        });
+        let mut cache = self.cache.lock().unwrap();
+        if cache.new.len() >= CACHED_MAPS {
+            cache.old = std::mem::take(&mut cache.new);
+        }
+        cache.new.insert(key, map.clone());
+        map
+    }
+}
+
+/// A different noise seed for each octave.
+fn octave_seed(seed: u64, octave: u64) -> i32 {
+    // The SplitMix64 mixing function.
+    let mut h = seed.wrapping_add((octave + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    h = (h ^ h >> 30).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h = (h ^ h >> 27).wrapping_mul(0x94D0_49BB_1331_11EB);
+    (h ^ h >> 31) as i32
+}
+
+/// Along one axis, the full-detail voxel at the centre of a level's voxel `local` in chunk
+/// `chunk`.
+fn voxel_centre(level: u32, chunk: i32, local: usize) -> i32 {
+    ((chunk * CHUNK_SIZE as i32 + local as i32) << level) + ((1 << level) >> 1)
+}
+
+/// The material `y` at a level where voxels are `step` wide, in a column of height `height`.
+fn material_at(y: i32, height: i32, step: i32) -> Voxel {
+    if y >= height {
+        AIR
+    } else if y + step >= height {
+        if height > SNOW_HEIGHT { SNOW } else { GRASS }
+    } else if y >= height - DIRT_DEPTH {
+        DIRT
+    } else {
+        STONE
+    }
+}
+
+impl ChunkSource for Terrain {
+    fn chunk(&self, level: u32, pos: ChunkPos) -> Chunk {
+        let map = self.height_map(level, pos.x, pos.z);
+        let step = 1 << level;
+        let bottom = voxel_centre(level, pos.y, 0);
+        let top = voxel_centre(level, pos.y, CHUNK_SIZE - 1);
+        if bottom >= map.max {
+            return Chunk::AIR;
+        }
+        if top + step < map.min && top < map.min - DIRT_DEPTH {
+            return Chunk::Uniform(STONE);
+        }
+        let mut dense = vec![AIR; CHUNK_VOLUME];
+        for y in 0..CHUNK_SIZE {
+            let wy = voxel_centre(level, pos.y, y);
+            let layer = &mut dense[index(0, y, 0)..][..CHUNK_AREA];
+            for (voxel, &height) in layer.iter_mut().zip(&map.heights) {
+                *voxel = material_at(wy, height, step);
+            }
+        }
+        Chunk::from_dense(&dense)
+    }
+
+    fn face_mask(&self, level: u32, pos: ChunkPos, face: usize) -> FaceMask {
+        let map = self.height_map(level, pos.x, pos.z);
+        let layer = if face & 1 == 0 { 0 } else { CHUNK_SIZE - 1 };
+        std::array::from_fn(|row| {
+            (0..CHUNK_SIZE).fold(0, |bits, bit| {
+                let (x, y, z) = match face / 2 {
+                    0 => (layer, row, bit),
+                    1 => (row, layer, bit),
+                    _ => (bit, row, layer),
+                };
+                let solid = voxel_centre(level, pos.y, y) < map.heights[z + x * CHUNK_SIZE];
+                bits | (solid as u64) << bit
+            })
+        })
+    }
+
+    fn surface_range(&self) -> Range<i32> {
+        let max = self.max_height.ceil() as i32;
+        -max - 1..max + 1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use glam::IVec3;
+
+    use super::*;
+    use crate::source::chunk_face_mask;
+
+    /// Chunks around the surface at several levels.
+    fn positions(terrain: &Terrain) -> Vec<(u32, ChunkPos)> {
+        let mut out = Vec::new();
+        for level in 0..6 {
+            for (x, z) in [(0, 0), (-3, 2), (40, -17)] {
+                let size = CHUNK_SIZE as i32;
+                let y = terrain.height((x * size) << level, (z * size) << level) >> level;
+                for dy in -1..=1 {
+                    out.push((level, IVec3::new(x, y.div_euclid(size) + dy, z)));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn same_seed_same_terrain() {
+        // FNV-1a over every chunk's bytes. If this changes, worlds made with older versions
+        // change too, and clients no longer match servers running the old version.
+        let mut hash = 0xCBF2_9CE4_8422_2325_u64;
+        let terrain = Terrain::new(42, 300.0);
+        for (level, pos) in positions(&terrain) {
+            for byte in terrain.chunk(level, pos).to_bytes() {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01B3);
+            }
+        }
+        assert_eq!(hash, 0xEC20_E079_0B93_EBFB, "{hash:#x}");
+    }
+
+    #[test]
+    fn different_seeds_differ() {
+        let heights = |seed| {
+            let t = Terrain::new(seed, 30.0);
+            (0..100).map(|i| t.height(i * 37, i)).collect::<Vec<_>>()
+        };
+        assert_ne!(heights(1), heights(2));
+        // Seeds that differ only in the high bits differ too.
+        assert_ne!(heights(1), heights(1 | 1 << 40));
+    }
+
+    #[test]
+    fn face_masks_match_chunks() {
+        let terrain = Terrain::new(3, 300.0);
+        for (level, pos) in positions(&terrain) {
+            let chunk = terrain.chunk(level, pos);
+            for face in 0..6 {
+                assert_eq!(
+                    terrain.face_mask(level, pos, face),
+                    chunk_face_mask(&chunk, face),
+                    "level {level}, chunk {pos}, face {face}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn surface_stays_in_range() {
+        for relief in [30.0, 300.0] {
+            let terrain = Terrain::new(9, relief);
+            let range = terrain.surface_range();
+            assert!(range.len() as f32 <= relief * 4.0 + 4.0);
+            for i in 0..20_000 {
+                let h = terrain.height(i * 113, i * -71);
+                assert!(range.contains(&h), "{h} outside {range:?}");
+            }
+        }
+    }
+}

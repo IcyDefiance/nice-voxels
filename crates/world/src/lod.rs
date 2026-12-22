@@ -4,6 +4,8 @@
 //! coarse voxel takes the 2×2×2 voxels under it: solid if at least half are solid, using the
 //! most common solid material. A 1 m block is 4 voxels, so it survives intact to level 2.
 
+use glam::USizeVec3;
+
 use crate::chunk::{AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, Voxel, index};
 
 const HALF: usize = CHUNK_SIZE / 2;
@@ -19,11 +21,11 @@ pub fn downsample(children: [&Chunk; 8]) -> Chunk {
     let mut out = vec![AIR; CHUNK_VOLUME];
     let mut fine = vec![AIR; CHUNK_VOLUME];
     for (i, child) in children.iter().enumerate() {
-        let off = [i & 1, (i >> 1) & 1, (i >> 2) & 1].map(|o| o * HALF);
+        let off = USizeVec3::new(i & 1, (i >> 1) & 1, i >> 2) * HALF;
         if let Chunk::Uniform(v) = child {
             for y in 0..HALF {
                 for x in 0..HALF {
-                    let start = index(off[0] + x, off[1] + y, off[2]);
+                    let start = index(off.x + x, off.y + y, off.z);
                     out[start..start + HALF].fill(*v);
                 }
             }
@@ -37,7 +39,7 @@ pub fn downsample(children: [&Chunk; 8]) -> Chunk {
                     for (j, c) in cell.iter_mut().enumerate() {
                         *c = fine[index(2 * x + (j & 1), 2 * y + ((j >> 1) & 1), 2 * z + (j >> 2))];
                     }
-                    out[index(off[0] + x, off[1] + y, off[2] + z)] = coarse_voxel(cell);
+                    out[index(off.x + x, off.y + y, off.z + z)] = coarse_voxel(cell);
                 }
             }
         }

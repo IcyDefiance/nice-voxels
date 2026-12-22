@@ -8,8 +8,11 @@ edition = "2024"
 members = ["crates/world"]
 
 [dependencies]
+nice-voxels-world = { path = "crates/world" }
+# Only for the types its quads come in; the world crate does the meshing.
+binary-greedy-meshing = "0.6.4"
 # Use only the features we need to improve compile time and size
-bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui", "audio"] }
+bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui", "audio", "free_camera"] }
 # Compile out low-severity logs to improve performance.
 # Remove these features if you want to profile your game with tracy.
 # (see <https://github.com/bevyengine/bevy/blob/main/docs/profiling.md#tracy-profiler>)
@@ -37,6 +40,9 @@ dev_native = [
     "bevy/embedded_watcher",
 ]
 
+
+# Adds a `--benchmark` flag that measures drawing the voxel world; see `src/voxel_world/benchmark.rs`.
+benchmark = []
 
 [package.metadata.bevy_cli.release]
 # Disable dev features for release builds.

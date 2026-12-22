@@ -6,7 +6,7 @@ tags: [vision, design]
 status: draft
 generated:
   by: claude-code/claude-opus-5-5
-  at: "2026-12-20T23:25:34Z"
+  at: "2026-12-21T03:12:29Z"
 ---
 
 # Summary
@@ -27,6 +27,6 @@ The intent is "kinda-sorta" like GregTech: New Horizons rather than a copy of it
 Nothing beyond the points above has been decided yet. Still open:
 
 * Progression structure: how many tiers there are, and what gates each one.
-* World: generation, and the exact view distance. Voxel scale and building are settled in [Two-scale building](/decisions/two-scale-building.md).
+* World generation. The current terrain is a placeholder. Voxel scale and building are settled in [Two-scale building](/decisions/two-scale-building.md), and view distance in [View distance](/decisions/view-distance.md).
 * Logistics: belts, pipes, power and how they look in a voxel world.
-* Single player, multiplayer, or both.
+* How large public servers might get, if they come. That the game is both single-player and co-op is settled in [Multiplayer](/decisions/multiplayer.md).
