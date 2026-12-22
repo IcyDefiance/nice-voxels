@@ -6,7 +6,7 @@
 use std::fmt;
 
 use fastnoise_lite::{FastNoiseLite, FractalType, NoiseType};
-use glam::IVec3;
+use glam::{IVec3, USizeVec3};
 
 use nice_voxels_world::{AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkPos, Voxel, World, index};
 
@@ -78,7 +78,7 @@ impl Scene {
         for y in 0..CHUNK_SIZE {
             for x in 0..CHUNK_SIZE {
                 for z in 0..CHUNK_SIZE {
-                    dense[index(x, y, z)] = sample(world_pos(level, pos, [x, y, z]));
+                    dense[index(x, y, z)] = sample(world_pos(level, pos, USizeVec3::new(x, y, z)));
                 }
             }
         }
@@ -107,10 +107,9 @@ impl fmt::Display for Scene {
 }
 
 /// The world voxel a local voxel of an LOD-level chunk samples: the centre of its cell.
-fn world_pos(level: u32, pos: ChunkPos, local: [usize; 3]) -> IVec3 {
+fn world_pos(level: u32, pos: ChunkPos, local: USizeVec3) -> IVec3 {
     let half = (1 << level) >> 1;
-    let local = IVec3::from(local.map(|c| c as i32));
-    ((pos * CHUNK_SIZE as i32 + local) << level) + half
+    ((pos * CHUNK_SIZE as i32 + local.as_ivec3()) << level) + half
 }
 
 fn terrain_chunk(level: u32, pos: ChunkPos) -> Chunk {
@@ -123,12 +122,12 @@ fn terrain_chunk(level: u32, pos: ChunkPos) -> Chunk {
     let mut dense = vec![AIR; CHUNK_VOLUME];
     for x in 0..CHUNK_SIZE {
         for z in 0..CHUNK_SIZE {
-            let column = world_pos(level, pos, [x, 0, z]);
+            let column = world_pos(level, pos, USizeVec3::new(x, 0, z));
             // ±15 m of hills around y = 31 voxels.
             let height =
                 (31.0 + 60.0 * noise.get_noise_2d(column.x as f32, column.z as f32)) as i32;
             for y in 0..CHUNK_SIZE {
-                let wy = world_pos(level, pos, [x, y, z]).y;
+                let wy = world_pos(level, pos, USizeVec3::new(x, y, z)).y;
                 dense[index(x, y, z)] = if wy >= height {
                     AIR
                 } else if wy + step >= height {
@@ -180,11 +179,15 @@ fn opening(along: i32, cy: i32, front: bool) -> Option<Opening> {
 }
 
 fn house(p: IVec3, carved: bool) -> Voxel {
-    let [x, y, z] = p.to_array();
+    let IVec3 { x, y, z } = p;
     if y < GROUND {
         return if y == GROUND - 1 { GRASS } else { STONE };
     }
-    let [cx, cy, cz] = p.div_euclid(IVec3::splat(4)).to_array();
+    let IVec3 {
+        x: cx,
+        y: cy,
+        z: cz,
+    } = p.div_euclid(IVec3::splat(4));
     let in_x = (LO..=HI).contains(&cx);
     let in_z = (LO..=HI).contains(&cz);
     // Outer faces of the walls, in voxels.

@@ -30,20 +30,21 @@ pub fn build(quads: &[Vec<Quad>; 6]) -> Option<ChunkMesh> {
     let mut indices = Vec::with_capacity(count * 6);
     for (i, list) in quads.iter().enumerate() {
         let face = Face::from(i as u8);
-        let normal = face.n().map(|c| c as f32);
+        let normal = IVec3::from(face.n()).as_vec3();
         for quad in list {
             let first = positions.len() as u32;
             indices.extend([0, 1, 2, 1, 3, 2].map(|i| first + i));
             let corners = face.vertices_packed(*quad);
-            positions.extend(corners.map(|v| v.xyz().map(|c| c as f32)));
+            positions.extend(corners.map(|v| UVec3::from(v.xyz()).as_vec3()));
             normals.extend([normal; 4]);
             colors.extend([color(quad.voxel_id() as Voxel); 4]);
         }
     }
     let (min, max) = positions
         .iter()
-        .map(|&p| Vec3::from(p))
-        .fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(p), hi.max(p)));
+        .fold((Vec3::MAX, Vec3::MIN), |(lo, hi), &p| {
+            (lo.min(p), hi.max(p))
+        });
 
     let mut mesh = Mesh::new(
         PrimitiveTopology::TriangleList,
@@ -119,7 +120,7 @@ mod tests {
         assert_eq!(indices.len(), 36);
         for (i, triangle) in indices.chunks(3).enumerate() {
             let [a, b, c] = [0, 1, 2].map(|j| Vec3::from(positions[triangle[j]]));
-            let expected = Vec3::from(Face::from((i / 2) as u8).n().map(|c| c as f32));
+            let expected = IVec3::from(Face::from((i / 2) as u8).n()).as_vec3();
             assert_eq!((b - a).cross(c - a).normalize(), expected, "face {}", i / 2);
         }
     }

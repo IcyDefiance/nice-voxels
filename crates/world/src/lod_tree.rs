@@ -51,9 +51,12 @@ impl Node {
 
     /// The eight chunks one level finer that cover this one.
     pub fn children(self) -> [Node; 8] {
-        std::array::from_fn(|i| Node {
-            level: self.level - 1,
-            pos: self.pos * 2 + IVec3::from([i & 1, i >> 1 & 1, i >> 2].map(|c| c as i32)),
+        std::array::from_fn(|i| {
+            let i = i as i32;
+            Node {
+                level: self.level - 1,
+                pos: self.pos * 2 + IVec3::new(i & 1, i >> 1 & 1, i >> 2),
+            }
         })
     }
 

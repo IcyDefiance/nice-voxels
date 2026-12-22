@@ -19,4 +19,4 @@ pub use lod_tree::{Change, LodSettings, LodTree, Node};
 pub use mesh::{ChunkMesher, Quad, has_no_faces};
 pub use source::{ChunkSource, FaceMask, border_masks};
 pub use terrain::Terrain;
-pub use world::{BLOCK, ChunkPos, Dirty, VoxelPos, World, split};
+pub use world::{BLOCK, ChunkPos, Dirty, LocalPos, VoxelPos, World, split};

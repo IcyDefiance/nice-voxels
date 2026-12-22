@@ -239,7 +239,7 @@ mod lod {
         let world = world(scene);
         let children: [&Chunk; 8] = std::array::from_fn(|i| {
             world
-                .chunk(IVec3::from([i & 1, (i >> 1) & 1, i >> 2].map(|c| c as i32)))
+                .chunk(IVec3::new(i as i32 & 1, (i as i32 >> 1) & 1, i as i32 >> 2))
                 .unwrap()
         });
         bencher.bench_local(|| downsample(black_box(children)));
