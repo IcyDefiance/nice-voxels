@@ -18,7 +18,7 @@ use bevy::{platform::cell::SyncCell, prelude::*};
 use bevy_quinnet::{
     client::{
         ClientConnectionConfiguration, ClientConnectionConfigurationDefaultables, QuinnetClient,
-        QuinnetClientPlugin,
+        QuinnetClientPlugin, QuinnetConnectionError,
         certificate::CertificateVerificationMode,
         connection::{ClientAddrConfiguration, ConnectionFailedEvent, ConnectionState},
     },
@@ -458,7 +458,12 @@ fn receive_from_server(
                 ConnectionState::Connected => {}
                 ConnectionState::Disconnected => {
                     closed = Some(match failures.read().last() {
-                        Some(failure) => format!("Couldn't connect: {}.", failure.err),
+                        Some(failure) => match &failure.err {
+                            QuinnetConnectionError::QuicConnectionError(
+                                quinn::ConnectionError::TimedOut,
+                            ) => "Couldn't connect: the server didn't answer.".to_string(),
+                            error => format!("Couldn't connect: {error}."),
+                        },
                         None => "Lost the connection to the server.".to_string(),
                     });
                 }

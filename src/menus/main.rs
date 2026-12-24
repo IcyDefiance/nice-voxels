@@ -1,20 +1,32 @@
 //! The main menu (seen on the title screen).
 
 use bevy::prelude::*;
+use nice_voxels_multiplayer::protocol::DEFAULT_PORT;
 
-use crate::{asset_tracking::ResourceHandles, menus::Menu, screens::Screen, theme::widget};
+use crate::{
+    menus::Menu,
+    session::{self, Notice, Play},
+    theme::widget,
+};
 
 pub(super) fn plugin(app: &mut App) {
-    app.add_systems(OnEnter(Menu::Main), spawn_main_menu.spawn());
+    app.add_systems(OnEnter(Menu::Main), spawn_main_menu);
 }
 
-fn spawn_main_menu() -> impl Scene {
-    bsn! {
+fn spawn_main_menu(mut commands: Commands, notice: Res<Notice>) {
+    let notice = notice.0.clone().unwrap_or_default();
+    commands.spawn_scene(bsn! {
         @widget::ui_root("Main Menu")
         GlobalZIndex(2)
         DespawnOnExit<Menu>(Menu::Main)
         Children [
-            @widget::button("Play", enter_loading_or_gameplay_screen)
+            @widget::label(notice)
+            --
+            @widget::button("Play", play_alone)
+            --
+            @widget::button("Host", host)
+            --
+            @widget::button("Join", open_join_menu)
             --
             @widget::button("Settings", open_settings_menu)
             --
@@ -22,19 +34,19 @@ fn spawn_main_menu() -> impl Scene {
             --
             @widget::button("Exit", exit_app)
         ]
-    }
+    });
 }
 
-fn enter_loading_or_gameplay_screen(
-    _: On<PointerClick>,
-    resource_handles: Res<ResourceHandles>,
-    mut next_screen: ResMut<NextState<Screen>>,
-) {
-    if resource_handles.is_all_done() {
-        next_screen.set(Screen::Gameplay);
-    } else {
-        next_screen.set(Screen::Loading);
-    }
+fn play_alone(_: On<PointerClick>, mut commands: Commands) {
+    commands.queue(|world: &mut World| session::play(world, Play::Alone));
+}
+
+fn host(_: On<PointerClick>, mut commands: Commands) {
+    commands.queue(|world: &mut World| session::play(world, Play::Host(DEFAULT_PORT)));
+}
+
+fn open_join_menu(_: On<PointerClick>, mut next_menu: ResMut<NextState<Menu>>) {
+    next_menu.set(Menu::Join);
 }
 
 fn open_settings_menu(_: On<PointerClick>, mut next_menu: ResMut<NextState<Menu>>) {

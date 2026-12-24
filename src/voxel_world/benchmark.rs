@@ -34,6 +34,10 @@ use bevy::{
         view::screenshot::{Screenshot, save_to_disk},
     },
 };
+use nice_voxels_multiplayer::{
+    client::{EditRequest, WorldSettings},
+    server::{EditLimits, ServerConfig},
+};
 use nice_voxels_world::{EditCommand, EditOp, EditShape, Terrain, material};
 
 use super::streaming::EditTiming;
@@ -44,7 +48,7 @@ use super::{
 use crate::{
     AppSystems,
     screens::Screen,
-    simulation::{EditRequest, WorldSettings},
+    session::{self, NewWorld, Play},
 };
 
 /// Frames to draw before measuring, so one-off work like compiling shaders isn't counted.
@@ -65,8 +69,10 @@ pub fn plugin(app: &mut App) {
         view_radius: 512.0,
         ..default()
     };
-    let mut world = WorldSettings {
+    let mut world = ServerConfig {
         relief: 30.0,
+        // It edits from far away.
+        edit_limits: EditLimits::NONE,
         ..default()
     };
     let mut size = UVec2::new(2560, 1440);
@@ -91,7 +97,7 @@ pub fn plugin(app: &mut App) {
         }
     }
     app.insert_resource(view)
-        .insert_resource(world)
+        .insert_resource(NewWorld(world))
         .insert_resource(Benchmark {
             size,
             screenshots,
@@ -152,7 +158,6 @@ fn start(
     mut benchmark: ResMut<Benchmark>,
     mut images: ResMut<Assets<Image>>,
     camera: Single<Entity, With<Camera3d>>,
-    mut screen: ResMut<NextState<Screen>>,
     adapter: Res<RenderAdapterInfo>,
 ) {
     let size = benchmark.size;
@@ -161,7 +166,7 @@ fn start(
     commands
         .entity(*camera)
         .insert(RenderTarget::Image(benchmark.target.clone().into()));
-    screen.set(Screen::Gameplay);
+    commands.queue(|world: &mut World| session::play(world, Play::Alone));
     println!("{} at {}x{}", adapter.name, size.x, size.y);
 }
 

@@ -10,10 +10,11 @@ use bevy::{
     prelude::*,
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
+use nice_voxels_multiplayer::client::WorldSettings;
 use nice_voxels_world::Terrain;
 
 use super::{VoxelViewSettings, streaming::VOXEL_SIZE};
-use crate::{AppSystems, Pause, screens::Screen, simulation::WorldSettings};
+use crate::{AppSystems, Pause, screens::Screen};
 
 /// How far above the ground the camera starts, in metres.
 const START_HEIGHT: f32 = 20.0;

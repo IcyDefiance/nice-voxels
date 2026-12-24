@@ -2,7 +2,13 @@
 
 use std::borrow::Cow;
 
-use bevy::{ecs::system::IntoObserverSystem, prelude::*};
+use bevy::{
+    ecs::system::IntoObserverSystem,
+    input_focus::AutoFocus,
+    prelude::*,
+    text::{EditableText, TextCursorStyle},
+    ui_widgets::TextInput,
+};
 
 use crate::theme::{interaction::InteractionPalette, palette::*};
 
@@ -120,5 +126,30 @@ where
             @button_bundle
             @on(action)
         ]
+    }
+}
+
+/// A field to type a line of text in. It has the keyboard's focus once spawned.
+pub fn text_field(text: impl Into<String>) -> impl Scene {
+    let text = EditableText {
+        max_characters: Some(100),
+        ..EditableText::new(text.into())
+    };
+    bsn! {
+        #TextField
+        Node {
+            width: px(480),
+            padding: {px(12).all()},
+            border: {px(2).all()},
+        }
+        BackgroundColor(FIELD_BACKGROUND)
+        BorderColor::all(BUTTON_BACKGROUND)
+        TextInput
+        ~{text}
+        TextLayout { linebreak: LineBreak::NoWrap }
+        TextFont { font_size: px(28.0) }
+        TextColor(BUTTON_TEXT)
+        TextCursorStyle
+        AutoFocus
     }
 }

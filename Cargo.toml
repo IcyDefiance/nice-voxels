@@ -8,6 +8,7 @@ edition = "2024"
 members = ["crates/multiplayer", "crates/world"]
 
 [dependencies]
+nice-voxels-multiplayer = { path = "crates/multiplayer" }
 nice-voxels-world = { path = "crates/world" }
 # Only for the types its quads come in; the world crate does the meshing.
 binary-greedy-meshing = "0.6.4"

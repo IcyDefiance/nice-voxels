@@ -79,6 +79,14 @@ pub struct PredictEdits;
 #[derive(Resource, Clone)]
 pub struct SimWorld(pub Arc<EditedWorld>);
 
+/// What the world was generated from. Exists only while playing.
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct WorldSettings {
+    pub seed: u64,
+    /// Metres between the lowest and highest possible ground.
+    pub relief: f32,
+}
+
 /// The player's own id. Exists only while playing.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LocalPlayer(pub PlayerId);
@@ -178,6 +186,7 @@ pub fn connect(world: &mut World, to: ConnectTo) {
 pub fn disconnect(world: &mut World) {
     world.remove_resource::<Session>();
     world.remove_resource::<SimWorld>();
+    world.remove_resource::<WorldSettings>();
     world.remove_resource::<LocalPlayer>();
     link::disconnect(world);
     // Nothing from this connection may reach the next one.
@@ -377,6 +386,10 @@ fn finish_join(mut commands: Commands, mut session: ResMut<Session>) {
                 world.apply(command);
             }
             let world = PredictedWorld::new(world);
+            commands.insert_resource(WorldSettings {
+                seed: join.seed,
+                relief: join.relief,
+            });
             commands.insert_resource(SimWorld(world.world().clone()));
             commands.insert_resource(LocalPlayer(player));
             session.stage = Stage::Playing(world);

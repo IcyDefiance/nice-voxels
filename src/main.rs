@@ -9,8 +9,9 @@ mod audio;
 mod dev_tools;
 mod editing;
 mod menus;
+mod players;
 mod screens;
-mod simulation;
+mod session;
 mod theme;
 mod voxel_world;
 
@@ -59,8 +60,9 @@ impl Plugin for AppPlugin {
             #[cfg(feature = "dev")]
             dev_tools::plugin,
             menus::plugin,
+            players::plugin,
             screens::plugin,
-            simulation::plugin,
+            session::plugin,
             editing::plugin,
             theme::plugin,
             voxel_world::plugin,
@@ -68,6 +70,12 @@ impl Plugin for AppPlugin {
         #[cfg(feature = "benchmark")]
         if voxel_world::benchmark::requested() {
             app.add_plugins(voxel_world::benchmark::plugin);
+        }
+        if let Some(how) = session::requested(std::env::args()) {
+            app.add_systems(PostStartup, move |mut commands: Commands| {
+                let how = how.clone();
+                commands.queue(|world: &mut World| session::play(world, how));
+            });
         }
 
         // Order new `AppSystems` variants by adding them here:

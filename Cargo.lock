@@ -4274,6 +4274,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "binary-greedy-meshing",
+ "nice-voxels-multiplayer",
  "nice-voxels-world",
  "tracing",
 ]

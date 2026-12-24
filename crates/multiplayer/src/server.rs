@@ -46,6 +46,7 @@ const BATCH_BYTES: usize = 256 * 1024;
 const JOIN_WINDOW_BYTES: usize = 4 * 1024 * 1024;
 
 /// What world to run, and who may join.
+#[derive(Clone, Copy, Debug)]
 pub struct ServerConfig {
     pub seed: u64,
     /// Metres between the lowest and highest possible ground.
