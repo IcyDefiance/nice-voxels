@@ -119,6 +119,8 @@ pub struct LodTree {
     split: FxHashSet<Node>,
     /// Loaded but not drawn yet.
     ready: FxHashSet<Node>,
+    /// Chunks that may hold faces outside the surface range, such as edited ones.
+    content: FxHashSet<Node>,
 }
 
 impl LodTree {
@@ -134,6 +136,7 @@ impl LodTree {
             shown: FxHashSet::default(),
             split: FxHashSet::default(),
             ready: FxHashSet::default(),
+            content: FxHashSet::default(),
         }
     }
 
@@ -160,7 +163,31 @@ impl LodTree {
         let bottom = node.origin().y;
         // Above the surface is all air. Below it, leave room for the coarser voxels of a neighbour.
         let margin = 2 << node.level;
-        bottom < self.surface.end && bottom + node.size() + margin > self.surface.start
+        (bottom < self.surface.end && bottom + node.size() + margin > self.surface.start)
+            || self.content.contains(&node)
+    }
+
+    /// Records that the full-detail chunk at `pos` may hold faces whatever its height, because it
+    /// was edited. Its face neighbours, which may now show faces into it, and all their coarser
+    /// chunks count too. Returns whether anything is new; if so, call [`set_camera`](Self::set_camera)
+    /// again.
+    pub fn add_content(&mut self, pos: ChunkPos) -> bool {
+        let mut added = false;
+        for d in FACES.into_iter().chain([IVec3::ZERO]) {
+            let mut node = Node {
+                level: 0,
+                pos: pos + d,
+            };
+            // Once a chunk is known, so are its coarser ones.
+            while self.content.insert(node) {
+                added = true;
+                if node.level >= self.top_level {
+                    break;
+                }
+                node = node.parent();
+            }
+        }
+        added
     }
 
     /// Works out the wanted tree for a camera position, in full-detail voxels.
@@ -272,6 +299,18 @@ impl LodTree {
                 .collect();
             for root in new_roots {
                 self.show(root, &mut changes);
+            }
+
+            // Chunks that gained content after their parent was split, such as edited ones.
+            let late_children: Vec<Node> = self
+                .ready
+                .iter()
+                .filter(|n| n.level < self.top_level && self.wanted.contains(n))
+                .filter(|n| self.split.contains(&n.parent()) && !self.split.contains(n))
+                .copied()
+                .collect();
+            for node in late_children {
+                self.show(node, &mut changes);
             }
 
             // Coarse to fine, so that one split can make room for the next.
@@ -462,7 +501,20 @@ mod tests {
                 return;
             }
         }
-        panic!("never settled");
+        let bad: Vec<_> = tree
+            .wanted
+            .iter()
+            .filter(|n| !tree.shown.contains(n) && !tree.split.contains(n))
+            .collect();
+        let bad_split: Vec<_> = tree
+            .split
+            .iter()
+            .filter(|n| !tree.wanted_split.contains(n))
+            .collect();
+        panic!(
+            "never settled: {bad:?} {bad_split:?} missing {:?}",
+            tree.missing()
+        );
     }
 
     #[test]
@@ -543,6 +595,30 @@ mod tests {
             tree.set_camera(DVec3::X * x);
             assert!(tree.missing().is_empty());
         }
+    }
+
+    #[test]
+    fn edited_chunks_outside_the_surface_are_drawn() {
+        let mut tree = LodTree::new(settings(2000.0), -60..60);
+        tree.set_camera(DVec3::new(0.0, 200.0, 0.0));
+        settle(&mut tree);
+        // Chunk y = 3 starts at 186 voxels, well above the surface.
+        let high = Node {
+            level: 0,
+            pos: IVec3::new(0, 3, 0),
+        };
+        assert!(!tree.shown.contains(&high));
+        assert!(tree.add_content(high.pos));
+        assert!(!tree.add_content(high.pos), "nothing new the second time");
+        tree.set_camera(DVec3::new(0.0, 200.0, 0.0));
+        settle(&mut tree);
+        check(&tree);
+        assert!(tree.shown.contains(&high));
+        // So is the neighbour above, which shows faces into it.
+        assert!(tree.shown.contains(&Node {
+            pos: high.pos + IVec3::Y,
+            ..high
+        }));
     }
 
     #[test]

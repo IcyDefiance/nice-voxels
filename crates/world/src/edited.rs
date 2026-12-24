@@ -1,0 +1,568 @@
+//! The world as it is played: terrain generated from the seed, plus players' edits.
+//!
+//! Untouched terrain is never stored: anyone with the seed can generate it. Only chunks an edit
+//! has touched are kept, so saving or sending the world means only those, or the commands that
+//! made them.
+
+use std::sync::{Arc, RwLock, RwLockReadGuard};
+
+use glam::IVec3;
+use rustc_hash::FxHashMap;
+
+use crate::chunk::{CHUNK_SIZE, Chunk, Voxel, index};
+use crate::edit::EditCommand;
+use crate::lod::coarse_voxel;
+use crate::lod_tree::Node;
+use crate::source::{ChunkSource, FaceMask, chunk_face_mask};
+use crate::world::{FACES, LocalPos, VoxelPos, split};
+
+/// The coarsest LOD level edits are carried up to. The game's 16.4 km view needs level 7.
+pub const MAX_LEVEL: u32 = 12;
+
+/// Edited chunks, by LOD level and position.
+type Edits = FxHashMap<Node, Arc<Chunk>>;
+
+/// Terrain plus edits. A [`ChunkSource`], so the renderer draws it like plain terrain.
+///
+/// Changes go only through [`apply`](Self::apply). It takes `&self` so that background threads
+/// can keep reading while the main thread edits; each read holds the lock only long enough to
+/// look up a chunk.
+pub struct EditedWorld {
+    base: Box<dyn ChunkSource>,
+    edits: RwLock<Edits>,
+}
+
+/// A chunk an edit changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChangedChunk {
+    pub node: Node,
+    /// Bit `f` is set if voxels changed in the outer layer facing [`FACES`]`[f]`.
+    pub faces: u8,
+}
+
+/// What an edit changed, at every LOD level, finest first.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EditResult {
+    pub changed: Vec<ChangedChunk>,
+}
+
+impl EditResult {
+    /// Whether nothing changed.
+    pub fn is_empty(&self) -> bool {
+        self.changed.is_empty()
+    }
+}
+
+impl EditedWorld {
+    /// A world with no edits yet.
+    pub fn new(base: impl ChunkSource + 'static) -> Self {
+        Self {
+            base: Box::new(base),
+            edits: RwLock::default(),
+        }
+    }
+
+    fn read(&self) -> RwLockReadGuard<'_, Edits> {
+        self.edits.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The edited chunk at `node`, if any edit has touched it.
+    pub fn edited(&self, node: Node) -> Option<Arc<Chunk>> {
+        self.read().get(&node).cloned()
+    }
+
+    /// Edited chunks, at every level.
+    pub fn edited_count(&self) -> usize {
+        self.read().len()
+    }
+
+    /// Edited full-detail chunks, sorted by position. With the seed, these are the whole world.
+    pub fn edited_full_detail(&self) -> Vec<(Node, Arc<Chunk>)> {
+        let mut out: Vec<_> = self
+            .read()
+            .iter()
+            .filter(|(n, _)| n.level == 0)
+            .map(|(n, c)| (*n, c.clone()))
+            .collect();
+        out.sort_unstable_by_key(|(n, _)| n.pos.to_array());
+        out
+    }
+
+    /// Applies a command: the only way the world changes. Doesn't check
+    /// [`EditCommand::validate`]; the caller decides what to accept.
+    ///
+    /// Full-detail voxels change first. Then each coarser level recomputes just the voxels above
+    /// the edited box from the level below, the same way [`downsample`](crate::downsample) does;
+    /// the rest of a coarse chunk stays as the terrain generates it. This stops at the first
+    /// level where nothing changes. The same commands in the same order always give the same
+    /// world, at every level.
+    pub fn apply(&self, command: &EditCommand) -> EditResult {
+        let mut edits = self.edits.write().unwrap_or_else(|e| e.into_inner());
+        let mut result = EditResult::default();
+        let (mut min, mut max) = command.shape.bounds();
+
+        let mut values = Vec::new();
+        for_each_voxel(min, max, |p| {
+            values.push((p, command.op.apply(self.lookup(&edits, 0, p))));
+        });
+        for level in 0..=MAX_LEVEL {
+            if level > 0 {
+                min = min.div_euclid(IVec3::splat(2));
+                max = (max + 1).div_euclid(IVec3::splat(2));
+                values.clear();
+                let finer = level - 1;
+                for_each_voxel(min, max, |p| {
+                    let cell = std::array::from_fn(|j| {
+                        let child = IVec3::new(j as i32 & 1, (j as i32 >> 1) & 1, j as i32 >> 2);
+                        self.lookup(&edits, finer, p * 2 + child)
+                    });
+                    values.push((p, coarse_voxel(cell)));
+                });
+            }
+            if !self.write(&mut edits, level, &values, &mut result) {
+                break;
+            }
+        }
+        result
+    }
+
+    /// The voxel at `p` of `level`, edited or generated.
+    fn lookup(&self, edits: &Edits, level: u32, p: VoxelPos) -> Voxel {
+        let (pos, l) = split(p);
+        match edits.get(&Node { level, pos }) {
+            Some(chunk) => chunk.get(index(l.x, l.y, l.z)),
+            None => self.base.voxel(level, p),
+        }
+    }
+
+    /// Sets voxels of `level`, storing the chunks they're in on first change. Returns whether any
+    /// changed.
+    fn write(
+        &self,
+        edits: &mut Edits,
+        level: u32,
+        values: &[(VoxelPos, Voxel)],
+        result: &mut EditResult,
+    ) -> bool {
+        // Changed chunks with the bounds of what changed in each.
+        let mut touched: Vec<(Node, LocalPos, LocalPos)> = Vec::new();
+        for &(p, voxel) in values {
+            if self.lookup(edits, level, p) == voxel {
+                continue;
+            }
+            let (pos, l) = split(p);
+            let node = Node { level, pos };
+            let chunk = edits
+                .entry(node)
+                .or_insert_with(|| Arc::new(self.base.chunk(level, pos)));
+            Arc::make_mut(chunk).set(index(l.x, l.y, l.z), voxel);
+            match touched.iter_mut().find(|(n, ..)| *n == node) {
+                Some((_, lo, hi)) => {
+                    *lo = lo.min(l);
+                    *hi = hi.max(l + 1);
+                }
+                None => touched.push((node, l, l + 1)),
+            }
+        }
+        for &(node, lo, hi) in &touched {
+            let mut faces = 0;
+            for axis in 0..3 {
+                faces |= u8::from(lo[axis] == 0) << (2 * axis);
+                faces |= u8::from(hi[axis] == CHUNK_SIZE) << (2 * axis + 1);
+            }
+            result.changed.push(ChangedChunk { node, faces });
+        }
+        !touched.is_empty()
+    }
+}
+
+/// Calls `f` for each voxel from `min` (inclusive) to `max` (exclusive).
+fn for_each_voxel(min: VoxelPos, max: VoxelPos, mut f: impl FnMut(VoxelPos)) {
+    for y in min.y..max.y {
+        for x in min.x..max.x {
+            for z in min.z..max.z {
+                f(IVec3::new(x, y, z));
+            }
+        }
+    }
+}
+
+impl ChunkSource for EditedWorld {
+    fn chunk(&self, level: u32, pos: IVec3) -> Chunk {
+        match self.edited(Node { level, pos }) {
+            Some(chunk) => (*chunk).clone(),
+            None => self.base.chunk(level, pos),
+        }
+    }
+
+    fn face_mask(&self, level: u32, pos: IVec3, face: usize) -> FaceMask {
+        match self.edited(Node { level, pos }) {
+            Some(chunk) => chunk_face_mask(&chunk, face),
+            None => self.base.face_mask(level, pos, face),
+        }
+    }
+
+    fn voxel(&self, level: u32, p: VoxelPos) -> Voxel {
+        self.lookup(&self.read(), level, p)
+    }
+
+    fn surface_range(&self) -> std::ops::Range<i32> {
+        self.base.surface_range()
+    }
+}
+
+/// The chunks whose meshes may need rebuilding after `changed`: each changed chunk, and every
+/// chunk whose [`border_masks`](crate::border_masks) read a changed outer layer. That is the
+/// neighbour across the face at the same level, the one coarser chunk over it, and the four finer
+/// chunks along it.
+pub fn affected_meshes(changed: &[ChangedChunk]) -> Vec<Node> {
+    let mut out = Vec::new();
+    let mut push = |n: Node| {
+        if !out.contains(&n) {
+            out.push(n);
+        }
+    };
+    for c in changed {
+        let node = c.node;
+        push(node);
+        for (face, &d) in FACES.iter().enumerate() {
+            if c.faces >> face & 1 == 0 {
+                continue;
+            }
+            let next = Node {
+                pos: node.pos + d,
+                ..node
+            };
+            push(next);
+            if next.parent() != node.parent() {
+                push(next.parent());
+            }
+            if node.level > 0 {
+                for child in next.children() {
+                    if (child.pos - d).div_euclid(IVec3::splat(2)) == node.pos {
+                        push(child);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::chunk::{AIR, CHUNK_VOLUME};
+    use crate::edit::{EditOp, EditShape};
+    use crate::material::{STONE, WHITE, WOOD};
+    use crate::mesh::ChunkMesher;
+    use crate::source::border_masks;
+    use crate::terrain::Terrain;
+
+    /// Flat ground: stone below `height` full-detail voxels, air above.
+    pub(crate) struct Flat(pub i32);
+
+    impl ChunkSource for Flat {
+        fn chunk(&self, level: u32, pos: IVec3) -> Chunk {
+            let mut dense = vec![AIR; CHUNK_VOLUME];
+            for y in 0..CHUNK_SIZE {
+                let p = IVec3::new(0, pos.y * CHUNK_SIZE as i32 + y as i32, 0);
+                dense[index(0, y, 0)..][..CHUNK_SIZE * CHUNK_SIZE].fill(self.voxel(level, p));
+            }
+            Chunk::from_dense(&dense)
+        }
+
+        fn voxel(&self, level: u32, p: VoxelPos) -> Voxel {
+            let centre = (p.y << level) + ((1 << level) >> 1);
+            if centre < self.0 { STONE } else { AIR }
+        }
+
+        fn surface_range(&self) -> std::ops::Range<i32> {
+            self.0 - 1..self.0 + 1
+        }
+    }
+
+    pub(crate) fn place(shape: EditShape, material: Voxel) -> EditCommand {
+        EditCommand {
+            shape,
+            op: EditOp::Place(material),
+        }
+    }
+
+    pub(crate) fn remove(shape: EditShape) -> EditCommand {
+        EditCommand {
+            shape,
+            op: EditOp::Remove,
+        }
+    }
+
+    fn level0(result: &EditResult) -> Vec<IVec3> {
+        let nodes = result.changed.iter().map(|c| c.node);
+        nodes.filter(|n| n.level == 0).map(|n| n.pos).collect()
+    }
+
+    #[test]
+    fn place_and_remove_voxels_and_blocks() {
+        let world = EditedWorld::new(Flat(0));
+        let p = IVec3::new(5, 0, 7);
+        assert_eq!(world.voxel(0, p), AIR);
+        world.apply(&place(EditShape::Voxel(p), WOOD));
+        assert_eq!(world.voxel(0, p), WOOD);
+        world.apply(&remove(EditShape::Voxel(p)));
+        assert_eq!(world.voxel(0, p), AIR);
+
+        // Dig a 1 m hole in the ground, then fill it with a block.
+        let cell = IVec3::new(2, -1, 3);
+        world.apply(&remove(EditShape::Block(cell)));
+        let (min, max) = EditShape::Block(cell).bounds();
+        for_each_voxel(min, max, |q| assert_eq!(world.voxel(0, q), AIR));
+        world.apply(&place(EditShape::Block(cell), WHITE));
+        for_each_voxel(min, max, |q| assert_eq!(world.voxel(0, q), WHITE));
+        assert_eq!(world.voxel(0, max), AIR);
+        assert_eq!(world.voxel(0, min - 1), STONE);
+    }
+
+    #[test]
+    fn placing_a_block_fills_only_air() {
+        // The ground's top is halfway up cell y = 0.
+        let world = EditedWorld::new(Flat(2));
+        world.apply(&place(EditShape::Block(IVec3::ZERO), WOOD));
+        assert_eq!(world.voxel(0, IVec3::new(1, 1, 1)), STONE);
+        assert_eq!(world.voxel(0, IVec3::new(1, 2, 1)), WOOD);
+        assert_eq!(world.voxel(0, IVec3::new(1, 3, 1)), WOOD);
+        // Removing clears the whole cell.
+        world.apply(&remove(EditShape::Block(IVec3::ZERO)));
+        assert_eq!(world.voxel(0, IVec3::new(1, 1, 1)), AIR);
+    }
+
+    #[test]
+    fn edits_that_change_nothing_report_nothing() {
+        let world = EditedWorld::new(Flat(0));
+        assert!(world.apply(&remove(EditShape::Voxel(IVec3::Y))).is_empty());
+        let stone = EditShape::Voxel(IVec3::NEG_Y);
+        assert!(world.apply(&place(stone, WOOD)).is_empty());
+        assert_eq!(world.edited_count(), 0);
+    }
+
+    #[test]
+    fn only_touched_chunks_are_stored() {
+        let world = EditedWorld::new(Terrain::new(4, 30.0));
+        let h = Terrain::new(4, 30.0).height(20, 20);
+        let result = world.apply(&place(EditShape::Voxel(IVec3::new(20, h, 20)), WOOD));
+        let edited = world.edited_full_detail();
+        assert_eq!(edited.len(), 1);
+        assert_eq!(level0(&result), [edited[0].0.pos]);
+        // Coarse levels are only stored where the edit changed them.
+        assert!(world.edited_count() <= 1 + MAX_LEVEL as usize);
+    }
+
+    /// A small, repeatable random number generator.
+    pub(crate) struct Random(pub u64);
+
+    impl Random {
+        pub(crate) fn next(&mut self, n: i32) -> i32 {
+            self.0 = self.0.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(1);
+            ((self.0 >> 33) % n as u64) as i32
+        }
+    }
+
+    fn random_commands(seed: u64, count: usize) -> Vec<EditCommand> {
+        let mut random = Random(seed);
+        (0..count)
+            .map(|_| {
+                let mut p = || IVec3::new(random.next(200) - 100, 0, 0);
+                let mut at = p();
+                at.y = random.next(40) - 20;
+                at.z = random.next(200) - 100;
+                let shape = if random.next(2) == 0 {
+                    EditShape::Voxel(at)
+                } else {
+                    EditShape::Block(EditShape::block_of(at))
+                };
+                if random.next(3) == 0 {
+                    remove(shape)
+                } else {
+                    place(shape, crate::material::PLACEABLE[random.next(8) as usize])
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn replaying_commands_gives_the_same_world() {
+        let commands = random_commands(11, 400);
+        let worlds = [0, 1].map(|_| {
+            let world = EditedWorld::new(Terrain::new(8, 30.0));
+            for c in &commands {
+                world.apply(c);
+            }
+            world
+        });
+        let [a, b] = &worlds;
+        assert!(a.edited_count() > 20);
+        assert_eq!(a.edited_count(), b.edited_count());
+        for (node, chunk) in a.read().iter() {
+            assert_eq!(Some(chunk), b.read().get(node), "{node:?}");
+        }
+    }
+
+    #[test]
+    fn a_block_at_a_chunk_corner_changes_eight_chunks() {
+        let world = EditedWorld::new(Flat(0));
+        // Cell 15 spans voxels 60..64, across the borders at 62.
+        let result = world.apply(&place(EditShape::Block(IVec3::splat(15)), WOOD));
+        let mut chunks = level0(&result);
+        chunks.sort_unstable_by_key(|p| p.to_array());
+        let expected: Vec<IVec3> = (0..8)
+            .map(|i| IVec3::new(i >> 2 & 1, i >> 1 & 1, i & 1))
+            .collect();
+        assert_eq!(chunks, expected);
+        // Each chunk touches its neighbours on the three faces towards the corner.
+        for c in result.changed.iter().filter(|c| c.node.level == 0) {
+            assert_eq!(c.faces.count_ones(), 3, "{c:?}");
+        }
+        assert_eq!(world.voxel(0, IVec3::splat(61)), WOOD);
+        assert_eq!(world.voxel(0, IVec3::splat(62)), WOOD);
+    }
+
+    #[test]
+    fn a_voxel_on_a_face_marks_the_neighbour() {
+        let world = EditedWorld::new(Flat(0));
+        let result = world.apply(&place(EditShape::Voxel(IVec3::new(61, 5, 30)), WOOD));
+        assert_eq!(level0(&result), [IVec3::ZERO]);
+        assert_eq!(result.changed[0].faces, 1 << 1);
+        let affected = affected_meshes(&result.changed);
+        assert!(affected.contains(&Node {
+            level: 0,
+            pos: IVec3::X
+        }));
+    }
+
+    #[test]
+    fn coarse_levels_show_large_edits_and_keep_terrain_elsewhere() {
+        let world = EditedWorld::new(Terrain::new(2, 30.0));
+        let terrain = Terrain::new(2, 30.0);
+        let top = terrain.surface_range().end + 40;
+        // An 8 × 8 m plate of 1 m blocks floating above the highest ground.
+        for x in 0..8 {
+            for z in 0..8 {
+                let cell = IVec3::new(x, top / 4, z);
+                world.apply(&place(EditShape::Block(cell), BRICK_FOR_TEST));
+            }
+        }
+        let at = |level: u32| IVec3::new(8 >> level, (top / 4 * 4 + 1) >> level, 8 >> level);
+        // 1 m blocks survive to level 2 exactly, and a one-block plate is half of a level 3 voxel.
+        for level in 0..=3 {
+            assert_eq!(
+                world.voxel(level, at(level)),
+                BRICK_FOR_TEST,
+                "level {level}"
+            );
+        }
+        // Away from the plate, every level is the terrain as generated.
+        for level in 0..=4 {
+            for p in [IVec3::new(-300, 0, 40), IVec3::new(500, -20, 500)] {
+                let p = p >> level as i32;
+                assert_eq!(world.voxel(level, p), terrain.voxel(level, p));
+            }
+        }
+    }
+
+    const BRICK_FOR_TEST: Voxel = crate::material::BRICK;
+
+    /// Every chunk's quads at `level` within one chunk of `around`.
+    fn meshes(
+        world: &EditedWorld,
+        level: u32,
+        around: IVec3,
+        top_level: u32,
+    ) -> Vec<(Node, Vec<Vec<crate::Quad>>)> {
+        let mut mesher = ChunkMesher::new();
+        let mut out = Vec::new();
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    let node = Node {
+                        level,
+                        pos: around + IVec3::new(dx, dy, dz),
+                    };
+                    let borders = border_masks(world, level, node.pos, top_level);
+                    mesher.mesh_with_borders(&world.chunk(level, node.pos), &borders);
+                    out.push((node, mesher.quads().to_vec()));
+                }
+            }
+        }
+        out
+    }
+
+    /// After each edit, every chunk whose mesh changed must be among [`affected_meshes`].
+    /// Returns how many meshes changed at each level.
+    fn check_affected(world: &EditedWorld, commands: &[EditCommand]) -> [usize; 4] {
+        const TOP: u32 = 4;
+        let mut counts = [0; 4];
+        for command in commands {
+            let (min, _) = command.shape.bounds();
+            let before: Vec<_> = (0..=3)
+                .map(|level| meshes(world, level, split(min >> level as i32).0, TOP))
+                .collect();
+            let result = world.apply(command);
+            assert!(!result.is_empty(), "{command:?} changed nothing");
+            let affected = affected_meshes(&result.changed);
+            for (level, before) in before.into_iter().enumerate() {
+                let level = level as u32;
+                let after = meshes(world, level, split(min >> level as i32).0, TOP);
+                for ((node, a), (_, b)) in before.iter().zip(&after) {
+                    if a != b {
+                        counts[level as usize] += 1;
+                        assert!(
+                            affected.contains(node),
+                            "{command:?} changed {node:?} but didn't list it"
+                        );
+                    }
+                }
+            }
+        }
+        counts
+    }
+
+    #[test]
+    fn affected_meshes_cover_every_changed_mesh() {
+        // Ground level with the chunk border at 62, so edits cross it in every direction.
+        let world = EditedWorld::new(Flat(62));
+        let corner = EditShape::Block(IVec3::splat(15));
+        let counts = check_affected(
+            &world,
+            &[
+                place(corner, WOOD),
+                place(EditShape::Block(IVec3::new(15, 16, 15)), WOOD),
+                remove(EditShape::Block(IVec3::new(15, 14, 16))),
+                place(EditShape::Voxel(IVec3::new(59, 62, 61)), WHITE),
+                remove(EditShape::Voxel(IVec3::new(62, 61, 30))),
+                remove(corner),
+                place(EditShape::Voxel(IVec3::new(30, 62, 30)), WOOD),
+            ],
+        );
+        // Make sure coarse meshes changed too, not just full-detail ones.
+        assert!(counts.iter().all(|&n| n > 0), "{counts:?}");
+    }
+
+    #[test]
+    fn affected_meshes_cover_edits_on_real_terrain() {
+        let terrain = Terrain::new(6, 30.0);
+        let mut commands = Vec::new();
+        for (x, z) in [(61, 61), (62, 123), (124, 62), (-1, -1)] {
+            let h = terrain.height(x, z);
+            commands.push(remove(EditShape::Block(EditShape::block_of(IVec3::new(
+                x,
+                h - 1,
+                z,
+            )))));
+            commands.push(place(
+                EditShape::Block(EditShape::block_of(IVec3::new(x, h + 4, z))),
+                WOOD,
+            ));
+        }
+        let counts = check_affected(&EditedWorld::new(terrain), &commands);
+        assert!(counts[1] > 0, "{counts:?}");
+    }
+}

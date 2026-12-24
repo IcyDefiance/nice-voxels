@@ -17,11 +17,12 @@ description: "Design intent, decisions and technical setup for Nice Voxels, a vo
 * [View distance](/decisions/view-distance.md) - The target view distance is 16.4 km, starting with full detail to 128 m and halving detail beyond.
 * [Machine placement](/decisions/machine-placement.md) - Machines snap to 1 m by default, or 0.25 m steps, with 90 degree rotations; ports connect only when they line up exactly.
 * [Multiplayer](/decisions/multiplayer.md) - Single-player and co-op, maybe larger servers later, with three rules from the start that keep it possible.
+* [Building controls](/decisions/building-controls.md) - Locked cursor, left click removes, right click places, Tab switches 1 m / 0.25 m, keys 1-8 pick a material, 4.5 m reach, no undo yet.
 
 # Tech
 
 * [Engine](/tech/engine.md) - Bevy 0.20 with only the 3D, UI and audio features, and how the app is structured.
 * [Development environment](/tech/dev-environment.md) - The Nix flake dev shell: Rust, runtime libraries and the GitHub CLI.
-* [Voxel storage and meshing](/tech/voxel-storage.md) - 62³ paletted chunks, binary greedy meshing and LOD, with benchmark results for a 2 km view.
+* [Voxel storage and meshing](/tech/voxel-storage.md) - 62³ paletted chunks, binary greedy meshing, LOD and editing, with benchmark results for a 2 km view and for edits.
 * [World rendering](/tech/world-rendering.md) - How the game streams and draws the voxel world out to 16.4 km, with GPU measurements.
 * [Server-authoritative design](/tech/server-authority.md) - Draft: one server owns the world, and single-player runs that same server locally.

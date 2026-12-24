@@ -6,7 +6,7 @@ tags: [bevy, engine, architecture]
 resource: https://bevyengine.org
 generated:
   by: claude-code/claude-opus-5-5
-  at: "2026-12-21T03:12:20Z"
+  at: "2026-12-22T03:11:06Z"
 ---
 
 # Engine
@@ -31,10 +31,12 @@ The scaffold comes from the Bevy New 2D template, with its 2D demo removed. `src
 | `theme` | Shared UI widgets, colours and button interaction sounds. |
 | `asset_tracking` | Loads asset resources up front; the loading screen waits on them. |
 | `audio` | `Music` and `SoundEffect` markers, and global volume. |
-| `voxel_world` | Draws the voxel world during gameplay: chunk streaming, light, sky and the flying camera. |
+| `simulation` | Owns the world during gameplay and applies every edit command to it. Doesn't depend on drawing. |
+| `editing` | Aims at the world, holds the build mode and material, and turns clicks into edit commands. |
+| `voxel_world` | Draws the voxel world during gameplay: chunk streaming, rebuilding edited chunks, light, sky, the flying camera and the locked cursor. |
 | `dev_tools` | Dev builds only: logs state changes, toggles the UI debug overlay with the backquote key. |
 
-`Update` systems are ordered in `AppSystems` sets (`TickTimers`, `RecordInput`, `Update`). Gameplay systems that must stop while paused go in `PausableSystems`.
+`Update` systems are ordered in `AppSystems` sets (`TickTimers`, `RecordInput`, `Simulate`, `Update`). Gameplay systems that must stop while paused go in `PausableSystems`.
 
 # Current state
 

@@ -91,15 +91,15 @@ impl Chunk {
     /// Builds a chunk from `CHUNK_VOLUME` voxels in [`index`] order.
     pub fn from_dense(voxels: &[Voxel]) -> Self {
         assert_eq!(voxels.len(), CHUNK_VOLUME);
-        let mut palette: Vec<Voxel> = Vec::new();
-        let mut counts: Vec<u32> = Vec::new();
-        let mut indices: Vec<u16> = Vec::with_capacity(CHUNK_VOLUME);
-        let mut last = (voxels[0], usize::MAX);
-        for &v in voxels {
-            let p = if last.0 == v && last.1 != usize::MAX {
-                last.1
-            } else {
-                let p = match palette.iter().position(|&e| e == v) {
+        let mut palette: Vec<Voxel> = vec![voxels[0]];
+        let mut counts: Vec<u32> = vec![0];
+        let mut indices = vec![0u16; CHUNK_VOLUME];
+        // Runs of one material are common, so look up the palette only where the material changes.
+        let (mut material, mut p, mut run_start) = (voxels[0], 0, 0);
+        for (i, (&v, index)) in voxels.iter().zip(&mut indices).enumerate() {
+            if v != material {
+                counts[p] += (i - run_start) as u32;
+                p = match palette.iter().position(|&e| e == v) {
                     Some(p) => p,
                     None => {
                         palette.push(v);
@@ -107,18 +107,17 @@ impl Chunk {
                         palette.len() - 1
                     }
                 };
-                last = (v, p);
-                p
-            };
-            counts[p] += 1;
-            indices.push(p as u16);
+                (material, run_start) = (v, i);
+            }
+            *index = p as u16;
         }
+        counts[p] += (CHUNK_VOLUME - run_start) as u32;
         if palette.len() == 1 {
             return Chunk::Uniform(palette[0]);
         }
         let mut packed = PackedIndices::zeroed(palette.len());
-        for (i, &p) in indices.iter().enumerate() {
-            packed.set(i, p as usize);
+        for (row, values) in indices.chunks_exact(CHUNK_SIZE).enumerate() {
+            packed.pack_row(row, values.try_into().unwrap());
         }
         Chunk::Paletted(Box::new(Paletted {
             palette,

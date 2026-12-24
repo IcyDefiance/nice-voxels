@@ -13,7 +13,8 @@
 //!
 //! Set `WGPU_ADAPTER_NAME` to part of a GPU's name to choose between several.
 //!
-//! It loads the world, holds still, then flies straight at 50 m/s and 200 m/s.
+//! It loads the world, holds still, makes edits and times how long they take to show, then flies
+//! straight at 50 m/s and 200 m/s.
 
 use std::{
     path::PathBuf,
@@ -33,13 +34,18 @@ use bevy::{
         view::screenshot::{Screenshot, save_to_disk},
     },
 };
-use nice_voxels_world::Terrain;
+use nice_voxels_world::{EditCommand, EditOp, EditShape, Terrain, material};
 
+use super::streaming::EditTiming;
 use super::{
-    VoxelViewSettings, WorldSettings,
+    VoxelViewSettings,
     streaming::{ChunkStreamer, VOXEL_SIZE},
 };
-use crate::{AppSystems, screens::Screen};
+use crate::{
+    AppSystems,
+    screens::Screen,
+    simulation::{EditRequest, WorldSettings},
+};
 
 /// Frames to draw before measuring, so one-off work like compiling shaders isn't counted.
 const WARM_UP_FRAMES: u32 = 200;
@@ -107,7 +113,7 @@ pub fn plugin(app: &mut App) {
         .add_systems(OnEnter(Screen::Gameplay), start_clock)
         .add_systems(
             Update,
-            run.before(AppSystems::Update)
+            run.before(AppSystems::Simulate)
                 .run_if(resource_exists::<ChunkStreamer>),
         );
 }
@@ -116,6 +122,8 @@ pub fn plugin(app: &mut App) {
 enum Phase {
     Load,
     Still,
+    /// Editing, in one of [`EDIT_CASES`].
+    Edit(usize),
     /// At this many metres per second.
     Fly(f32),
     Done,
@@ -171,6 +179,8 @@ fn run(
     diagnostics: Res<DiagnosticsStore>,
     mut exit: MessageWriter<AppExit>,
     mut terrain: Local<Option<Terrain>>,
+    mut edits: MessageWriter<EditRequest>,
+    mut edit_frame: Local<u32>,
 ) {
     let now = Instant::now();
     let frame = now - benchmark.last_frame;
@@ -218,6 +228,29 @@ fn run(
                 return;
             }
         }
+        Phase::Edit(case) => {
+            let terrain = terrain.get_or_insert_with(|| Terrain::new(world.seed, world.relief));
+            if edit_frame.is_multiple_of(EDIT_EVERY) {
+                let n = *edit_frame / EDIT_EVERY;
+                if n < EDITS {
+                    let op = if n.is_multiple_of(2) {
+                        EditOp::Place(material::BRICK)
+                    } else {
+                        EditOp::Remove
+                    };
+                    let shape = edit_shape(case, terrain);
+                    edits.write(EditRequest(EditCommand { shape, op }));
+                }
+            }
+            *edit_frame += 1;
+            if *edit_frame < EDITS * EDIT_EVERY + EDIT_EVERY {
+                return;
+            }
+            *edit_frame = 0;
+            let timings = streamer.edit_timings();
+            let recent = timings.len().saturating_sub(EDITS as usize);
+            report_edits(EDIT_CASES[case], &timings[recent..]);
+        }
         Phase::Done => {
             // Leave time to save the last screenshot.
             if elapsed > Duration::from_secs(2) {
@@ -230,18 +263,21 @@ fn run(
     // The phase is over.
     let name = match benchmark.phase {
         Phase::Fly(speed) => format!("fly {speed} m/s"),
+        Phase::Edit(case) => format!("edit {}", EDIT_CASES[case]),
         phase => format!("{phase:?}").to_lowercase(),
     };
     let count = benchmark.frames.len();
-    benchmark.frames.sort_by(f64::total_cmp);
-    let at = |share: f64| benchmark.frames[((count - 1) as f64 * share) as usize];
-    println!(
-        "{name}: {count} frames; median {:.2} ms, 99% {:.2} ms, worst {:.2} ms; {:.0} chunks behind",
-        at(0.5),
-        at(0.99),
-        at(1.0),
-        benchmark.backlog as f64 / count as f64,
-    );
+    if count > 0 {
+        benchmark.frames.sort_by(f64::total_cmp);
+        let at = |share: f64| benchmark.frames[((count - 1) as f64 * share) as usize];
+        println!(
+            "{name}: {count} frames; median {:.2} ms, 99% {:.2} ms, worst {:.2} ms; {:.0} chunks behind",
+            at(0.5),
+            at(0.99),
+            at(1.0),
+            benchmark.backlog as f64 / count as f64,
+        );
+    }
     if benchmark.phase == Phase::Still {
         report_gpu(&diagnostics, benchmark.memory_before);
     }
@@ -253,7 +289,9 @@ fn run(
     }
     benchmark.phase = match benchmark.phase {
         Phase::Load => Phase::Still,
-        Phase::Still => Phase::Fly(50.0),
+        Phase::Still => Phase::Edit(0),
+        Phase::Edit(case) if case + 1 < EDIT_CASES.len() => Phase::Edit(case + 1),
+        Phase::Edit(_) => Phase::Fly(50.0),
         Phase::Fly(50.0) => Phase::Fly(200.0),
         _ => Phase::Done,
     };
@@ -300,4 +338,61 @@ fn gpu_memory() -> Option<u32> {
         .ok()?;
     let text = String::from_utf8(output.stdout).ok()?;
     text.lines().next()?.trim().parse().ok()
+}
+
+/// What the edit phases change, each [`EDITS`] times, alternately placing and removing.
+const EDIT_CASES: [&str; 3] = [
+    "voxel inside a chunk",
+    "voxel on a chunk face",
+    "1 m block where 8 chunks meet",
+];
+/// Edits in each edit phase.
+const EDITS: u32 = 40;
+/// Frames from one edit to the next. An edit shows in the frame after it's made.
+const EDIT_EVERY: u32 = 3;
+
+/// Where an edit phase edits, just above the ground near the starting point.
+fn edit_shape(case: usize, terrain: &Terrain) -> EditShape {
+    let size = nice_voxels_world::CHUNK_SIZE as i32;
+    let above = |x, z| IVec3::new(x, terrain.height(x, z) + 1, z);
+    match case {
+        0 => EditShape::Voxel(above(size / 2, size / 2)),
+        1 => EditShape::Voxel(above(size - 1, size / 2)),
+        _ => {
+            // Only odd multiples of 62 fall inside a 1 m cell; even ones are on the 1 m grid.
+            let ground = terrain.height(size, size);
+            let mut k = (ground as f32 / size as f32).round() as i32;
+            if k % 2 == 0 {
+                k += if ground > k * size { 1 } else { -1 };
+            }
+            let corner = IVec3::new(size, k * size, size);
+            EditShape::Block(EditShape::block_of(corner))
+        }
+    }
+}
+
+/// Prints the median and slowest of each part of the edits' times.
+fn report_edits(name: &str, timings: &[EditTiming]) {
+    if timings.is_empty() {
+        println!("edit {name}: no edits shown");
+        return;
+    }
+    let stats = |f: fn(&EditTiming) -> Duration| {
+        let mut values: Vec<f64> = timings.iter().map(|t| f(t).as_secs_f64() * 1e6).collect();
+        values.sort_by(f64::total_cmp);
+        (values[values.len() / 2], values[values.len() - 1])
+    };
+    let (apply, apply_max) = stats(|t| t.apply);
+    let (remesh, remesh_max) = stats(|t| t.remesh);
+    let (visible, visible_max) = stats(|t| t.visible);
+    let mut chunks: Vec<usize> = timings.iter().map(|t| t.chunks).collect();
+    chunks.sort_unstable();
+    println!(
+        "edit {name}: {} edits; median / worst: apply {apply:.0} / {apply_max:.0} µs, \
+         remesh {remesh:.0} / {remesh_max:.0} µs ({} chunks), shown after {:.2} / {:.2} ms",
+        timings.len(),
+        chunks[chunks.len() / 2],
+        visible / 1e3,
+        visible_max / 1e3,
+    );
 }

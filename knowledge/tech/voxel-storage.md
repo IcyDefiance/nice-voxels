@@ -7,7 +7,7 @@ status: draft
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/world
 generated:
   by: claude-code/claude-opus-5-5
-  at: "2026-12-21T03:12:29Z"
+  at: "2026-12-22T03:10:47Z"
 ---
 
 # Summary
@@ -73,6 +73,8 @@ cargo run -p nice-voxels-world --release --example report
 | Adding a material that widens the palette (terrain, 2 → 4 bits) | ~350 µs |
 | Downsampling 8 edited chunks into 1 LOD chunk | ~2 ms |
 
+These first measurements used a plain chunk map with every neighbour stored, before the game could edit. [Editing](#editing) has the numbers for the way the game edits now.
+
 The 8-chunk corner case is the main cost of 62³ chunks not aligning with the 1 m grid. Edits are rare enough that this is fine, but bulk tools (fill, paste) should batch remeshing.
 
 ## Whole view distance
@@ -85,6 +87,33 @@ The report counts chunks in LOD rings, assuming surface chunks hold 90% terrain 
 | 2,048 m | 256 m | 36,850 | 6,427 | 19 M | 417 MiB | ~67 ms |
 
 Quads are 8 bytes each on the GPU: 145 MiB for the 2 km case. World generation isn't included.
+
+# Editing
+
+Every change to the world is an `EditCommand`, applied by `EditedWorld::apply` (see [Multiplayer](/decisions/multiplayer.md)).
+
+* **Shapes:** one voxel, or one 1 m block (the 4×4×4 voxels of a cell on the 1 m grid). **Operations:** place a material, which fills only air, or remove.
+* **Storage:** `EditedWorld` keeps the chunks an edit has touched, at every LOD level, on top of terrain generated from the seed. A full-detail chunk is generated and stored on its first edit. Untouched chunks are never stored.
+* **Coarser levels:** after the full-detail voxels change, each coarser level recomputes only the voxels above the edited box, with the same rule as `downsample`, and stops at the first level where nothing changed. The rest of a coarse chunk stays as the terrain generates it. This replaces downsampling 8 chunks (about 2 ms) for each level with a few voxels.
+* **What to remesh:** `affected_meshes` lists every chunk whose mesh can depend on what changed, through `border_masks`; see [World rendering](/tech/world-rendering.md#edits).
+* **Ray casts** for aiming step through voxels with `raycast` and read them with `ChunkSource::voxel`, which for terrain reads the cached height map instead of generating a chunk.
+
+## Edit timings
+
+Measured 2026-12-21 on the same Ryzen 9 9950X3D, release build, with terrain of 30 m relief. The crate rows run `cargo bench -p nice-voxels-world -- command`; they apply the command, then remesh the affected full-detail chunks with border masks as the game does, but without building Bevy meshes. The game rows come from the benchmark's edit phase (`cargo run --release --no-default-features --features benchmark -- --benchmark --view 2048`, on the RTX 5090 at 2560×1440): 40 edits each, alternately placing and removing just above the ground, timed from applying the command to the frame that shows it.
+
+| Edit | Chunks | Apply | Apply and remesh, 1 thread | Apply and remesh, all threads | Game: remesh | Game: shown after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| One voxel, inside a chunk | 1 | 0.2 µs | 148 µs | 156 µs | 296 µs | 1.5 ms |
+| One voxel, on a chunk face | 2 | 0.2 µs | 508 µs | 309 µs | 433 µs | 1.3 ms |
+| A 1 m block where 8 chunks meet | 8 | 4 µs | 993 µs | 234 µs | 382 µs | 1.4 ms |
+
+* Times are medians. **The 1 m block at an 8-chunk corner now takes 234 µs** to apply and remesh on all threads, against the 1 ms target; the game shows every edit in the next frame.
+* "Shown after" includes waiting for the next frame, about 1.1 ms here. The slowest of the 40 edits showed after 1.9 to 3.1 ms.
+* **The first edit in a chunk is slower:** generating and storing the chunks took up to 0.7 ms for one voxel and 3 to 5 ms for a corner block, carried up the LOD levels.
+* **Remeshing a neighbour with no edits of its own starts by generating it,** which is why the face edit is slower than the corner one on one thread. Generating a surface chunk took 640 µs; building chunks row by row instead of voxel by voxel brought it to 146 µs (`terrain::generate_surface_chunk`), which also speeds up streaming.
+* **The game's remesh includes building the Bevy mesh.** Bevy's `compress_normals` and `quantize_colors` passes took 220 µs a chunk, more than meshing. The game now writes normals and colours already compressed, which a test checks against Bevy's own result; building a 4,000-quad mesh went from about 300 µs to 30 µs.
+* Remeshing runs on Bevy's compute threads while the frame waits; on one thread the corner block would take about 1 ms.
 
 # Not yet measured
 

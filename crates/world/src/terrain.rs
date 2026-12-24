@@ -12,17 +12,10 @@ use rustc_hash::FxHashMap;
 
 use crate::chunk::{AIR, CHUNK_AREA, CHUNK_SIZE, CHUNK_VOLUME, Chunk, Voxel, index};
 use crate::source::{ChunkSource, FaceMask};
-use crate::world::ChunkPos;
+use crate::world::{ChunkPos, VoxelPos};
 
-/// Materials the terrain is made of.
-pub mod material {
-    use crate::chunk::Voxel;
-
-    pub const STONE: Voxel = 1;
-    pub const DIRT: Voxel = 2;
-    pub const GRASS: Voxel = 3;
-    pub const SNOW: Voxel = 4;
-}
+/// Materials the terrain is made of, among others.
+pub use crate::material;
 use material::*;
 
 /// Depth of dirt over stone, in voxels.
@@ -215,6 +208,14 @@ impl ChunkSource for Terrain {
         })
     }
 
+    fn voxel(&self, level: u32, p: VoxelPos) -> Voxel {
+        let size = CHUNK_SIZE as i32;
+        let map = self.height_map(level, p.x.div_euclid(size), p.z.div_euclid(size));
+        let (x, z) = (p.x.rem_euclid(size) as usize, p.z.rem_euclid(size) as usize);
+        let y = (p.y << level) + ((1 << level) >> 1);
+        material_at(y, map.heights[z + x * CHUNK_SIZE], 1 << level)
+    }
+
     fn surface_range(&self) -> Range<i32> {
         let max = self.max_height.ceil() as i32;
         -max - 1..max + 1
@@ -278,6 +279,27 @@ mod tests {
                     terrain.face_mask(level, pos, face),
                     chunk_face_mask(&chunk, face),
                     "level {level}, chunk {pos}, face {face}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn single_voxels_match_chunks() {
+        let terrain = Terrain::new(3, 300.0);
+        for (level, pos) in positions(&terrain) {
+            let chunk = terrain.chunk(level, pos);
+            for i in (0..CHUNK_VOLUME).step_by(97) {
+                let l = IVec3::new(
+                    (i / CHUNK_SIZE % CHUNK_SIZE) as i32,
+                    (i / CHUNK_AREA) as i32,
+                    (i % CHUNK_SIZE) as i32,
+                );
+                let p = pos * CHUNK_SIZE as i32 + l;
+                assert_eq!(
+                    terrain.voxel(level, p),
+                    chunk.get(i),
+                    "level {level}, voxel {p}"
                 );
             }
         }

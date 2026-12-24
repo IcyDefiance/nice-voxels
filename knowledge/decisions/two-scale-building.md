@@ -5,7 +5,7 @@ description: "The world is 0.25 m voxels, four times Minecraft's resolution per 
 tags: [world, voxels, building, decision]
 generated:
   by: claude-code/claude-opus-5-5
-  at: "2026-12-21T03:12:20Z"
+  at: "2026-12-22T03:10:47Z"
 ---
 
 # Decision
@@ -24,8 +24,9 @@ For example, a player can build a house entirely from 1 m blocks, then carve det
 * The 1 m grid is aligned to the world, not to chunks. Chunks are 62 voxels wide (see [Voxel storage and meshing](/tech/voxel-storage.md)), so some 1 m blocks cross a chunk border and write to up to eight chunks.
 * Halving resolution twice for level of detail gives exactly the 1 m grid, so structures built only from 1 m blocks look the same at that distance. Only 0.25 m detail is lost.
 * Machines follow the same two grids; see [Machine placement](/decisions/machine-placement.md).
+* Placing a 1 m block fills only the air voxels of its cell, so it never destroys 0.25 m detail; removing one clears the whole cell. See [Building controls](/decisions/building-controls.md).
 * Machines, belts and other simulated things are expected to be entities rather than voxels, so their cost doesn't grow with voxel resolution. This is a recommendation, not yet a decision.
 
 # Open questions
 
-* How the building tools present the two modes.
+* How the building tools present the two modes beyond the first version: Tab switches between them for now, with outlines of what a click changes. See [Building controls](/decisions/building-controls.md).

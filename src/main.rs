@@ -7,8 +7,10 @@ mod asset_tracking;
 mod audio;
 #[cfg(feature = "dev")]
 mod dev_tools;
+mod editing;
 mod menus;
 mod screens;
+mod simulation;
 mod theme;
 mod voxel_world;
 
@@ -58,6 +60,8 @@ impl Plugin for AppPlugin {
             dev_tools::plugin,
             menus::plugin,
             screens::plugin,
+            simulation::plugin,
+            editing::plugin,
             theme::plugin,
             voxel_world::plugin,
         ));
@@ -72,6 +76,7 @@ impl Plugin for AppPlugin {
             (
                 AppSystems::TickTimers,
                 AppSystems::RecordInput,
+                AppSystems::Simulate,
                 AppSystems::Update,
             )
                 .chain(),
@@ -112,6 +117,8 @@ enum AppSystems {
     TickTimers,
     /// Record player input.
     RecordInput,
+    /// Change the world.
+    Simulate,
     /// Do everything else (consider splitting this into further variants).
     Update,
 }

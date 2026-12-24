@@ -6,7 +6,7 @@ tags: [rendering, voxels, lod, streaming, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/src/voxel_world
 generated:
   by: claude-code/claude-opus-5-5
-  at: "2026-12-21T03:35:53Z"
+  at: "2026-12-22T03:10:47Z"
 ---
 
 # Summary
@@ -37,9 +37,20 @@ The `voxel_world` module draws the world during gameplay. It uses one ordinary B
 * Each frame the main thread takes finished meshes up to 8 MiB, applies swaps, and queues new jobs. The queue is deep (32 jobs per thread) because many chunks are all air or stone and finish at once. With 4 per thread, fast flight over mountains left thousands of chunks waiting.
 * Workers drop the voxels once a chunk is meshed. The renderer never holds world data, which keeps it separate from the simulation as [Multiplayer](/decisions/multiplayer.md) requires.
 
+## Edits
+
+* The renderer draws an `EditedWorld`: terrain plus edits, behind the same `ChunkSource` trait. See [Voxel storage and meshing](/tech/voxel-storage.md#editing).
+* An edit reports every chunk it changed, at every level. `affected_meshes` turns that into every chunk whose mesh can depend on them: the changed chunks, plus the chunks whose border masks read a changed outer layer at the same, finer or coarser level. A test rebuilds every chunk around a set of edits at levels 0 to 3 and checks that each mesh that changed was on the list.
+* The loaded chunks among those are rebuilt at once, on Bevy's compute threads while the frame waits, and spawned hidden. Jobs already running for them are restarted, since they may have read the old voxels.
+* The next frame, once the GPU has them, all of an edit's new meshes replace the old ones together. Swapping one chunk before its neighbour could open a gap for a frame.
+* Edited chunks, and the chunks around them, are loaded whatever their height, so blocks built above the highest terrain or holes dug below it show.
+* Timings are in [Voxel storage and meshing](/tech/voxel-storage.md#edit-timings): every edit so far showed in the next frame, 1.3 to 1.5 ms after it was applied (median) on the RTX 5090 machine.
+
 ## Mesh format
 
 92 bytes per quad: exact `f32` positions, with Bevy's built-in compression for normals, colours and indices. Bevy can compress positions too, for 76 bytes, but it rounds them relative to each mesh's bounds, so neighbouring chunks could show hairline gaps.
+
+Normals and colours are written already in Bevy's compressed formats rather than compressed afterwards; Bevy's passes took about 220 µs a chunk, more than meshing. A test checks the result is identical to Bevy's.
 
 # Measurements
 
@@ -115,7 +126,8 @@ If a slow GPU needs help before then, start with shadow distance, antialiasing a
 
 * **Sparkles.** Greedy meshing leaves stray pixels where quads of different sizes meet, about 70 in a 1080p frame. They are hard to see against a normal sky.
 * **Travelling far.** Positions are `f32` metres, accurate to 1–2 mm at 16 km from the origin and worse beyond. Travelling much further needs a moving origin. `transform` in `streaming.rs` is the one place chunk positions become floats.
-* **Terrain is a height map.** Chunks entirely above or below `surface_range` are never loaded. Caves and player edits must widen that range.
+* **Terrain is a height map.** Chunks entirely above or below `surface_range` are never loaded unless an edit touched them or a neighbour. Caves will need more than that.
+* **Edits can leave a one-voxel step at a distance.** Coarse chunks recompute only the voxels above an edit; the voxels around keep the terrain generated at that level, which can differ by a voxel from the downsampled edit beside it.
 * **Level changes pop.** There is no blending when a chunk changes level, and it's noticeable in play.
 * **The distance shimmers** when the camera moves. The likely cause, not confirmed, is that distant voxel steps are thinner than a pixel, so their light tops and dark sides flicker. Ideas to try: temporal antialiasing, softer contrast between faces with distance, or a larger full-detail radius.
 * **Distant ground looks darker,** because coarse voxels show more of their unlit sides.
