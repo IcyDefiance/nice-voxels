@@ -94,21 +94,16 @@ fn the_frame_rate_makes_no_difference() {
         let (end, server_end) = local_link();
         let mut server = server::build(&closed_config(), [server_end]).unwrap();
         let mut app = join_local(end);
+        // Before joining, as the first ticks may come in the same update that ends it.
+        follow_route(&mut app);
         run_until("joining", &mut [&mut server, &mut app], |apps| {
             is_playing(apps[1])
         });
-        follow_route(&mut app);
         fixed_time(&mut app, Duration::from_secs(1) / rate);
-        while app
-            .world()
-            .get_resource::<Track>()
-            .is_none_or(|t| t.0.len() < 600)
-        {
+        while app.world().resource::<Track>().0.len() < 600 {
             app.update();
         }
-        let track = &app.world().resource::<Track>().0;
-        // The first ticks may have come before the route.
-        track[..600].to_vec()
+        app.world().resource::<Track>().0[..600].to_vec()
     });
     assert!(tracks[0][0].distance(tracks[0][599]) > 2.0);
     assert_eq!(tracks[0], tracks[1]);
