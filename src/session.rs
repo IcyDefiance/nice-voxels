@@ -6,7 +6,7 @@
 
 use bevy::prelude::*;
 use nice_voxels_multiplayer::{
-    client::{self, ConnectTo, LocalPose, PredictEdits, SessionEnded},
+    client::{self, ConnectTo, LocalPose, PredictionSystems, SessionEnded},
     link::local_link,
     protocol::{DEFAULT_PORT, PlayerPose},
     server::{ServerConfig, ServerThread, any_address},
@@ -19,14 +19,14 @@ pub(super) fn plugin(app: &mut App) {
         .init_resource::<NewWorld>()
         .init_resource::<Status>()
         .init_resource::<Notice>()
-        .configure_sets(Update, PredictEdits.in_set(AppSystems::Simulate))
+        .configure_sets(Update, PredictionSystems.in_set(AppSystems::Simulate))
         .add_systems(OnEnter(Screen::Title), leave)
         .add_systems(
             Update,
             (
                 update_pose
                     .in_set(AppSystems::Simulate)
-                    .before(PredictEdits),
+                    .before(PredictionSystems),
                 return_to_title,
             ),
         );

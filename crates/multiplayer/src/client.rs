@@ -62,8 +62,8 @@ pub fn plugin(app: &mut App) {
         .add_systems(
             Update,
             (
-                predict_edits.in_set(PredictEdits),
-                send_pose.after(PredictEdits),
+                predict_edits.in_set(PredictionSystems),
+                send_pose.after(PredictionSystems),
             )
                 .run_if(resource_exists::<Session>),
         );
@@ -71,7 +71,7 @@ pub fn plugin(app: &mut App) {
 
 /// When the player's own edits are applied, in `Update`.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct PredictEdits;
+pub struct PredictionSystems;
 
 /// The world as the player sees it. Exists only while playing.
 ///
@@ -91,7 +91,7 @@ pub struct WorldSettings {
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LocalPlayer(pub PlayerId);
 
-/// Where the player's own eye is. Keep it up to date before [`PredictEdits`].
+/// Where the player's own eye is. Keep it up to date before [`PredictionSystems`].
 #[derive(Resource, Clone, Copy, Debug, Default)]
 pub struct LocalPose(pub PlayerPose);
 
