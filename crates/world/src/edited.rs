@@ -9,7 +9,7 @@ use std::sync::{Arc, RwLock, RwLockReadGuard};
 use glam::IVec3;
 use rustc_hash::FxHashMap;
 
-use crate::chunk::{CHUNK_AREA, CHUNK_SIZE, Chunk, Voxel, index};
+use crate::chunk::{AIR, CHUNK_AREA, CHUNK_SIZE, Chunk, Voxel, index};
 use crate::diff::{ChunkDiff, DiffError};
 use crate::edit::{EditCommand, chunk_in_limits};
 use crate::lod::coarse_voxel;
@@ -65,6 +65,11 @@ impl EditedWorld {
             base: Box::new(base),
             edits: RwLock::default(),
         }
+    }
+
+    /// The terrain without any edits.
+    pub fn generated(&self) -> &dyn ChunkSource {
+        &*self.base
     }
 
     fn read(&self) -> RwLockReadGuard<'_, Edits> {
@@ -380,6 +385,39 @@ impl ChunkSource for EditedWorld {
 
     fn voxel(&self, level: u32, p: VoxelPos) -> Voxel {
         self.lookup(&self.read(), level, p)
+    }
+
+    fn any_solid(&self, min: VoxelPos, max: VoxelPos) -> bool {
+        if min.cmpge(max).any() {
+            return false;
+        }
+        let size = IVec3::splat(CHUNK_SIZE as i32);
+        let edits = self.read();
+        let mut found = false;
+        for_each_voxel(
+            min.div_euclid(size),
+            (max - 1).div_euclid(size) + 1,
+            |pos| {
+                if found {
+                    return;
+                }
+                let origin = pos * size;
+                let (min, max) = (min.max(origin), max.min(origin + size));
+                found = match edits.get(&Node { level: 0, pos }) {
+                    None => self.base.any_solid(min, max),
+                    Some(chunk) => {
+                        let (min, max) = ((min - origin).as_uvec3(), (max - origin).as_uvec3());
+                        let mut columns =
+                            (min.y..max.y).flat_map(|y| (min.x..max.x).map(move |x| (x, y)));
+                        columns.any(|(x, y)| {
+                            let row = index(x as usize, y as usize, 0);
+                            (min.z..max.z).any(|z| chunk.get(row + z as usize) != AIR)
+                        })
+                    }
+                };
+            },
+        );
+        found
     }
 
     fn surface_range(&self) -> std::ops::Range<i32> {

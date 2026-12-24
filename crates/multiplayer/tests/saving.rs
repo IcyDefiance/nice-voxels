@@ -14,6 +14,7 @@ use common::*;
 use nice_voxels_multiplayer::{
     client::{EditRequest, WorldSettings},
     link::local_link,
+    movement::PredictedPlayer,
     protocol::{PlayerPose, VOXEL_SIZE},
     save::{files, worlds::Worlds},
     server,
@@ -72,15 +73,17 @@ fn only_the_owner_returns_to_their_place() {
         run_until("joining", apps, |apps| {
             apps[1..].iter().all(|c| is_playing(c))
         });
-        assert_eq!(start(&guest), None);
-        assert_eq!(start(&owner).map(|pose| pose.eye), returning.then_some(eye));
+        assert!(!is_near(start(&guest).eye(), eye));
+        assert_eq!(is_near(start(&owner).eye(), eye), returning);
         look_from(&mut owner, eye);
         look_from(&mut guest, eye * 2.0);
         let apps = &mut [&mut server, &mut owner, &mut guest];
         run_until("moving", apps, |apps| {
             let world = apps[0].world_mut();
             let mut poses = world.query::<&PlayerPose>();
-            poses.iter(world).all(|pose| pose.eye != Vec3::ZERO)
+            poses
+                .iter(world)
+                .all(|pose| is_near(pose.eye(), eye) || is_near(pose.eye(), eye * 2.0))
         });
         server::shut_down(server).unwrap();
     }
@@ -303,5 +306,42 @@ fn a_terminated_server_saves_everything() {
         send("-TERM");
         assert!(program.process.wait().unwrap().success());
         assert!(placed(&load(&folder)) >= before + confirmed.len() as i32);
+    }
+}
+
+/// Worlds from before players could walk hold the place of a camera that went through everything.
+#[test]
+fn owners_saved_inside_the_ground_or_in_the_air_can_walk() {
+    for height in [-40.0, -1.0, 60.0] {
+        let temp = tempfile::tempdir().unwrap();
+        let config = saved_config(temp.path());
+        let ground = terrain().height(20, 20) as f32 * VOXEL_SIZE;
+        let eye = Vec3::new(5.0, ground + height, 5.0);
+        for returning in [false, true] {
+            let (end, server_end) = local_link();
+            let mut server = server::build(&config, [server_end]).unwrap();
+            let mut app = join_local(end);
+            run_until("joining", &mut [&mut server, &mut app], |apps| {
+                is_playing(apps[1])
+            });
+            if !returning {
+                look_from(&mut app, eye);
+                run_until("flying", &mut [&mut server, &mut app], |apps| {
+                    let world = apps[0].world_mut();
+                    let mut poses = world.query::<&PlayerPose>();
+                    is_near(poses.single(world).unwrap().eye(), eye)
+                });
+            } else {
+                run_until("landing", &mut [&mut server, &mut app], |apps| {
+                    let player = apps[1].world().resource::<PredictedPlayer>();
+                    let world = client_world(apps[1]);
+                    player.state().grounded && player.state().body().is_free(&*world)
+                });
+                let player = app.world().resource::<PredictedPlayer>();
+                assert!((player.state().feet.y - f64::from(ground)).abs() < 6.0);
+                assert_eq!(player.corrections(), 0);
+            }
+            server::shut_down(server).unwrap();
+        }
     }
 }

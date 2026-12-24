@@ -14,9 +14,8 @@ use nice_voxels_world::{EditCommand, EditedWorld, Terrain, all_threads, replay};
 
 use super::{
     SaveError, backups,
-    format::{self, Batch, Save},
+    format::{self, Batch, Save, SavedPose},
 };
-use crate::protocol::PlayerPose;
 
 pub(super) const SAVE: &str = "world.save";
 pub(super) const JOURNAL: &str = "world.journal";
@@ -47,7 +46,7 @@ pub struct Loaded {
     pub world: EditedWorld,
     pub seed: u64,
     pub relief: f32,
-    pub owner: Option<PlayerPose>,
+    pub owner: Option<SavedPose>,
     /// Something about the files that the player should know.
     pub notice: Option<String>,
 }

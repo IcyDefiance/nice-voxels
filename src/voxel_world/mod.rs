@@ -11,7 +11,6 @@ mod streaming;
 
 use bevy::prelude::*;
 
-pub use environment::look_around;
 pub use streaming::VOXEL_SIZE;
 
 pub(super) fn plugin(app: &mut App) {

@@ -2,7 +2,7 @@
 
 mod common;
 
-use bevy::{prelude::*, state::app::StatesPlugin};
+use bevy::{math::DVec3, prelude::*, state::app::StatesPlugin};
 use bevy_quinnet::{
     client::{
         ClientConnectionConfiguration, QuinnetClient, QuinnetClientPlugin,
@@ -19,20 +19,22 @@ use common::*;
 use nice_voxels_multiplayer::{
     link::{LocalEnd, local_link},
     protocol::{
-        EditMessage, Goodbye, Hello, JoinProgress, Player, PlayerId, PlayerPose, PoseMessage,
-        VOXEL_SIZE, WorldMessage,
+        ActionMessage, Goodbye, Hello, JoinProgress, MoveMessage, Player, PlayerId, PlayerPose,
+        WorldMessage,
     },
     server::{self, EditLimits, ServerConfig},
 };
-use nice_voxels_world::{ChunkSource, EditCommand, EditOp, EditShape, material};
+use nice_voxels_world::{
+    ChunkSource, EditCommand, EditOp, EditShape, material,
+    player::{PlayerInput, PlayerState},
+};
 use serde::{Serialize, de::DeserializeOwned};
 
 /// Channel numbers, after those replicon uses itself. `Hello` and `Goodbye` must never move, or
 /// older versions can't be told why they are refused.
 const HELLO: usize = 1;
-const EDIT: usize = 2;
-const POSE: usize = 4;
-const CLIENT_CHANNELS: usize = 5;
+const ACTION: usize = 2;
+const CLIENT_CHANNELS: usize = 4;
 const GOODBYE: usize = 2;
 const WORLD: usize = 3;
 const SERVER_CHANNELS: usize = 4;
@@ -61,6 +63,17 @@ fn update(app: &mut App, times: usize) {
     for _ in 0..times {
         app.update();
     }
+}
+
+/// Flies for some ticks. The position isn't where that leads.
+fn moving(ticks: usize, velocity: Vec3) -> ActionMessage {
+    ActionMessage::Move(MoveMessage {
+        ticks: vec![PlayerInput::Fly(velocity); ticks],
+        yaw: 1.0,
+        pitch: 0.5,
+        feet: DVec3::ZERO,
+        corrections: 0,
+    })
 }
 
 fn place(at: IVec3) -> EditCommand {
@@ -178,40 +191,35 @@ fn edits_are_limited() {
             rate: 0.0,
             burst: 5.0,
             reach: true,
+            keep_clear: true,
         },
         ..closed_config()
     };
     let mut server = server::build(&config, [server_end]).unwrap();
     let world = server_world(&server);
-    let ground = IVec3::new(0, terrain().height(0, 0) + 10, 0);
-    let near = ground.as_vec3() * VOXEL_SIZE;
-    let edit = |id, eye, at| EditMessage {
+    let ground = IVec3::new(4, terrain().height(0, 0) + 12, 0);
+    let edit = |id, at| ActionMessage::Edit {
         id,
-        eye,
         command: place(at),
     };
 
     // Before joining, nothing works.
-    send(&end, EDIT, &edit(0, near, ground));
+    send(&end, ACTION, &edit(0, ground));
     update(&mut server, 3);
     assert_eq!(world.edited_count(), 0);
 
     send(&end, HELLO, &hello(&server));
     update(&mut server, 3);
-    let far = near + Vec3::Y * 10.0;
-    let nowhere = Vec3::splat(f32::NAN);
-    for (id, eye, at) in [
-        (1, far, ground),
-        (2, nowhere, ground),
-        (3, near, IVec3::MAX),
-    ] {
-        send(&end, EDIT, &edit(id, eye, at));
+    // Too far away, inside the player, and outside the world.
+    let inside = IVec3::new(0, terrain().height(0, 0) + 4, 0);
+    for (id, at) in [(1, ground + IVec3::Y * 24), (2, inside), (3, IVec3::MAX)] {
+        send(&end, ACTION, &edit(id, at));
     }
     update(&mut server, 3);
     assert_eq!(world.edited_count(), 0);
     // Two of the five allowed are left.
     for id in 4..10 {
-        send(&end, EDIT, &edit(id, near, ground + IVec3::X * id as i32));
+        send(&end, ACTION, &edit(id, ground + IVec3::X * (id as i32 - 4)));
     }
     update(&mut server, 3);
     let answers: Vec<(u32, bool)> = receive::<WorldMessage>(&mut end, WORLD)
@@ -234,11 +242,10 @@ fn a_refused_edit_is_taken_back() {
     };
     let mut server = server::build(&config, []).unwrap();
     let mut app = join(&address(&server));
-    look_from(&mut app, Vec3::splat(500.0));
     run_until("joining", &mut [&mut server, &mut app], |apps| {
         is_playing(apps[1])
     });
-    let at = IVec3::new(0, terrain().height(0, 0) + 10, 0);
+    let at = IVec3::new(0, terrain().height(0, 0) + 100, 0);
     edit(&mut app, place(at));
     app.update();
     let world = client_world(&app);
@@ -292,14 +299,9 @@ fn nonsense_from_clients_does_no_harm() {
 
     let samples = [
         postcard::to_stdvec(&hello).unwrap(),
-        postcard::to_stdvec(&EditMessage {
-            id: 1,
-            eye: Vec3::ZERO,
-            command,
-        })
-        .unwrap(),
+        postcard::to_stdvec(&ActionMessage::Edit { id: 1, command }).unwrap(),
         postcard::to_stdvec(&JoinProgress { batches: 3 }).unwrap(),
-        postcard::to_stdvec(&PoseMessage(PlayerPose::default())).unwrap(),
+        postcard::to_stdvec(&moving(3, Vec3::X)).unwrap(),
     ];
     let mut random = Random(77);
     for (i, end) in bad.iter().enumerate() {
@@ -401,8 +403,7 @@ fn record_replication() -> [Vec<Vec<u8>>; 2] {
         send(&other, HELLO, &hello);
         update(&mut server, 3);
         for i in 0..5 {
-            let eye = Vec3::splat(i as f32);
-            send(&other, POSE, &PoseMessage(PlayerPose { eye, ..default() }));
+            send(&other, ACTION, &moving(3, Vec3::X * (i + 1) as f32));
             update(&mut server, 3);
         }
     }
@@ -425,7 +426,8 @@ fn nonsense_from_a_server_does_no_harm() {
         player: PlayerId(0),
         seed: 1,
         relief: 30.0,
-        start: None,
+        start: PlayerPose::default(),
+        flying: true,
         chunks: 1,
         next_edit: 0,
     };
@@ -435,6 +437,10 @@ fn nonsense_from_a_server_does_no_harm() {
         id: 0,
         command: place(IVec3::ZERO),
     };
+    let correction = WorldMessage::Correction {
+        ticks: 0,
+        state: PlayerState::default(),
+    };
     let world = {
         let mut server = server::build(&closed_config(), []).unwrap();
         prepare(&mut server, 1, 5, 10);
@@ -442,7 +448,7 @@ fn nonsense_from_a_server_does_no_harm() {
     };
     let (node, chunk) = &world.edited_full_detail()[0];
     let chunks = WorldMessage::Chunks(vec![(node.pos, world.diff(node.pos, chunk))]);
-    let own: Vec<Vec<u8>> = [&start, &edit, &chunks]
+    let own: Vec<Vec<u8>> = [&start, &edit, &chunks, &correction]
         .map(|m| postcard::to_stdvec(m).unwrap())
         .into();
     let recorded = record_replication();
@@ -468,7 +474,8 @@ fn nonsense_from_a_server_does_no_harm() {
         player: PlayerId(0),
         seed: 1,
         relief,
-        start: None,
+        start: PlayerPose::default(),
+        flying: true,
         chunks,
         next_edit: 1,
     };

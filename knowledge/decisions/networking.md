@@ -5,7 +5,7 @@ description: "bevy_replicon over QUIC (bevy_quinnet) with our own link between t
 tags: [multiplayer, networking, architecture, decision]
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-24T02:06:32Z"
+  at: "2026-12-24T20:58:07Z"
 ---
 
 # Decision
@@ -32,7 +32,7 @@ Compared on 2026-12-23. All had releases for Bevy 0.20.
 
 **`bevy_replicon_quinnet` isn't used.** Version 0.23 passes channel numbers from the network to a replicon function that panics on unknown ones, so from its source any connected client could stop the server. This wasn't reproduced or reported. Our own link checks the number, and was needed anyway to connect through memory.
 
-**Look at lightyear again** when walking with collision needs movement checked by the server, or if the factory is to run in lockstep. Replicated components should mostly carry over, as it uses bevy_replicon too; the link, messages and connection code in the multiplayer crate would be rewritten.
+**lightyear was looked at again** for walking with collision on 2026-12-24, and [passed over](/decisions/player-movement.md#staying-with-bevy_replicon). Look once more if the factory is to run in lockstep. Replicated components should mostly carry over, as it uses bevy_replicon too; the link, messages and connection code in the multiplayer crate would be rewritten.
 
 # What this means for the factory
 

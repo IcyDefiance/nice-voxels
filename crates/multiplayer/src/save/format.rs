@@ -9,12 +9,16 @@
 //! when the layout does. Files with another version are refused, so an older game never drops what it doesn't
 //! know.
 
+use bevy::math::{DVec3, Vec3};
 use crc::{CRC_32_ISO_HDLC, Crc, Table};
-use nice_voxels_world::{ChunkDiff, ChunkDiffs, ChunkPos, EditCommand, TERRAIN_FINGERPRINT};
+use nice_voxels_world::{
+    ChunkDiff, ChunkDiffs, ChunkPos, EditCommand, TERRAIN_FINGERPRINT, WORLD_LIMIT,
+    player::feel::EYE_HEIGHT,
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use super::SaveError;
-use crate::protocol::{MAX_RELIEF, PlayerPose};
+use crate::protocol::{MAX_RELIEF, PlayerPose, VOXEL_SIZE};
 
 /// The usual CRC-32, as in zip files.
 pub(super) static CRC: Crc<u32, Table<16>> = Crc::<u32, Table<16>>::new(&CRC_32_ISO_HDLC);
@@ -52,20 +56,61 @@ pub struct Header {
     pub saved_at: i64,
 }
 
+/// Where a player was. Worlds saved before players could walk have the same layout, with the place
+/// of a flying camera. Loading puts the player there, and the first tick sorts out the rest: they
+/// fall to the ground, or are moved out of it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedPose {
+    /// The eye of the player when standing, in metres.
+    pub eye: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+impl From<PlayerPose> for SavedPose {
+    fn from(pose: PlayerPose) -> Self {
+        Self {
+            eye: (pose.feet + DVec3::Y * EYE_HEIGHT).as_vec3(),
+            yaw: pose.yaw,
+            pitch: pose.pitch,
+        }
+    }
+}
+
+impl From<SavedPose> for PlayerPose {
+    fn from(saved: SavedPose) -> Self {
+        Self {
+            feet: saved.eye.as_dvec3() - DVec3::Y * EYE_HEIGHT,
+            yaw: saved.yaw,
+            pitch: saved.pitch,
+            ..Self::default()
+        }
+    }
+}
+
+impl SavedPose {
+    fn is_valid(&self) -> bool {
+        self.eye.is_finite()
+            && self.eye.abs().max_element() <= WORLD_LIMIT as f32 * VOXEL_SIZE
+            && self.yaw.is_finite()
+            && self.pitch.is_finite()
+    }
+}
+
 /// A whole world at one moment.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Save {
     pub header: Header,
     pub chunks: ChunkDiffs,
     /// Where the player who runs the world was.
-    pub owner: Option<PlayerPose>,
+    pub owner: Option<SavedPose>,
 }
 
 /// What happened in about a second: one entry of a journal.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Batch {
     pub edits: Vec<EditCommand>,
-    pub owner: Option<PlayerPose>,
+    pub owner: Option<SavedPose>,
 }
 
 /// The contents of a journal.
@@ -75,7 +120,7 @@ pub struct JournalContents {
     pub number: u64,
     pub edits: Vec<EditCommand>,
     /// The last one written.
-    pub owner: Option<PlayerPose>,
+    pub owner: Option<SavedPose>,
     /// How many bytes are complete. Less than all of them if writing the last batch was cut short.
     pub complete: usize,
 }
@@ -203,7 +248,7 @@ pub fn read_save(bytes: &[u8]) -> Result<Save, SaveError> {
     })
 }
 
-fn check_owner(owner: Option<PlayerPose>) -> Result<(), SaveError> {
+fn check_owner(owner: Option<SavedPose>) -> Result<(), SaveError> {
     match owner {
         Some(pose) if !pose.is_valid() => Err(damaged("the owner's position is impossible")),
         _ => Ok(()),
@@ -274,13 +319,13 @@ pub fn read_journal(bytes: &[u8]) -> Result<JournalContents, SaveError> {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use bevy::math::{IVec3, Vec3};
+    use bevy::math::IVec3;
     use nice_voxels_world::{EditOp, EditShape, Terrain, material, replay};
 
     use super::*;
 
-    pub fn pose(x: f32) -> PlayerPose {
-        PlayerPose {
+    pub fn pose(x: f32) -> SavedPose {
+        SavedPose {
             eye: Vec3::new(x, 2.0, 3.0),
             yaw: 1.0,
             pitch: -0.5,

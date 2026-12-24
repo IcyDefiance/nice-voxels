@@ -7,7 +7,7 @@ status: draft
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/world
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-24T15:53:27Z"
+  at: "2026-12-24T20:58:07Z"
 ---
 
 # Summary
@@ -120,4 +120,6 @@ Measured 2026-12-21 on the same Ryzen 9 9950X3D, release build, with terrain of 
 # Not yet measured
 
 * Speed of real world generation; the current terrain is a placeholder.
-* Lighting and collision.
+* Lighting.
+
+Collision is measured in [Player movement](/tech/player-movement.md#measurements).

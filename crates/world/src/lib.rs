@@ -14,6 +14,7 @@ pub mod lod_tree;
 pub mod material;
 pub mod mesh;
 mod packed;
+pub mod player;
 pub mod raycast;
 pub mod replay;
 pub mod source;

@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use glam::{IVec3, Vec3};
+use glam::{DVec3, IVec3};
 use serde::{Deserialize, Serialize};
 
 use crate::chunk::{AIR, CHUNK_SIZE, Voxel};
@@ -15,8 +15,6 @@ use crate::world::{BLOCK, ChunkPos, VoxelPos};
 
 /// How far a player can reach, in voxels from their eye: 4.5 m.
 pub const REACH: f32 = 18.0;
-/// Allowed on top of [`REACH`] when checking someone else's edit, for rounding.
-const REACH_TOLERANCE: f32 = 0.25;
 /// How far from the origin edits may be along each axis, in voxels: about 1,000 km. It keeps
 /// position arithmetic far from overflowing.
 pub const WORLD_LIMIT: i32 = 1 << 22;
@@ -62,11 +60,11 @@ impl EditShape {
 
     /// Whether a player whose eye is at `eye`, in voxels, can reach any part of it. The shape must
     /// have passed [`EditCommand::validate`].
-    pub fn within_reach(self, eye: Vec3) -> bool {
+    pub fn within_reach(self, eye: DVec3) -> bool {
         let (min, max) = self.bounds();
-        let nearest = eye.max(min.as_vec3()).min(max.as_vec3());
+        let nearest = eye.max(min.as_dvec3()).min(max.as_dvec3());
         // False if `eye` isn't a number.
-        eye.distance(nearest) <= REACH + REACH_TOLERANCE
+        eye.distance(nearest) <= f64::from(REACH)
     }
 }
 
@@ -160,15 +158,16 @@ mod tests {
 
     #[test]
     fn reach() {
+        let reach = f64::from(REACH);
         let voxel = EditShape::Voxel(IVec3::ZERO);
         let block = EditShape::Block(IVec3::ZERO);
         // The nearest point counts, not the centre.
-        assert!(voxel.within_reach(Vec3::new(1.0 + REACH, 0.5, 0.5)));
-        assert!(!voxel.within_reach(Vec3::new(2.0 + REACH, 0.5, 0.5)));
-        assert!(block.within_reach(Vec3::new(4.0 + REACH, 2.0, 2.0)));
-        assert!(block.within_reach(Vec3::splat(2.0)));
-        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-            assert!(!block.within_reach(Vec3::new(0.0, bad, 0.0)));
+        assert!(voxel.within_reach(DVec3::new(0.99 + reach, 0.5, 0.5)));
+        assert!(!voxel.within_reach(DVec3::new(1.01 + reach, 0.5, 0.5)));
+        assert!(block.within_reach(DVec3::new(3.99 + reach, 2.0, 2.0)));
+        assert!(block.within_reach(DVec3::splat(2.0)));
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(!block.within_reach(DVec3::new(0.0, bad, 0.0)));
         }
     }
 

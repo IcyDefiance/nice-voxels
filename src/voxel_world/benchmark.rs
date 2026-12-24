@@ -43,16 +43,20 @@ use nice_voxels_world::{EditCommand, EditOp, EditShape, Terrain, material};
 use super::streaming::EditTiming;
 use super::{
     VoxelViewSettings,
+    environment::set_up_camera,
     streaming::{ChunkStreamer, VOXEL_SIZE},
 };
 use crate::{
     AppSystems,
+    player::CameraSystems,
     screens::Screen,
     session::{self, NewWorld, Play, WorldChoice},
 };
 
 /// Frames to draw before measuring, so one-off work like compiling shaders isn't counted.
 const WARM_UP_FRAMES: u32 = 200;
+/// How far above the ground the camera starts, in metres.
+const START_HEIGHT: f32 = 20.0;
 /// How long to measure each phase after loading.
 const PHASE: Duration = Duration::from_secs(10);
 /// Give up if the world hasn't loaded by then.
@@ -116,7 +120,12 @@ pub fn plugin(app: &mut App) {
             MeshAllocatorDiagnosticPlugin,
         ))
         .add_systems(PostStartup, start)
-        .add_systems(OnEnter(Screen::Gameplay), start_clock)
+        // The benchmark moves the camera itself. The player stands on the ground meanwhile.
+        .configure_sets(RunFixedMainLoop, CameraSystems.run_if(|| false))
+        .add_systems(
+            OnEnter(Screen::Gameplay),
+            (place_camera.after(set_up_camera), start_clock),
+        )
         .add_systems(
             Update,
             run.before(AppSystems::Simulate)
@@ -168,6 +177,12 @@ fn start(
         .insert(RenderTarget::Image(benchmark.target.clone().into()));
     commands.queue(|world: &mut World| session::play(world, Play::Alone(WorldChoice::Unsaved)));
     println!("{} at {}x{}", adapter.name, size.x, size.y);
+}
+
+fn place_camera(mut camera: Single<&mut Transform, With<Camera3d>>, world: Res<WorldSettings>) {
+    let ground = Terrain::new(world.seed, world.relief).height(0, 0) as f32 * VOXEL_SIZE;
+    **camera = Transform::from_xyz(0.0, ground + START_HEIGHT, 0.0)
+        .looking_to(Vec3::new(1.0, -0.15, 1.0), Vec3::Y);
 }
 
 fn start_clock(mut benchmark: ResMut<Benchmark>) {

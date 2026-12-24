@@ -6,7 +6,7 @@ tags: [rendering, voxels, lod, streaming, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/src/voxel_world
 generated:
   by: claude-code/claude-opus-5-5
-  at: "2026-12-24T00:33:54Z"
+  at: "2026-12-24T20:58:07Z"
 ---
 
 # Summary
@@ -125,7 +125,7 @@ If a slow GPU needs help before then, start with shadow distance, antialiasing a
 # Known issues
 
 * **Sparkles.** Greedy meshing leaves stray pixels where quads of different sizes meet, about 70 in a 1080p frame. They are hard to see against a normal sky.
-* **Travelling far.** Positions are `f32` metres, accurate to 1–2 mm at 16 km from the origin and worse beyond. Travelling much further needs a moving origin. `transform` in `streaming.rs` is the one place chunk positions become floats.
+* **Travelling far.** Positions are `f32` metres, accurate to 1–2 mm at 16 km from the origin and worse beyond. Players walk in `f64`, but what is drawn and aimed at doesn't. Travelling much further needs a moving origin. `transform` in `streaming.rs` is the one place chunk positions become floats.
 * **Terrain is a height map.** Chunks entirely above or below `surface_range` are never loaded unless an edit touched them or a neighbour. Caves will need more than that.
 * **Level changes pop.** There is no blending when a chunk changes level, and it's noticeable in play.
 * **The distance shimmers** when the camera moves. The likely cause, not confirmed, is that distant voxel steps are thinner than a pixel, so their light tops and dark sides flicker. Ideas to try: temporal antialiasing, softer contrast between faces with distance, or a larger full-detail radius.

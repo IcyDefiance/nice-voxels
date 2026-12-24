@@ -11,6 +11,7 @@
 
 pub mod client;
 pub mod link;
+pub mod movement;
 pub mod prediction;
 pub mod protocol;
 mod replication;

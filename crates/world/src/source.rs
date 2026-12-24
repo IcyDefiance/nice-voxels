@@ -41,6 +41,14 @@ pub trait ChunkSource: Send + Sync {
         self.chunk(level, pos).get(index(l.x, l.y, l.z))
     }
 
+    /// Whether any full-detail voxel from `min` (inclusive) to `max` (exclusive) is solid.
+    fn any_solid(&self, min: VoxelPos, max: VoxelPos) -> bool {
+        (min.y..max.y).any(|y| {
+            (min.x..max.x)
+                .any(|x| (min.z..max.z).any(|z| self.voxel(0, IVec3::new(x, y, z)) != AIR))
+        })
+    }
+
     /// The heights, in full-detail voxels, that can hold any surface. Everything below is solid
     /// and everything from the end up is air.
     fn surface_range(&self) -> Range<i32>;

@@ -1,7 +1,7 @@
 //! The client's side: connecting, joining, and keeping a copy of the world in step with the
 //! server's.
 //!
-//! [`connect`] starts it. Once the client has joined, [`SimWorld`] exists, [`EditRequest`]s change
+//! [`connect`] !start.is_valid()s it. Once the client has joined, [`SimWorld`] exists, [`EditRequest`]s change
 //! the world, and [`WorldChanged`] says what changed. [`SessionEnded`] says when it's over.
 
 use std::{
@@ -18,21 +18,21 @@ use bevy::{
 use bevy_replicon::{prelude::*, shared::protocol::ProtocolHash};
 use nice_voxels_world::{
     ChunkDiff, ChunkPos, DiffError, EditCommand, EditResult, EditedWorld, Terrain,
+    player::{PlayerInput, feel::TICK_RATE},
 };
 
 use crate::{
     link::{self, ClientLink, LocalEnd},
+    movement::PredictedPlayer,
     prediction::PredictedWorld,
     protocol::{
-        self, DEFAULT_PORT, EditMessage, Goodbye, Hello, JoinProgress, MAX_JOIN_CHUNKS, MAX_RELIEF,
-        Player, PlayerId, PlayerPose, PoseMessage, WorldMessage,
+        self, ActionMessage, DEFAULT_PORT, Goodbye, Hello, JoinProgress, MAX_JOIN_CHUNKS,
+        MAX_RELIEF, Player, PlayerId, PlayerPose, WorldMessage,
     },
 };
 
 /// How long the server may take to send anything new while joining.
 const JOIN_TIMEOUT: Duration = Duration::from_secs(20);
-/// Time between sending the player's position.
-const POSE_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Adds the client. The app needs Bevy's `StatesPlugin` and time.
 pub fn plugin(app: &mut App) {
@@ -46,7 +46,8 @@ pub fn plugin(app: &mut App) {
         link::client_plugin,
     ));
     protocol::register(app);
-    app.init_resource::<LocalPose>()
+    app.insert_resource(Time::<Fixed>::from_hz(TICK_RATE))
+        .init_resource::<PlayerControl>()
         .add_message::<EditRequest>()
         .add_message::<WorldChanged>()
         .add_message::<SessionEnded>()
@@ -60,11 +61,15 @@ pub fn plugin(app: &mut App) {
                 .distributive_run_if(resource_exists::<Session>),
         )
         .add_systems(
+            FixedUpdate,
+            predict_movement
+                .in_set(MovementSystems)
+                .run_if(resource_exists::<PredictedPlayer>),
+        )
+        .add_systems(
             Update,
-            (
-                predict_edits.in_set(PredictionSystems),
-                send_pose.after(PredictionSystems),
-            )
+            predict_edits
+                .in_set(PredictionSystems)
                 .run_if(resource_exists::<Session>),
         );
 }
@@ -72,6 +77,10 @@ pub fn plugin(app: &mut App) {
 /// When the player's own edits are applied, in `Update`.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PredictionSystems;
+
+/// When the player's own body moves, in `FixedUpdate`.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MovementSystems;
 
 /// The world as the player sees it. Exists only while playing.
 ///
@@ -85,18 +94,24 @@ pub struct WorldSettings {
     pub seed: u64,
     /// Metres between the lowest and highest possible ground.
     pub relief: f32,
-    /// Where the player was when they last played, if the server knows.
-    pub start: Option<PlayerPose>,
+    /// Where the player started.
+    pub start: PlayerPose,
+    /// Whether players may fly.
+    pub flying: bool,
 }
 
 /// The player's own id. Exists only while playing.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LocalPlayer(pub PlayerId);
 
-/// Where the player's own eye is. Keep it up to date before [`PredictionSystems`]. Until it's set, the
-/// server isn't told; [`connect`] clears it.
+/// What the player wants their body to do, in every tick until this changes, and where they look.
+/// Joining a world resets it.
 #[derive(Resource, Clone, Copy, Debug, Default)]
-pub struct LocalPose(pub Option<PlayerPose>);
+pub struct PlayerControl {
+    pub input: PlayerInput,
+    pub yaw: f32,
+    pub pitch: f32,
+}
 
 /// Asks for a change to the world. It shows at once, but the server may refuse it, and then it's
 /// undone.
@@ -166,7 +181,6 @@ struct Join {
 /// Starts connecting, ending any connection there was.
 pub fn connect(world: &mut World, to: ConnectTo) {
     disconnect(world);
-    world.resource_mut::<LocalPose>().0 = None;
     let stage = match to {
         ConnectTo::Local(end) => {
             link::connect_local(world, end);
@@ -191,6 +205,7 @@ pub fn disconnect(world: &mut World) {
     world.remove_resource::<SimWorld>();
     world.remove_resource::<WorldSettings>();
     world.remove_resource::<LocalPlayer>();
+    world.remove_resource::<PredictedPlayer>();
     link::disconnect(world);
     // Nothing from this connection may reach the next one.
     world.resource_mut::<Messages<WorldMessage>>().clear();
@@ -261,12 +276,15 @@ fn receive_world(
     mut messages: ResMut<Messages<WorldMessage>>,
     mut progress: MessageWriter<JoinProgress>,
     mut changes: MessageWriter<WorldChanged>,
+    mut player: Option<ResMut<PredictedPlayer>>,
 ) {
     let session = &mut *session;
     session.goodbye = goodbyes.read().last().copied().or(session.goodbye);
     for message in messages.drain() {
         session.heard = Instant::now();
-        if let Err(problem) = session.receive(message, &mut progress, &mut changes) {
+        if let Err(problem) =
+            session.receive(message, player.as_deref_mut(), &mut progress, &mut changes)
+        {
             end(&mut commands, format!("Disconnected: {problem}."));
             return;
         }
@@ -278,6 +296,7 @@ impl Session {
     fn receive(
         &mut self,
         message: WorldMessage,
+        body: Option<&mut PredictedPlayer>,
         progress: &mut MessageWriter<JoinProgress>,
         changes: &mut MessageWriter<WorldChanged>,
     ) -> Result<(), &'static str> {
@@ -302,13 +321,14 @@ impl Session {
                     seed,
                     relief,
                     start,
+                    flying,
                     chunks,
                     next_edit,
                 },
             ) => {
                 if !(0.0..=MAX_RELIEF).contains(&relief)
                     || chunks > MAX_JOIN_CHUNKS
-                    || start.is_some_and(|start| !start.is_valid())
+                    || !start.is_valid()
                 {
                     return Err("the server's world isn't valid");
                 }
@@ -319,6 +339,7 @@ impl Session {
                         seed,
                         relief,
                         start,
+                        flying,
                     },
                     expected: chunks as usize,
                     chunks: Vec::new(),
@@ -353,6 +374,11 @@ impl Session {
             (Stage::Playing(world), WorldMessage::EditRefused { id }) => {
                 debug!("The server refused edit {id}");
                 apply(changes, || world.refuse(id));
+            }
+            (Stage::Playing(world), WorldMessage::Correction { ticks, state }) => {
+                debug!("The server corrected the player's position");
+                let body = body.ok_or(UNEXPECTED)?;
+                body.correct(ticks, state, &**world.world())?;
             }
             _ => return Err(UNEXPECTED),
         }
@@ -396,7 +422,14 @@ fn finish_join(mut commands: Commands, mut session: ResMut<Session>) {
                 world.apply(command);
             }
             let world = PredictedWorld::new(world);
+            let WorldSettings { start, flying, .. } = join.settings;
             commands.insert_resource(join.settings);
+            commands.insert_resource(PredictedPlayer::new(start.feet, flying));
+            commands.insert_resource(PlayerControl {
+                yaw: start.yaw,
+                pitch: start.pitch,
+                ..default()
+            });
             commands.insert_resource(SimWorld(world.world().clone()));
             commands.insert_resource(LocalPlayer(player));
             session.stage = Stage::Playing(world);
@@ -426,15 +459,40 @@ fn check_link(mut commands: Commands, session: Res<Session>, link: Option<Res<Cl
     }
 }
 
+/// Moves the player's own body at once, and tells the server.
+fn predict_movement(
+    control: Res<PlayerControl>,
+    world: Res<SimWorld>,
+    mut player: ResMut<PredictedPlayer>,
+    mut messages: MessageWriter<ActionMessage>,
+) {
+    player.tick(control.input, &*world.0);
+    messages.write_batch(player.unsent(false, control.yaw, control.pitch));
+}
+
+/// Whether an edit would put voxels where a player is, and will be refused for that.
+pub fn fills_a_player<'a>(
+    command: &EditCommand,
+    own: &PredictedPlayer,
+    id: LocalPlayer,
+    players: impl IntoIterator<Item = (&'a Player, &'a PlayerPose)>,
+) -> bool {
+    let others = players.into_iter().filter(|(player, _)| player.0 != id.0);
+    let own = PlayerPose::new(own.state(), 0.0, 0.0);
+    let mut bodies = others.filter_map(|(_, pose)| pose.body()).chain(own.body());
+    bodies.any(|body| body.is_filled_by(command))
+}
+
 /// Applies the player's own edits at once, and sends them to the server.
 fn predict_edits(
     mut session: ResMut<Session>,
-    pose: Res<LocalPose>,
+    control: Res<PlayerControl>,
+    mut player: Option<ResMut<PredictedPlayer>>,
     mut requests: MessageReader<EditRequest>,
-    mut messages: MessageWriter<EditMessage>,
+    mut messages: MessageWriter<ActionMessage>,
     mut changes: MessageWriter<WorldChanged>,
 ) {
-    let Stage::Playing(world) = &mut session.stage else {
+    let (Stage::Playing(world), Some(player)) = (&mut session.stage, &mut player) else {
         requests.clear();
         return;
     };
@@ -447,28 +505,11 @@ fn predict_edits(
             let Some((id, result)) = world.predict(command) else {
                 return EditResult::default();
             };
-            messages.write(EditMessage {
-                id,
-                eye: pose.0.unwrap_or_default().eye,
-                command,
-            });
+            // The server has to know where the player is by now.
+            messages.write_batch(player.unsent(true, control.yaw, control.pitch));
+            messages.write(ActionMessage::Edit { id, command });
             result
         });
-    }
-}
-
-fn send_pose(
-    session: Res<Session>,
-    pose: Res<LocalPose>,
-    mut messages: MessageWriter<PoseMessage>,
-    mut last: Local<Option<Instant>>,
-) {
-    if let Some(pose) = pose.0
-        && matches!(session.stage, Stage::Playing(_))
-        && last.is_none_or(|at| at.elapsed() >= POSE_INTERVAL)
-    {
-        *last = Some(Instant::now());
-        messages.write(PoseMessage(pose));
     }
 }
 

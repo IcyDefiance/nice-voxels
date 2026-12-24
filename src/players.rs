@@ -6,13 +6,14 @@ use nice_voxels_multiplayer::{
     client::LocalPlayer,
     protocol::{Player, PlayerPose},
 };
+use nice_voxels_world::player::{
+    eye_height,
+    feel::{CROUCHED_HEIGHT, HEIGHT, WIDTH},
+};
 
 use crate::{AppSystems, screens::Screen};
 
-const RADIUS: f32 = 0.3;
-const HEIGHT: f32 = 1.8;
-/// From the bottom of the body to the eye.
-const EYE_HEIGHT: f32 = 1.6;
+const RADIUS: f32 = WIDTH as f32 / 2.0;
 /// How quickly a body follows its player, in seconds. Hides the steps between updates.
 const SMOOTHING: f32 = 0.06;
 /// Players who move further than this at once are shown there right away.
@@ -28,14 +29,19 @@ pub(super) fn plugin(app: &mut App) {
     );
 }
 
-/// The part that turns up and down with the player's eye.
+/// The parts of a body that move by themselves.
 #[derive(Component)]
-struct Head(Entity);
+struct Parts {
+    /// Turns up and down with the player's eye.
+    head: Entity,
+    /// Shrinks when crouching.
+    torso: Entity,
+}
 
 fn add_bodies(
     mut commands: Commands,
     local: Res<LocalPlayer>,
-    players: Query<(Entity, &Player, &PlayerPose), Without<Head>>,
+    players: Query<(Entity, &Player, &PlayerPose), Without<Parts>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -47,44 +53,61 @@ fn add_bodies(
         let hue = (player.0.0 as f32 * 137.5) % 360.0;
         let body = materials.add(Color::hsl(hue, 0.7, 0.55));
         let marker = materials.add(Color::srgb(0.05, 0.05, 0.05));
-        let capsule = meshes.add(Capsule3d::new(RADIUS, HEIGHT - 2.0 * RADIUS));
+        let capsule = meshes.add(Capsule3d::new(RADIUS, HEIGHT as f32 - 2.0 * RADIUS));
         let visor = meshes.add(Cuboid::new(0.4, 0.15, 0.3));
-        let head = commands.spawn((Transform::default(), Visibility::default()));
-        let head = head.id();
-        commands.entity(head).with_child((
-            Mesh3d(visor),
-            MeshMaterial3d(marker),
-            Transform::from_xyz(0.0, 0.0, -RADIUS),
-        ));
+        let torso = commands
+            .spawn((Mesh3d(capsule), MeshMaterial3d(body), torso_transform(pose)))
+            .id();
+        let head = commands
+            .spawn((head_transform(pose), Visibility::default()))
+            .with_child((
+                Mesh3d(visor),
+                MeshMaterial3d(marker),
+                Transform::from_xyz(0.0, 0.0, -RADIUS),
+            ))
+            .id();
         commands
             .entity(entity)
             .insert((
                 Name::new("Player"),
-                Head(head),
+                Parts { head, torso },
                 body_transform(pose),
                 Visibility::default(),
             ))
-            .with_child((
-                Mesh3d(capsule),
-                MeshMaterial3d(body),
-                Transform::from_xyz(0.0, HEIGHT / 2.0 - EYE_HEIGHT, 0.0),
-            ))
-            .add_child(head);
+            .add_children(&[head, torso]);
     }
 }
 
-/// At the eye, turned sideways but never up or down.
+/// At the feet, turned sideways but never up or down.
 fn body_transform(pose: &PlayerPose) -> Transform {
-    Transform::from_translation(pose.eye).with_rotation(Quat::from_rotation_y(pose.yaw))
+    Transform::from_translation(pose.feet.as_vec3()).with_rotation(Quat::from_rotation_y(pose.yaw))
+}
+
+fn head_transform(pose: &PlayerPose) -> Transform {
+    Transform::from_xyz(0.0, eye_height(pose.crouching) as f32, 0.0)
+        .with_rotation(Quat::from_rotation_x(pose.pitch))
+}
+
+fn torso_transform(pose: &PlayerPose) -> Transform {
+    let height = if pose.crouching {
+        CROUCHED_HEIGHT
+    } else {
+        HEIGHT
+    };
+    Transform::from_xyz(0.0, height as f32 / 2.0, 0.0).with_scale(Vec3::new(
+        1.0,
+        (height / HEIGHT) as f32,
+        1.0,
+    ))
 }
 
 fn move_bodies(
     time: Res<Time>,
-    mut bodies: Query<(&PlayerPose, &Head, &mut Transform)>,
-    mut heads: Query<&mut Transform, Without<Head>>,
+    mut bodies: Query<(&PlayerPose, &Parts, &mut Transform)>,
+    mut parts: Query<&mut Transform, Without<Parts>>,
 ) {
     let blend = 1.0 - (-time.delta_secs() / SMOOTHING).exp();
-    for (pose, head, mut body) in &mut bodies {
+    for (pose, of, mut body) in &mut bodies {
         if !pose.is_valid() {
             continue;
         }
@@ -92,12 +115,21 @@ fn move_bodies(
         if body.translation.distance(target.translation) > JUMP {
             *body = target;
         } else {
-            body.translation = body.translation.lerp(target.translation, blend);
-            body.rotation = body.rotation.slerp(target.rotation, blend);
+            blend_towards(&mut body, target, blend);
         }
-        if let Ok(mut head) = heads.get_mut(head.0) {
-            let pitch = Quat::from_rotation_x(pose.pitch);
-            head.rotation = head.rotation.slerp(pitch, blend);
+        for (part, target) in [
+            (of.head, head_transform(pose)),
+            (of.torso, torso_transform(pose)),
+        ] {
+            if let Ok(mut part) = parts.get_mut(part) {
+                blend_towards(&mut part, target, blend);
+            }
         }
     }
+}
+
+fn blend_towards(transform: &mut Transform, target: Transform, blend: f32) {
+    transform.translation = transform.translation.lerp(target.translation, blend);
+    transform.rotation = transform.rotation.slerp(target.rotation, blend);
+    transform.scale = transform.scale.lerp(target.scale, blend);
 }

@@ -5,17 +5,16 @@
 //! the server.
 
 use bevy::prelude::*;
-use nice_voxels_multiplayer::client::{EditRequest, SimWorld};
+use nice_voxels_multiplayer::{
+    client::{self, EditRequest, LocalPlayer, SimWorld},
+    movement::PredictedPlayer,
+    protocol::{Player, PlayerPose},
+};
 use nice_voxels_world::{
     AIR, ChunkSource, EditCommand, EditOp, EditShape, REACH, Voxel, material, raycast,
 };
 
-use crate::{
-    AppSystems, PausableSystems,
-    screens::Screen,
-    theme::widget,
-    voxel_world::{VOXEL_SIZE, look_around},
-};
+use crate::{AppSystems, PausableSystems, screens::Screen, theme::widget, voxel_world::VOXEL_SIZE};
 
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<BuildMode>()
@@ -28,7 +27,6 @@ pub(super) fn plugin(app: &mut App) {
         (
             (switch_mode, pick_material, find_target, request_edits)
                 .chain()
-                .after(look_around)
                 .in_set(AppSystems::RecordInput),
             (draw_target, update_label).in_set(AppSystems::Update),
         )
@@ -67,6 +65,8 @@ pub struct Aim {
     pub remove: EditShape,
     /// Where a placement would go: across the face aimed at.
     pub place: Option<EditShape>,
+    /// Whether a player stands where the placement would go, so it can't be made.
+    pub blocked: bool,
 }
 
 /// The key for each material in [`material::PLACEABLE`].
@@ -96,28 +96,43 @@ fn pick_material(keys: Res<ButtonInput<KeyCode>>, mut selected: ResMut<SelectedM
     }
 }
 
-/// Casts a ray from the camera through the voxels, not the meshes.
+/// Casts a ray from the camera through the voxels, not the meshes. The camera may lag behind the
+/// body, so what it hits must also be within reach of the body, which is what the server checks.
 fn find_target(
     world: Res<SimWorld>,
     mode: Res<BuildMode>,
-    camera: Single<&GlobalTransform, With<Camera3d>>,
+    selected: Res<SelectedMaterial>,
+    camera: Single<&Transform, With<Camera3d>>,
+    own: Res<PredictedPlayer>,
+    id: Res<LocalPlayer>,
+    players: Query<(&Player, &PlayerPose)>,
     mut target: ResMut<Target>,
 ) {
-    let origin = camera.translation() / VOXEL_SIZE;
+    let origin = camera.translation / VOXEL_SIZE;
     let solid = |p| world.0.voxel(0, p) != AIR;
     let hit = raycast(origin, *camera.forward(), REACH, solid);
-    target.0 = hit.map(|hit| {
+    target.0 = hit.and_then(|hit| {
         let across = (hit.normal != IVec3::ZERO).then_some(hit.voxel + hit.normal);
-        match *mode {
-            BuildMode::Voxel => Aim {
-                remove: EditShape::Voxel(hit.voxel),
-                place: across.map(EditShape::Voxel),
-            },
-            BuildMode::Block => Aim {
-                remove: EditShape::Block(EditShape::block_of(hit.voxel)),
-                place: across.map(|p| EditShape::Block(EditShape::block_of(p))),
-            },
+        let (remove, place) = match *mode {
+            BuildMode::Voxel => (EditShape::Voxel(hit.voxel), across.map(EditShape::Voxel)),
+            BuildMode::Block => {
+                let block = |p| EditShape::Block(EditShape::block_of(p));
+                (block(hit.voxel), across.map(block))
+            }
+        };
+        if !own.state().can_reach(remove) {
+            return None;
         }
+        let place = place.filter(|&shape| own.state().can_reach(shape));
+        let blocked = place.is_some_and(|shape| {
+            let op = EditOp::Place(selected.voxel());
+            client::fills_a_player(&EditCommand { shape, op }, &own, *id, players)
+        });
+        Some(Aim {
+            remove,
+            place,
+            blocked,
+        })
     });
 }
 
@@ -137,6 +152,7 @@ fn request_edits(
         }));
     }
     if buttons.just_pressed(MouseButton::Right)
+        && !aim.blocked
         && let Some(shape) = aim.place
     {
         requests.write(EditRequest(EditCommand {
@@ -150,7 +166,8 @@ fn clear_target(mut target: ResMut<Target>) {
     target.0 = None;
 }
 
-/// Outlines what a click would change: bright for removing, faint for placing.
+/// Outlines what a click would change: bright for removing, and faint for placing, or red if someone
+/// is in the way.
 fn draw_target(target: Res<Target>, mut gizmos: Gizmos) {
     let Some(aim) = target.0 else {
         return;
@@ -165,7 +182,12 @@ fn draw_target(target: Res<Target>, mut gizmos: Gizmos) {
     };
     outline(&mut gizmos, aim.remove, Color::srgb(1.0, 1.0, 1.0), 0.04);
     if let Some(place) = aim.place {
-        outline(&mut gizmos, place, Color::srgba(1.0, 0.9, 0.3, 0.5), -0.04);
+        let color = if aim.blocked {
+            Color::srgb(1.0, 0.1, 0.1)
+        } else {
+            Color::srgba(1.0, 0.9, 0.3, 0.5)
+        };
+        outline(&mut gizmos, place, color, -0.04);
     }
 }
 
@@ -199,14 +221,20 @@ fn spawn_hud() -> impl Scene {
 fn update_label(
     mode: Res<BuildMode>,
     selected: Res<SelectedMaterial>,
+    player: Res<PredictedPlayer>,
     mut label: Single<&mut Text, With<BuildLabel>>,
 ) {
     let mode = match *mode {
         BuildMode::Block => "1 m blocks",
         BuildMode::Voxel => "0.25 m voxels",
     };
+    let fly = match (player.flying_allowed(), player.state().flying) {
+        (false, _) => "",
+        (true, false) => "  ·  F flies",
+        (true, true) => "  ·  F walks",
+    };
     let text = format!(
-        "{mode} (Tab)  ·  {} ({})  ·  Left click removes, right click places",
+        "{mode} (Tab)  ·  {} ({})  ·  Left click removes, right click places{fly}",
         material::name(selected.voxel()),
         selected.0 + 1,
     );
@@ -268,9 +296,7 @@ mod tests {
         let eye = Vec3::new(10.5, ground as f32 + 8.5, 10.5) * VOXEL_SIZE;
         app.world_mut().spawn((
             Camera3d::default(),
-            GlobalTransform::from(
-                Transform::from_translation(eye).looking_to(Vec3::NEG_Y, Vec3::Z),
-            ),
+            Transform::from_translation(eye).looking_to(Vec3::NEG_Y, Vec3::Z),
         ));
         app.update();
         let Some(aim) = app.world().resource::<Target>().0 else {
@@ -305,14 +331,41 @@ mod tests {
     }
 
     #[test]
+    fn nothing_goes_where_the_player_stands() {
+        let mut app = app();
+        let player = *app.world().resource::<PredictedPlayer>().state();
+        let world = app.world().resource::<SimWorld>().0.clone();
+        app.world_mut().spawn((
+            Camera3d::default(),
+            Transform::from_translation(player.eye().as_vec3()).looking_to(Vec3::NEG_Y, Vec3::Z),
+        ));
+        app.update();
+        let aim = app.world().resource::<Target>().0.unwrap();
+        assert!(aim.blocked && aim.place.is_some());
+        tap(&mut app, MouseButton::Right);
+        assert_eq!(world.edited_count(), 0);
+        // Digging there is fine.
+        tap(&mut app, MouseButton::Left);
+        assert!(world.edited_count() > 0);
+    }
+
+    #[test]
     fn nothing_out_of_reach() {
         let mut app = app();
         app.world_mut().spawn((
             Camera3d::default(),
-            GlobalTransform::from(
-                Transform::from_xyz(0.0, 10_000.0, 0.0).looking_to(Vec3::NEG_Y, Vec3::Z),
-            ),
+            Transform::from_xyz(0.0, 10_000.0, 0.0).looking_to(Vec3::NEG_Y, Vec3::Z),
         ));
+        app.update();
+        assert!(app.world().resource::<Target>().0.is_none());
+
+        // Right in front of the camera, but not of the body.
+        let settings = *app.world().resource::<WorldSettings>();
+        let ground = Terrain::new(settings.seed, settings.relief).height(100, 100);
+        let eye = Vec3::new(100.5, ground as f32 + 4.5, 100.5) * VOXEL_SIZE;
+        let world = app.world_mut();
+        let mut cameras = world.query_filtered::<&mut Transform, With<Camera3d>>();
+        cameras.single_mut(world).unwrap().translation = eye;
         app.update();
         assert!(app.world().resource::<Target>().0.is_none());
     }

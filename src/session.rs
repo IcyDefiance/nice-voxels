@@ -8,9 +8,9 @@ use std::path::PathBuf;
 
 use bevy::prelude::*;
 use nice_voxels_multiplayer::{
-    client::{self, ConnectTo, LocalPose, PredictionSystems, SessionEnded},
+    client::{self, ConnectTo, PredictionSystems, SessionEnded},
     link::{LocalEnd, local_link},
-    protocol::{DEFAULT_PORT, PlayerPose},
+    protocol::DEFAULT_PORT,
     save::worlds::Worlds,
     server::{ServerConfig, ServerThread, any_address},
 };
@@ -28,10 +28,6 @@ pub(super) fn plugin(app: &mut App) {
         .add_systems(
             Update,
             (
-                update_pose
-                    .run_if(in_state(Screen::Gameplay))
-                    .in_set(AppSystems::Simulate)
-                    .before(PredictionSystems),
                 connect_when_ready.run_if(resource_exists::<LocalServer>),
                 return_to_title,
             ),
@@ -255,22 +251,15 @@ fn return_to_title(
     }
 }
 
-/// Uses the same position as aiming does, so the server agrees on what's within reach. Only while
-/// playing: the camera is elsewhere on the title screen, and the owner's place is saved.
-fn update_pose(camera: Query<&GlobalTransform, With<Camera3d>>, mut pose: ResMut<LocalPose>) {
-    if let Ok(camera) = camera.single() {
-        let (yaw, pitch, _) = camera.rotation().to_euler(EulerRot::YXZ);
-        pose.0 = Some(PlayerPose {
-            eye: camera.translation(),
-            yaw,
-            pitch,
-        });
-    }
-}
-
 /// Runs a real server and connects to it, for tests of anything that needs a world.
 #[cfg(test)]
 pub fn test_app() -> App {
+    test_app_with(|_: &mut App| {})
+}
+
+/// [`test_app`] with another plugin.
+#[cfg(test)]
+pub fn test_app_with(extra: impl Plugin) -> App {
     use bevy::state::app::StatesPlugin;
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, StatesPlugin))
@@ -279,7 +268,7 @@ pub fn test_app() -> App {
             Update,
             (AppSystems::RecordInput, AppSystems::Simulate).chain(),
         )
-        .add_plugins(plugin);
+        .add_plugins((plugin, extra));
     app.finish();
     app.cleanup();
     app.update();
@@ -298,7 +287,8 @@ pub fn update_until(app: &mut App, mut done: impl FnMut(&mut App) -> bool) {
 
 #[cfg(test)]
 mod tests {
-    use nice_voxels_multiplayer::client::{SimWorld, WorldSettings};
+    use nice_voxels_multiplayer::client::{PlayerControl, SimWorld, WorldSettings};
+    use nice_voxels_world::player::PlayerInput;
 
     use super::*;
 
@@ -339,38 +329,37 @@ mod tests {
         app.update();
     }
 
-    /// The player returns to where they were, and never to where the title screen's camera is.
+    /// The player returns to where they were.
     #[test]
     fn a_saved_world_can_be_played_again() {
         let temp = tempfile::tempdir().unwrap();
         let mut app = test_app();
         app.insert_resource(SavedWorlds(Some(Worlds::new(temp.path()))));
-        let place = Transform::from_xyz(3.0, 90.0, -5.0);
-        let camera = app
-            .world_mut()
-            .spawn((Camera3d::default(), GlobalTransform::from(place)))
-            .id();
         let mut starts = Vec::new();
         for round in 0..3 {
             let choice = WorldChoice::Named("Mine".into());
             play(app.world_mut(), Play::Alone(choice));
             update_until(&mut app, playing);
-            starts.push(app.world().resource::<WorldSettings>().start);
+            starts.push(app.world().resource::<WorldSettings>().start.feet);
             // The second time, the player leaves before the world is shown.
             if round != 1 {
                 app.world_mut()
                     .resource_mut::<NextState<Screen>>()
                     .set(Screen::Gameplay);
+                let velocity = if round == 0 {
+                    Vec3::Y * 200.0
+                } else {
+                    Vec3::ZERO
+                };
+                app.world_mut().resource_mut::<PlayerControl>().input = PlayerInput::Fly(velocity);
                 let started = std::time::Instant::now();
                 update_until(&mut app, |_| started.elapsed().as_millis() > 200);
             }
             quit(&mut app);
             assert_eq!(app.world().resource::<Notice>().0, None);
-            *app.world_mut().get_mut::<GlobalTransform>(camera).unwrap() = default();
         }
-        let starts: Vec<_> = starts.iter().map(|s| s.map(|pose| pose.eye)).collect();
-        let place = Some(place.translation);
-        assert_eq!(starts, [None, place, place]);
+        assert!(starts[1].y > starts[0].y + 10.0, "{starts:?}");
+        assert!(starts[1].distance(starts[2]) < 0.1, "{starts:?}");
         let worlds = Worlds::new(temp.path());
         assert_eq!(worlds.list().unwrap().len(), 1);
     }
