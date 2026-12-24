@@ -1,0 +1,17 @@
+//! Multiplayer for Nice Voxels: a server that owns the world, and the client's side of it.
+//!
+//! Nothing here draws anything. The [`server`] is a Bevy app without graphics. It runs on a thread
+//! inside the game for single-player and hosting, or by itself as `nice-voxels-server`. The game
+//! adds the [`client`] plugin, which keeps a copy of the world and shows the player's own edits
+//! before the server confirms them.
+//!
+//! Players are replicated with `bevy_replicon`. The world isn't made of entities, so it's sent as
+//! [`protocol::WorldMessage`]s. Both travel over QUIC, or through memory to a server in the same
+//! process; see [`link`].
+
+pub mod client;
+pub mod link;
+pub mod prediction;
+pub mod protocol;
+mod replication;
+pub mod server;

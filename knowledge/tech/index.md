@@ -4,4 +4,5 @@
 * [Development environment](dev-environment.md) - The Nix flake dev shell: Rust, runtime libraries and the GitHub CLI.
 * [Voxel storage and meshing](voxel-storage.md) - 62³ paletted chunks, binary greedy meshing, LOD and editing, with benchmark results for a 2 km view and for edits.
 * [World rendering](world-rendering.md) - How the game streams and draws the voxel world out to 16.4 km, with GPU measurements.
-* [Server-authoritative design](server-authority.md) - Draft: one server owns the world, and single-player runs that same server locally.
+* [Server-authoritative design](server-authority.md) - One server owns the world, and single-player runs that same server locally.
+* [Networking](networking.md) - Joining, edits, prediction, limits on untrusted input, measurements and known limits.

@@ -2,6 +2,7 @@
 
 ## 2026-12-23
 
+* **Multiplayer**: Players can host, join by address, or run a server program, and see each other and each other's edits. Single-player uses the same server. Added the [networking decision](/decisions/networking.md) (bevy_replicon over QUIC, own edits shown at once) and [how it works](/tech/networking.md), with measurements and known limits. The [server-authoritative design](/tech/server-authority.md) is no longer a draft.
 * **Voxels**: Edits no longer leave a one-voxel step in distant terrain. A coarse voxel keeps the generated terrain wherever edits make no difference to it; see [voxel storage](/tech/voxel-storage.md#editing). Coarse chunks now depend only on the full-detail voxels, which settles what a joining client or a save needs in the [server-authoritative draft](/tech/server-authority.md).
 
 ## 2026-12-21

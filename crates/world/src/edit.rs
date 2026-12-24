@@ -6,14 +6,29 @@
 
 use std::fmt;
 
-use glam::IVec3;
+use glam::{IVec3, Vec3};
+use serde::{Deserialize, Serialize};
 
-use crate::chunk::{AIR, Voxel};
+use crate::chunk::{AIR, CHUNK_SIZE, Voxel};
 use crate::material::PLACEABLE;
-use crate::world::{BLOCK, VoxelPos};
+use crate::world::{BLOCK, ChunkPos, VoxelPos};
+
+/// How far a player can reach, in voxels from their eye: 4.5 m.
+pub const REACH: f32 = 18.0;
+/// Allowed on top of [`REACH`] when checking someone else's edit, for rounding.
+const REACH_TOLERANCE: f32 = 0.25;
+/// How far from the origin edits may be along each axis, in voxels: about 1,000 km. It keeps
+/// position arithmetic far from overflowing.
+pub const WORLD_LIMIT: i32 = 1 << 22;
+
+/// Whether every voxel of the full-detail chunk at `pos` is within [`WORLD_LIMIT`], or nearly.
+pub(crate) fn chunk_in_limits(pos: ChunkPos) -> bool {
+    let limit = IVec3::splat(WORLD_LIMIT / CHUNK_SIZE as i32 + 1);
+    pos.cmpge(-limit).all() && pos.cmple(limit).all()
+}
 
 /// The voxels an edit changes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum EditShape {
     /// One 0.25 m voxel.
     Voxel(VoxelPos),
@@ -34,10 +49,29 @@ impl EditShape {
             EditShape::Block(cell) => (cell * BLOCK, cell * BLOCK + BLOCK),
         }
     }
+
+    /// Whether it's within [`WORLD_LIMIT`]. Must hold before calling [`bounds`](Self::bounds) on a
+    /// shape from an untrusted peer.
+    fn in_limits(self) -> bool {
+        let (p, limit) = match self {
+            EditShape::Voxel(p) => (p, WORLD_LIMIT),
+            EditShape::Block(cell) => (cell, WORLD_LIMIT / BLOCK),
+        };
+        p.cmpge(IVec3::splat(-limit)).all() && p.cmplt(IVec3::splat(limit)).all()
+    }
+
+    /// Whether a player whose eye is at `eye`, in voxels, can reach any part of it. The shape must
+    /// have passed [`EditCommand::validate`].
+    pub fn within_reach(self, eye: Vec3) -> bool {
+        let (min, max) = self.bounds();
+        let nearest = eye.max(min.as_vec3()).min(max.as_vec3());
+        // False if `eye` isn't a number.
+        eye.distance(nearest) <= REACH + REACH_TOLERANCE
+    }
 }
 
 /// What an edit does to each voxel of its shape.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum EditOp {
     /// Fills the air voxels with a material. Solid voxels are left as they are.
     Place(Voxel),
@@ -58,7 +92,7 @@ impl EditOp {
 }
 
 /// A change to the world.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct EditCommand {
     pub shape: EditShape,
     pub op: EditOp,
@@ -68,6 +102,9 @@ impl EditCommand {
     /// Checks the parts of a command that don't depend on who sent it. Whether the player can
     /// reach the shape is for the caller to check.
     pub fn validate(&self) -> Result<(), EditError> {
+        if !self.shape.in_limits() {
+            return Err(EditError::OutsideWorld);
+        }
         match self.op {
             EditOp::Place(AIR) => Err(EditError::PlaceAir),
             EditOp::Place(v) if !PLACEABLE.contains(&v) => Err(EditError::UnknownMaterial(v)),
@@ -79,6 +116,8 @@ impl EditCommand {
 /// Why a command was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditError {
+    /// Beyond [`WORLD_LIMIT`].
+    OutsideWorld,
     /// Placing air; use [`EditOp::Remove`].
     PlaceAir,
     /// A material that can't be placed.
@@ -88,6 +127,7 @@ pub enum EditError {
 impl fmt::Display for EditError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            EditError::OutsideWorld => write!(f, "outside the world"),
             EditError::PlaceAir => write!(f, "can't place air"),
             EditError::UnknownMaterial(v) => write!(f, "material {v} can't be placed"),
         }
@@ -116,6 +156,33 @@ mod tests {
         );
         let (min, max) = EditShape::Block(IVec3::new(-1, 0, 2)).bounds();
         assert_eq!((min, max), (IVec3::new(-4, 0, 8), IVec3::new(0, 4, 12)));
+    }
+
+    #[test]
+    fn reach() {
+        let voxel = EditShape::Voxel(IVec3::ZERO);
+        let block = EditShape::Block(IVec3::ZERO);
+        // The nearest point counts, not the centre.
+        assert!(voxel.within_reach(Vec3::new(1.0 + REACH, 0.5, 0.5)));
+        assert!(!voxel.within_reach(Vec3::new(2.0 + REACH, 0.5, 0.5)));
+        assert!(block.within_reach(Vec3::new(4.0 + REACH, 2.0, 2.0)));
+        assert!(block.within_reach(Vec3::splat(2.0)));
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(!block.within_reach(Vec3::new(0.0, bad, 0.0)));
+        }
+    }
+
+    #[test]
+    fn far_edits_are_refused() {
+        let check = |shape| {
+            let op = EditOp::Remove;
+            EditCommand { shape, op }.validate()
+        };
+        for far in [IVec3::MAX, IVec3::MIN, IVec3::Y * WORLD_LIMIT] {
+            assert_eq!(check(EditShape::Voxel(far)), Err(EditError::OutsideWorld));
+            assert_eq!(check(EditShape::Block(far)), Err(EditError::OutsideWorld));
+        }
+        assert_eq!(check(EditShape::Voxel(IVec3::splat(-WORLD_LIMIT))), Ok(()));
     }
 
     #[test]

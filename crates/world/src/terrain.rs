@@ -18,6 +18,12 @@ use crate::world::{ChunkPos, VoxelPos};
 pub use crate::material;
 use material::*;
 
+/// A hash of sample terrain, which changes whenever the generator does. A client can only join a
+/// server with the same fingerprint, because both generate the terrain themselves.
+///
+/// A test checks it. If it changes, worlds made with older versions change too.
+pub const TERRAIN_FINGERPRINT: u64 = 0xEC20_E079_0B93_EBFB;
+
 /// Depth of dirt over stone, in voxels.
 const DIRT_DEPTH: i32 = 12;
 /// Height above which the ground is snow instead of grass, in voxels.
@@ -246,8 +252,7 @@ mod tests {
 
     #[test]
     fn same_seed_same_terrain() {
-        // FNV-1a over every chunk's bytes. If this changes, worlds made with older versions
-        // change too, and clients no longer match servers running the old version.
+        // FNV-1a over every chunk's bytes.
         let mut hash = 0xCBF2_9CE4_8422_2325_u64;
         let terrain = Terrain::new(42, 300.0);
         for (level, pos) in positions(&terrain) {
@@ -255,7 +260,7 @@ mod tests {
                 hash = (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01B3);
             }
         }
-        assert_eq!(hash, 0xEC20_E079_0B93_EBFB, "{hash:#x}");
+        assert_eq!(hash, TERRAIN_FINGERPRINT, "{hash:#x}");
     }
 
     #[test]

@@ -1,0 +1,207 @@
+//! Runs servers and clients side by side in one thread, without graphics.
+#![allow(dead_code, reason = "each test file uses a part of it")]
+
+use std::{
+    collections::VecDeque,
+    net::{Ipv4Addr, SocketAddr},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use bevy::{prelude::*, state::app::StatesPlugin};
+use bytes::Bytes;
+use nice_voxels_multiplayer::{
+    client::{self, ConnectTo, EditRequest, LocalPose, SessionEnded, SimWorld},
+    link::{LocalEnd, local_link},
+    protocol::PlayerPose,
+    server::{self, EditLimits, ServerConfig, ServerWorld},
+};
+use nice_voxels_world::{
+    CHUNK_VOLUME, ChunkSource, EditCommand, EditOp, EditShape, EditedWorld, Terrain, material,
+};
+
+pub const SEED: u64 = 7;
+pub const RELIEF: f32 = 30.0;
+
+/// A server any program on this computer can join, on a free port.
+pub fn config() -> ServerConfig {
+    ServerConfig {
+        seed: SEED,
+        relief: RELIEF,
+        edit_limits: EditLimits::NONE,
+        listen: Some(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))),
+        ..default()
+    }
+}
+
+/// A server that only takes clients in this process.
+pub fn closed_config() -> ServerConfig {
+    ServerConfig {
+        listen: None,
+        ..config()
+    }
+}
+
+pub fn address(server: &App) -> String {
+    server::address(server).unwrap().to_string()
+}
+
+pub fn client_app() -> App {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, StatesPlugin, client::plugin));
+    app.finish();
+    app.cleanup();
+    app
+}
+
+pub fn join(address: &str) -> App {
+    let mut app = client_app();
+    client::connect(app.world_mut(), ConnectTo::Address(address.into()));
+    app
+}
+
+pub fn join_local(end: LocalEnd) -> App {
+    let mut app = client_app();
+    client::connect(app.world_mut(), ConnectTo::Local(end));
+    app
+}
+
+/// Updates every app until `done`, or fails after 30 seconds.
+#[track_caller]
+pub fn run_until(what: &str, apps: &mut [&mut App], mut done: impl FnMut(&mut [&mut App]) -> bool) {
+    let started = Instant::now();
+    loop {
+        for app in apps.iter_mut() {
+            app.update();
+        }
+        if done(apps) {
+            return;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "gave up: {what}"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+pub fn is_playing(app: &App) -> bool {
+    app.world().contains_resource::<SimWorld>()
+}
+
+/// Why the client's session ended, if it did in the last two updates.
+pub fn ended(app: &App) -> Option<String> {
+    let messages = app.world().resource::<Messages<SessionEnded>>();
+    let mut cursor = messages.get_cursor();
+    cursor.read(messages).last().map(|e| e.reason.clone())
+}
+
+pub fn client_world(app: &App) -> Arc<EditedWorld> {
+    app.world().resource::<SimWorld>().0.clone()
+}
+
+pub fn server_world(app: &App) -> Arc<EditedWorld> {
+    app.world().resource::<ServerWorld>().world.clone()
+}
+
+pub fn edit(app: &mut App, command: EditCommand) {
+    app.world_mut().write_message(EditRequest(command));
+}
+
+pub fn look_from(app: &mut App, eye: Vec3) {
+    app.world_mut().resource_mut::<LocalPose>().0 = PlayerPose {
+        eye,
+        yaw: 1.0,
+        pitch: 0.5,
+    };
+}
+
+pub fn terrain() -> Terrain {
+    Terrain::new(SEED, RELIEF)
+}
+
+/// The voxels of every chunk either world stores are the same in both, at every level of detail.
+pub fn same_worlds(a: &EditedWorld, b: &EditedWorld) -> bool {
+    let nodes = [a.edited_nodes(), b.edited_nodes()].concat();
+    nodes.into_iter().all(|node| {
+        let [mut x, mut y] = [(); 2].map(|_| vec![0; CHUNK_VOLUME]);
+        a.chunk(node.level, node.pos).unpack(&mut x);
+        b.chunk(node.level, node.pos).unpack(&mut y);
+        x == y
+    })
+}
+
+/// A small, repeatable random number generator.
+pub struct Random(pub u64);
+
+impl Random {
+    pub fn next(&mut self, n: i32) -> i32 {
+        self.0 = self.0.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(1);
+        ((self.0 >> 33) % n as u64) as i32
+    }
+
+    /// A random edit near the ground, within `spread` voxels of the origin.
+    pub fn command(&mut self, terrain: &Terrain, spread: i32) -> EditCommand {
+        let (x, z) = (self.next(spread), self.next(spread));
+        let at = IVec3::new(x, terrain.height(x, z) + self.next(12) - 6, z);
+        let shape = match self.next(2) {
+            0 => EditShape::Voxel(at),
+            _ => EditShape::Block(EditShape::block_of(at)),
+        };
+        let op = match self.next(5) {
+            0 | 1 => EditOp::Remove,
+            _ => EditOp::Place(material::PLACEABLE[self.next(8) as usize]),
+        };
+        EditCommand { shape, op }
+    }
+}
+
+/// Makes `count` edits before anyone joins.
+pub fn prepare(server: &App, seed: u64, count: usize, spread: i32) {
+    let (world, terrain) = (server_world(server), terrain());
+    let mut random = Random(seed);
+    for _ in 0..count {
+        world.apply(&random.command(&terrain, spread));
+    }
+}
+
+/// Passes packets between a client and a server, each after a random number of steps. Keeps the
+/// order within a channel, but not between channels, as QUIC does.
+pub struct SlowLink {
+    ends: [LocalEnd; 2],
+    queues: [Vec<VecDeque<(u32, Bytes)>>; 2],
+    step: u32,
+    random: Random,
+}
+
+impl SlowLink {
+    const CHANNELS: usize = 16;
+
+    /// The link, the client's end and the server's end.
+    pub fn new(seed: u64) -> (Self, LocalEnd, LocalEnd) {
+        let (client, near) = local_link();
+        let (far, server) = local_link();
+        let link = Self {
+            ends: [near, far],
+            queues: [(); 2].map(|_| vec![VecDeque::new(); Self::CHANNELS]),
+            step: 0,
+            random: Random(seed),
+        };
+        (link, client, server)
+    }
+
+    pub fn step(&mut self) {
+        self.step += 1;
+        for from in 0..2 {
+            while let Ok(Some((channel, message))) = self.ends[from].receive() {
+                let due = self.step + self.random.next(9) as u32;
+                self.queues[from][channel].push_back((due, message));
+            }
+            for (channel, queue) in self.queues[from].iter_mut().enumerate() {
+                while let Some((_, message)) = queue.pop_front_if(|(due, _)| *due <= self.step) {
+                    let _ = self.ends[1 - from].send(channel, message);
+                }
+            }
+        }
+    }
+}

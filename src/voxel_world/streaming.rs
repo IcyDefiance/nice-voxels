@@ -19,6 +19,7 @@ use bevy::{
     prelude::*,
     tasks::{AsyncComputeTaskPool, ComputeTaskPool, Task, futures::check_ready},
 };
+use nice_voxels_multiplayer::client::{SimWorld, WorldChanged};
 use nice_voxels_world::{
     Change, ChunkMesher, ChunkSource, LodSettings, LodTree, Node, affected_meshes, border_masks,
 };
@@ -27,11 +28,7 @@ use super::{
     VoxelViewSettings,
     chunk_mesh::{self, ChunkMesh},
 };
-use crate::{
-    AppSystems,
-    screens::Screen,
-    simulation::{SimWorld, WorldChanged, create_world},
-};
+use crate::{AppSystems, screens::Screen};
 
 /// The width of a full-detail voxel, in metres.
 pub const VOXEL_SIZE: f32 = 0.25;
@@ -44,7 +41,7 @@ const JOBS_PER_THREAD: usize = 32;
 const TIMINGS_KEPT: usize = 256;
 
 pub(super) fn plugin(app: &mut App) {
-    app.add_systems(OnEnter(Screen::Gameplay), start.after(create_world));
+    app.add_systems(OnEnter(Screen::Gameplay), start);
     app.add_systems(OnExit(Screen::Gameplay), stop);
     app.add_systems(
         Update,
@@ -147,8 +144,13 @@ fn start(
         detail_radius: voxels(view.detail_radius),
         view_radius: voxels(view.view_radius),
     };
+    let mut tree = LodTree::new(settings, source.surface_range());
+    // Edits made before joining may reach above or below the terrain.
+    for (node, _) in world.0.edited_full_detail() {
+        tree.add_content(node.pos);
+    }
     commands.insert_resource(ChunkStreamer {
-        tree: LodTree::new(settings, source.surface_range()),
+        tree,
         source,
         // Mesh colours multiply the material's white.
         material: materials.add(StandardMaterial {

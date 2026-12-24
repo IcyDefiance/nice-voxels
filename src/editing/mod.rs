@@ -1,24 +1,21 @@
 //! Building and digging: aiming at the world, the build mode and material, and turning clicks
 //! into [`EditRequest`]s.
 //!
-//! This is the client side. It only reads the world; every change goes to the simulation as a
-//! command, which is all that networking will need to send.
+//! This only reads the world. Every change is a command that the client shows at once and sends to
+//! the server.
 
 use bevy::prelude::*;
+use nice_voxels_multiplayer::client::{EditRequest, SimWorld};
 use nice_voxels_world::{
-    AIR, ChunkSource, EditCommand, EditOp, EditShape, Voxel, material, raycast,
+    AIR, ChunkSource, EditCommand, EditOp, EditShape, REACH, Voxel, material, raycast,
 };
 
 use crate::{
     AppSystems, PausableSystems,
     screens::Screen,
-    simulation::{EditRequest, SimWorld},
     theme::widget,
     voxel_world::{VOXEL_SIZE, look_around},
 };
-
-/// How far the player can reach, in metres from the camera.
-pub const REACH: f32 = 4.5;
 
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<BuildMode>()
@@ -108,7 +105,7 @@ fn find_target(
 ) {
     let origin = camera.translation() / VOXEL_SIZE;
     let solid = |p| world.0.voxel(0, p) != AIR;
-    let hit = raycast(origin, *camera.forward(), REACH / VOXEL_SIZE, solid);
+    let hit = raycast(origin, *camera.forward(), REACH, solid);
     target.0 = hit.map(|hit| {
         let across = (hit.normal != IVec3::ZERO).then_some(hit.voxel + hit.normal);
         match *mode {
@@ -220,23 +217,16 @@ fn update_label(
 
 #[cfg(test)]
 mod tests {
-    use bevy::state::app::StatesPlugin;
+    use nice_voxels_multiplayer::client::WorldSettings;
     use nice_voxels_world::Terrain;
 
     use super::*;
-    use crate::simulation::{self, WorldSettings};
+    use crate::session::{self, Play};
 
-    /// The simulation, and the editing systems that don't need a window.
+    /// A world played alone, and the editing systems that don't need a window.
     fn app() -> App {
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, StatesPlugin))
-            .init_state::<Screen>()
-            .configure_sets(
-                Update,
-                (AppSystems::RecordInput, AppSystems::Simulate).chain(),
-            )
-            .add_plugins(simulation::plugin)
-            .init_resource::<ButtonInput<MouseButton>>()
+        let mut app = session::test_app();
+        app.init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<BuildMode>()
             .init_resource::<SelectedMaterial>()
@@ -245,12 +235,11 @@ mod tests {
                 Update,
                 (switch_mode, pick_material, find_target, request_edits)
                     .chain()
-                    .in_set(AppSystems::RecordInput),
+                    .in_set(AppSystems::RecordInput)
+                    .run_if(resource_exists::<SimWorld>),
             );
-        app.world_mut()
-            .resource_mut::<NextState<Screen>>()
-            .set(Screen::Gameplay);
-        app.update();
+        session::play(app.world_mut(), Play::Alone);
+        session::update_until(&mut app, |app| app.world().contains_resource::<SimWorld>());
         app
     }
 

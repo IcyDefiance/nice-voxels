@@ -5,8 +5,8 @@ description: "Nice Voxels runs on Bevy 0.20 with only its 3D, UI and audio featu
 tags: [bevy, engine, architecture]
 resource: https://bevyengine.org
 generated:
-  by: claude-code/claude-opus-5-5
-  at: "2026-12-22T03:11:06Z"
+  by: claude-code/claude-opus-5-6
+  at: "2026-12-24T02:06:32Z"
 ---
 
 # Engine
@@ -27,11 +27,12 @@ The scaffold comes from the Bevy New 2D template, with its 2D demo removed. `src
 | Module | Purpose |
 | --- | --- |
 | `screens` | Top-level `Screen` state: `Title`, `Loading`, `Gameplay`. |
-| `menus` | `Menu` state: main, settings, credits and pause menus. |
+| `menus` | `Menu` state: main, join, settings, credits and pause menus. |
 | `theme` | Shared UI widgets, colours and button interaction sounds. |
-| `asset_tracking` | Loads asset resources up front; the loading screen waits on them. |
+| `asset_tracking` | Loads asset resources up front; the loading screen waits on them and on joining the server. |
 | `audio` | `Music` and `SoundEffect` markers, and global volume. |
-| `simulation` | Owns the world during gameplay and applies every edit command to it. Doesn't depend on drawing. |
+| `session` | Starts the server for playing alone or hosting, connects to it or another, and returns to the title screen when that ends. The world and its edits come from the `nice-voxels-multiplayer` crate; see [Networking](/tech/networking.md). |
+| `players` | Draws the other players. |
 | `editing` | Aims at the world, holds the build mode and material, and turns clicks into edit commands. |
 | `voxel_world` | Draws the voxel world during gameplay: chunk streaming, rebuilding edited chunks, light, sky, the flying camera and the locked cursor. |
 | `dev_tools` | Dev builds only: logs state changes, toggles the UI debug overlay with the backquote key. |
@@ -40,4 +41,4 @@ The scaffold comes from the Bevy New 2D template, with its 2D demo removed. `src
 
 # Current state
 
-Entering `Screen::Gameplay` shows a generated voxel world with a free-flying camera: right-click or M captures the mouse, WASD and Q/E move, Shift goes faster and the scroll wheel changes speed. The world can't be edited yet and there is no player character. See [World rendering](/tech/world-rendering.md) for drawing, and [Voxel storage and meshing](/tech/voxel-storage.md) for the `nice-voxels-world` crate underneath.
+Entering `Screen::Gameplay` shows a generated voxel world with a free-flying camera: the mouse turns it, WASD and Q/E move, Shift goes faster and the scroll wheel changes speed. Players can edit the world, alone or together, but there is no player character: others show as capsules. See [World rendering](/tech/world-rendering.md) for drawing, and [Voxel storage and meshing](/tech/voxel-storage.md) for the `nice-voxels-world` crate underneath.
