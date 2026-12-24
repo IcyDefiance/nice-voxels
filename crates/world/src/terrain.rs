@@ -222,6 +222,28 @@ impl ChunkSource for Terrain {
         material_at(y, map.heights[z + x * CHUNK_SIZE], 1 << level)
     }
 
+    /// Only compares heights, so tall boxes cost no more than flat ones.
+    fn any_solid(&self, min: VoxelPos, max: VoxelPos) -> bool {
+        if min.cmpge(max).any() {
+            return false;
+        }
+        let size = CHUNK_SIZE as i32;
+        let chunks = |min: i32, max: i32| min.div_euclid(size)..=(max - 1).div_euclid(size);
+        chunks(min.x, max.x).any(|cx| {
+            chunks(min.z, max.z).any(|cz| {
+                let map = self.height_map(0, cx, cz);
+                let local = |min: i32, max: i32, chunk: i32| {
+                    let start = chunk * size;
+                    (min - start).max(0) as usize..(max - start).min(size) as usize
+                };
+                local(min.x, max.x, cx).any(|x| {
+                    let row = &map.heights[x * CHUNK_SIZE..][..CHUNK_SIZE];
+                    row[local(min.z, max.z, cz)].iter().any(|&h| h > min.y)
+                })
+            })
+        })
+    }
+
     fn surface_range(&self) -> Range<i32> {
         let max = self.max_height.ceil() as i32;
         -max - 1..max + 1
