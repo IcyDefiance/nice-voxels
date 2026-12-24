@@ -316,6 +316,18 @@ pub(super) mod tests {
         }
     }
 
+    /// If this fails, the layout has changed and saves that players have can't be loaded any more:
+    /// raise [`VERSION`], convert or refuse the old ones, and store the new checksum here.
+    #[test]
+    fn the_layout_stays_the_same() {
+        let mut save = save();
+        // Changes with the terrain, not the layout.
+        save.header.generator = 0;
+        let journal = [start_journal(4), write_batch(&batch(0..20))].concat();
+        let sums = [write_save(&save), journal].map(|bytes| crc32fast::hash(&bytes));
+        assert_eq!((VERSION, sums), (1, [4_240_272_070, 1_614_458_628]));
+    }
+
     #[test]
     fn reads_what_it_wrote() {
         let save = save();

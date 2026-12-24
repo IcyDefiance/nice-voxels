@@ -6,7 +6,7 @@ tags: [saving, architecture, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/multiplayer/src/save
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-24T15:53:27Z"
+  at: "2026-12-24T16:09:15Z"
 ---
 
 # Overview
@@ -53,7 +53,7 @@ Coarse chunks aren't saved; `EditedWorld::from_diffs` rebuilds them.
 * Every part has a checksum, and every value is checked before use, as files may come from someone else.
 * Damage anywhere but in an unfinished last batch is an error. Nothing on the disk is changed, and the message says where the backups are.
 * The format version is `format::VERSION`. Other versions and unknown sections are refused, so an older game can't drop data it doesn't know.
-* **Raise the version when the layout changes, or when `EditedWorld::apply` does something else with the same edit,** as journals are replayed with it. The test `loads_stored_files` loads files stored by version 1, and says what to do when it fails.
+* **Raise the version when the layout changes, or when `EditedWorld::apply` does something else with the same edit,** as journals are replayed with it. The test `the_layout_stays_the_same` compares the written bytes with a stored checksum, and says what to do when it fails. It doesn't notice a change in `EditedWorld::apply`.
 
 # Restoring a backup
 
