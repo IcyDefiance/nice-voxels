@@ -5,7 +5,7 @@ description: "A 1.8 m player who walks at 4.5 m/s, steps up 0.5 m and jumps 1.25
 tags: [player, movement, collision, multiplayer, decision]
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-24T20:58:07Z"
+  at: "2026-12-24T22:32:54Z"
 ---
 
 # Decision
@@ -62,8 +62,15 @@ None of these are designed; this only says what the code leaves open.
 * **Water and ladders:** more ways to move, beside walking and flying, in `step`.
 * **Vehicles, moving belts:** the player would have to be carried along by what they stand on, which `step` can't do yet.
 
+# Decided for later
+
+Said by the maintainer on 2026-12-24. None of it is built yet.
+
+* **Flying stays.** Once there are roles and permissions, it becomes one of the permissions. Until then it is a server option.
+* **Players should block each other,** instead of passing through one another as they do now. This comes as a separate change.
+* **Starting near the origin is fine for now,** for everyone but the owner. Later it becomes a server option, and players will be able to change their own starting place. That is a little like beds in Minecraft, but will probably work differently.
+
 # Open questions
 
-* Whether flying stays, and for whom.
-* Whether players should block each other. They pass through one another now.
-* Where guests start in a large world. Everyone but the owner starts near the origin.
+* How players block each other without getting stuck or trapped, given that each sees the others slightly late.
+* How players change their starting place.
