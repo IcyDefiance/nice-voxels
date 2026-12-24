@@ -5,7 +5,7 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace]
-members = ["crates/world"]
+members = ["crates/multiplayer", "crates/world"]
 
 [dependencies]
 nice-voxels-world = { path = "crates/world" }
@@ -82,6 +82,11 @@ opt-level = 3
 
 # Remove expensive debug assertions due to <https://github.com/bevyengine/bevy/issues/14291>
 [profile.dev.package.wgpu-types]
+debug-assertions = false
+
+# Some of its debug assertions can be reached by a server that sends impossible tick numbers.
+# Without them it handles those harmlessly.
+[profile.dev.package.bevy_replicon]
 debug-assertions = false
 
 [profile.release]

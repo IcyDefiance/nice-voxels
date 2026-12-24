@@ -81,6 +81,11 @@ impl EditedWorld {
         self.read().len()
     }
 
+    /// Every edited chunk, at every level, in no particular order.
+    pub fn edited_nodes(&self) -> Vec<Node> {
+        self.read().keys().copied().collect()
+    }
+
     /// Edited full-detail chunks, sorted by position. With the seed, these are the whole world.
     pub fn edited_full_detail(&self) -> Vec<(Node, Arc<Chunk>)> {
         let mut out: Vec<_> = self
@@ -734,7 +739,7 @@ pub(crate) mod tests {
     /// Every voxel of every chunk stored in either world is the same in both. Which chunks are
     /// stored may differ: one that was changed and changed back may be kept or not.
     fn assert_same_voxels(a: &EditedWorld, b: &EditedWorld) {
-        let nodes: Vec<Node> = a.read().keys().chain(b.read().keys()).copied().collect();
+        let nodes = [a.edited_nodes(), b.edited_nodes()].concat();
         for node in nodes {
             let [mut x, mut y] = [(); 2].map(|_| vec![AIR; CHUNK_VOLUME]);
             a.chunk(node.level, node.pos).unpack(&mut x);

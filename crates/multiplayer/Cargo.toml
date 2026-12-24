@@ -1,0 +1,24 @@
+[package]
+name = "nice-voxels-multiplayer"
+description = "The Nice Voxels server and the client's side of the connection, without rendering."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+nice-voxels-world = { path = "../world" }
+# No rendering: the server runs without graphics.
+bevy = { version = "0.20.1", default-features = false, features = ["std", "bevy_state", "bevy_log", "serialize", "multi_threaded"] }
+bevy_replicon = { version = "0.45.11", default-features = false, features = ["client", "server"] }
+bevy_quinnet = "0.24"
+bytes = "1.10"
+# The same version as quinnet, for its transport settings.
+quinn = { version = "0.11", default-features = false }
+# The same version as replicon, which uses it to encode messages.
+postcard = { version = "1.1", features = ["use-std"] }
+serde = { version = "1", features = ["derive"] }
+
+[lints.clippy]
+too_many_arguments = "allow"
+type_complexity = "allow"
+nonstandard_macro_braces = "warn"
