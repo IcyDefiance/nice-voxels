@@ -9,12 +9,13 @@ use std::sync::{Arc, RwLock, RwLockReadGuard};
 use glam::IVec3;
 use rustc_hash::FxHashMap;
 
-use crate::chunk::{CHUNK_SIZE, Chunk, Voxel, index};
-use crate::edit::EditCommand;
+use crate::chunk::{CHUNK_AREA, CHUNK_SIZE, Chunk, Voxel, index};
+use crate::diff::{ChunkDiff, DiffError};
+use crate::edit::{EditCommand, chunk_in_limits};
 use crate::lod::coarse_voxel;
 use crate::lod_tree::Node;
 use crate::source::{ChunkSource, FaceMask, chunk_face_mask};
-use crate::world::{FACES, LocalPos, VoxelPos, split};
+use crate::world::{ChunkPos, FACES, LocalPos, VoxelPos, split};
 
 /// The coarsest LOD level edits are carried up to. The game's 16.4 km view needs level 7.
 pub const MAX_LEVEL: u32 = 12;
@@ -24,7 +25,7 @@ type Edits = FxHashMap<Node, Arc<Chunk>>;
 
 /// Terrain plus edits. A [`ChunkSource`], so the renderer draws it like plain terrain.
 ///
-/// Changes go only through [`apply`](Self::apply). It takes `&self` so that background threads
+/// Changes go through [`apply`](Self::apply). It takes `&self` so that background threads
 /// can keep reading while the main thread edits; each read holds the lock only long enough to
 /// look up a chunk.
 pub struct EditedWorld {
@@ -52,6 +53,10 @@ impl EditResult {
         self.changed.is_empty()
     }
 }
+
+/// The voxels an edit changed, as they were before it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Overwritten(Vec<(VoxelPos, Voxel)>);
 
 impl EditedWorld {
     /// A world with no edits yet.
@@ -88,8 +93,63 @@ impl EditedWorld {
         out
     }
 
-    /// Applies a command: the only way the world changes. Doesn't check
-    /// [`EditCommand::validate`]; the caller decides what to accept.
+    /// The world with the edits in `diffs` already made: what a joining client is sent.
+    ///
+    /// Coarser levels are rebuilt from the voxels that differ, and come out the same as if the
+    /// edits had been applied one by one.
+    pub fn from_diffs(
+        base: impl ChunkSource + 'static,
+        diffs: impl IntoIterator<Item = (ChunkPos, ChunkDiff)>,
+    ) -> Result<Self, DiffError> {
+        let world = Self::new(base);
+        let mut edits = Edits::default();
+        // The voxels of the current level that differ from the generated terrain.
+        let mut changed: Vec<VoxelPos> = Vec::new();
+        for (pos, diff) in diffs {
+            if !chunk_in_limits(pos) {
+                return Err(DiffError::OutsideWorld);
+            }
+            let (chunk, indices) = diff.apply_to(&world.base.chunk(0, pos))?;
+            let origin = pos * CHUNK_SIZE as i32;
+            changed.extend(indices.into_iter().map(|i| origin + local(i)));
+            if edits
+                .insert(Node { level: 0, pos }, Arc::new(chunk))
+                .is_some()
+            {
+                return Err(DiffError::DuplicateChunk);
+            }
+        }
+        for level in 1..=MAX_LEVEL {
+            for p in &mut changed {
+                *p = p.div_euclid(IVec3::splat(2));
+            }
+            changed.sort_unstable_by_key(|p| p.to_array());
+            changed.dedup();
+            let mut values = Vec::new();
+            changed.retain(|&p| {
+                let value = world.coarse_value(&edits, level, p);
+                let differs = value != world.base.voxel(level, p);
+                if differs {
+                    values.push((p, value));
+                }
+                differs
+            });
+            world.write(&mut edits, level, &values, &mut EditResult::default());
+        }
+        *world.edits.write().unwrap_or_else(|e| e.into_inner()) = edits;
+        Ok(world)
+    }
+
+    /// What edits changed in the full-detail chunk at `pos`, given that chunk as edited.
+    pub fn diff(&self, pos: ChunkPos, edited: &Chunk) -> ChunkDiff {
+        ChunkDiff::between(&self.base.chunk(0, pos), edited)
+    }
+
+    /// Applies a command. Doesn't check [`EditCommand::validate`]; the caller decides what to
+    /// accept.
+    ///
+    /// This is the only way the world changes, apart from a client taking back its own edits with
+    /// [`restore`](Self::restore).
     ///
     /// Full-detail voxels change first. Then each coarser level recomputes the voxels above the
     /// edit, and stops at the first level where nothing changes. A coarse voxel takes
@@ -98,24 +158,60 @@ impl EditedWorld {
     /// level. So every coarse voxel depends only on the voxels under it, whatever the order of the
     /// commands that made them.
     pub fn apply(&self, command: &EditCommand) -> EditResult {
-        let mut edits = self.edits.write().unwrap_or_else(|e| e.into_inner());
-        let mut result = EditResult::default();
-        let (mut min, mut max) = command.shape.bounds();
+        self.apply_recording(command).0
+    }
 
-        let mut values = Vec::new();
+    /// [`apply`](Self::apply), also returning what [`restore`](Self::restore) needs to undo it.
+    pub fn apply_recording(&self, command: &EditCommand) -> (EditResult, Overwritten) {
+        let mut edits = self.edits.write().unwrap_or_else(|e| e.into_inner());
+        let (min, max) = command.shape.bounds();
+        let (mut values, mut overwritten) = (Vec::new(), Vec::new());
         for_each_voxel(min, max, |p| {
-            values.push((p, command.op.apply(self.lookup(&edits, 0, p))));
+            let old = self.lookup(&edits, 0, p);
+            let new = command.op.apply(old);
+            if new != old {
+                values.push((p, new));
+                overwritten.push((p, old));
+            }
         });
+        let result = self.set_voxels(&mut edits, min, max, values);
+        (result, Overwritten(overwritten))
+    }
+
+    /// Puts back the voxels an edit overwrote. Edits made after it to the same voxels must be
+    /// undone first.
+    pub fn restore(&self, overwritten: &Overwritten) -> EditResult {
+        let Some(&(first, _)) = overwritten.0.first() else {
+            return EditResult::default();
+        };
+        let (mut min, mut max) = (first, first + 1);
+        for &(p, _) in &overwritten.0 {
+            min = min.min(p);
+            max = max.max(p + 1);
+        }
+        let mut edits = self.edits.write().unwrap_or_else(|e| e.into_inner());
+        self.set_voxels(&mut edits, min, max, overwritten.0.clone())
+    }
+
+    /// Sets full-detail voxels, all between `min` and `max`, then updates the coarser levels.
+    fn set_voxels(
+        &self,
+        edits: &mut Edits,
+        mut min: VoxelPos,
+        mut max: VoxelPos,
+        mut values: Vec<(VoxelPos, Voxel)>,
+    ) -> EditResult {
+        let mut result = EditResult::default();
         for level in 0..=MAX_LEVEL {
             if level > 0 {
                 min = min.div_euclid(IVec3::splat(2));
                 max = (max + 1).div_euclid(IVec3::splat(2));
                 values.clear();
                 for_each_voxel(min, max, |p| {
-                    values.push((p, self.coarse_value(&edits, level, p)));
+                    values.push((p, self.coarse_value(edits, level, p)));
                 });
             }
-            if !self.write(&mut edits, level, &values, &mut result) {
+            if !self.write(edits, level, &values, &mut result) {
                 break;
             }
         }
@@ -191,6 +287,15 @@ impl EditedWorld {
         }
         !touched.is_empty()
     }
+}
+
+/// The local coordinates of index `i` in a chunk: the reverse of [`index`].
+fn local(i: usize) -> IVec3 {
+    IVec3::new(
+        (i / CHUNK_SIZE % CHUNK_SIZE) as i32,
+        (i / CHUNK_AREA) as i32,
+        (i % CHUNK_SIZE) as i32,
+    )
 }
 
 /// Calls `f` for each voxel from `min` (inclusive) to `max` (exclusive).
@@ -624,6 +729,79 @@ pub(crate) mod tests {
             shuffled.apply(c);
         }
         same_around(&forwards, &shuffled, &shapes);
+    }
+
+    /// Every voxel of every chunk stored in either world is the same in both. Which chunks are
+    /// stored may differ: one that was changed and changed back may be kept or not.
+    fn assert_same_voxels(a: &EditedWorld, b: &EditedWorld) {
+        let nodes: Vec<Node> = a.read().keys().chain(b.read().keys()).copied().collect();
+        for node in nodes {
+            let [mut x, mut y] = [(); 2].map(|_| vec![AIR; CHUNK_VOLUME]);
+            a.chunk(node.level, node.pos).unpack(&mut x);
+            b.chunk(node.level, node.pos).unpack(&mut y);
+            assert!(x == y, "{node:?} differs");
+        }
+    }
+
+    #[test]
+    fn diffs_rebuild_every_level() {
+        let terrain = || Terrain::new(8, 30.0);
+        for seed in [11, 12] {
+            let world = EditedWorld::new(terrain());
+            for c in random_commands(seed, 600) {
+                world.apply(&c);
+            }
+            for shape in blocks_on_the_ground(&terrain()) {
+                world.apply(&place(shape, WOOD));
+            }
+            let diffs: Vec<_> = world
+                .edited_full_detail()
+                .into_iter()
+                .map(|(node, chunk)| (node.pos, world.diff(node.pos, &chunk)))
+                .collect();
+            let bytes = postcard::to_stdvec(&diffs).unwrap();
+            let diffs: Vec<(ChunkPos, ChunkDiff)> = postcard::from_bytes(&bytes).unwrap();
+            let rebuilt = EditedWorld::from_diffs(terrain(), diffs).unwrap();
+            assert!(rebuilt.edited_count() > rebuilt.edited_full_detail().len());
+            assert_same_voxels(&world, &rebuilt);
+        }
+    }
+
+    #[test]
+    fn bad_diffs_are_refused() {
+        let from = |diffs: Vec<ChunkPos>| {
+            let diffs = diffs.into_iter().map(|pos| (pos, ChunkDiff::default()));
+            EditedWorld::from_diffs(Flat(0), diffs).err()
+        };
+        assert_eq!(from(vec![IVec3::ZERO]), None);
+        assert_eq!(
+            from(vec![IVec3::ZERO, IVec3::ZERO]),
+            Some(DiffError::DuplicateChunk)
+        );
+        for far in [IVec3::MAX, IVec3::MIN, IVec3::X * i32::MAX] {
+            assert_eq!(from(vec![far]), Some(DiffError::OutsideWorld));
+        }
+    }
+
+    #[test]
+    fn restoring_undoes_edits() {
+        let commands = random_commands(5, 300);
+        let [world, before] = [(); 2].map(|_| {
+            let world = EditedWorld::new(Terrain::new(8, 30.0));
+            for c in &commands[..150] {
+                world.apply(c);
+            }
+            world
+        });
+        let undo: Vec<Overwritten> = commands[150..]
+            .iter()
+            .map(|c| world.apply_recording(c).1)
+            .collect();
+        for overwritten in undo.iter().rev() {
+            world.restore(overwritten);
+        }
+        assert_same_voxels(&world, &before);
+        assert!(world.restore(&Overwritten::default()).is_empty());
     }
 
     /// Every chunk's quads at `level` within one chunk of `around`.
