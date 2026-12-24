@@ -6,7 +6,7 @@ tags: [saving, architecture, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/multiplayer/src/save
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-24T16:09:15Z"
+  at: "2026-12-24T20:58:07Z"
 ---
 
 # Overview
@@ -103,6 +103,7 @@ cargo run --release -p nice-voxels-multiplayer --example measure_saving
 * All edited chunks stay in memory, twice: once in the server's world and once as differences for the saver.
 * Leaving during a merge waits for it to finish.
 * A world hosted for others keeps only its owner's position.
+* The owner's position is stored as the eye, in `f32`, as it was before players could walk. That kept the format at version 1. Far from the origin it is rounded, and the player is moved to the nearest free place when the world opens. Whether they were flying isn't saved.
 
 # Not tested
 

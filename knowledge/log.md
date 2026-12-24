@@ -2,6 +2,7 @@
 
 ## 2026-12-24
 
+* **Walking**: Players walk, jump and crouch, with gravity and collision, and flying is a toggle that a server can forbid. Added the [player movement decision](/decisions/player-movement.md) (the server simulates and clients predict, our own controller, staying with bevy_replicon) and [how it works](/tech/player-movement.md), with measurements and known limits. Reach is now checked against the server's own positions, and placing into a walking player is refused.
 * **Saving**: Worlds are saved by the server, and can be created, chosen and deleted from the menu or by name on the command line. Added the [saving decision](/decisions/saving.md) (a full save plus a live journal, half-hourly backups, only the owner's position) and [how it works](/tech/saving.md), with measurements, known limits and how to restore a backup. How machines are saved is an open question there.
 * **Terrain**: Added a [draft on changing the generator](/decisions/generator-changes.md), so that updates can add ores to existing worlds without moving the ground.
 

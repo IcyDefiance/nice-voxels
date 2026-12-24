@@ -6,4 +6,5 @@
 * [World rendering](world-rendering.md) - How the game streams and draws the voxel world out to 16.4 km, with GPU measurements.
 * [Server-authoritative design](server-authority.md) - One server owns the world, and single-player runs that same server locally.
 * [Networking](networking.md) - Joining, edits, prediction, limits on untrusted input, measurements and known limits.
+* [Player movement](player-movement.md) - How walking, collision, prediction and corrections work, what the server refuses, measurements and known limits.
 * [Saving](saving.md) - How worlds are saved and loaded: files, crash safety, backups, versions, damaged files, measurements and known limits.

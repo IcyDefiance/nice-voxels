@@ -210,7 +210,7 @@ pub enum WorldMessage {
         /// Counts every edit in the world, so that a client notices if it misses one.
         number: u64,
         by: PlayerId,
-        /// From the [`EditMessage`].
+        /// From the [`ActionMessage::Edit`].
         id: u32,
         command: EditCommand,
     },

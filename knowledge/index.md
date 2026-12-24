@@ -19,6 +19,7 @@ description: "Design intent, decisions and technical setup for Nice Voxels, a vo
 * [Multiplayer](/decisions/multiplayer.md) - Single-player and co-op, maybe larger servers later, with three rules from the start that keep it possible.
 * [Networking](/decisions/networking.md) - bevy_replicon over QUIC, own edits shown at once, the server on its own thread in single-player, and a server program.
 * [Building controls](/decisions/building-controls.md) - Locked cursor, left click removes, right click places, Tab switches 1 m / 0.25 m, keys 1-8 pick a material, 4.5 m reach, no undo yet.
+* [Player movement](/decisions/player-movement.md) - A 1.8 m player who steps up 0.5 m; the server simulates, clients predict; our own controller instead of a physics engine; flying is a server option.
 * [Saving](/decisions/saving.md) - The server saves each world as a full save plus a live journal of edits, with half-hourly backups; saves from another terrain generator are refused for now.
 * [Changing the terrain generator](/decisions/generator-changes.md) - Draft: old worlds keep the ground they were made with, while new ores can still be added to them wherever nobody has dug.
 
@@ -30,4 +31,5 @@ description: "Design intent, decisions and technical setup for Nice Voxels, a vo
 * [World rendering](/tech/world-rendering.md) - How the game streams and draws the voxel world out to 16.4 km, with GPU measurements.
 * [Server-authoritative design](/tech/server-authority.md) - One server owns the world, and single-player runs that same server locally.
 * [Networking](/tech/networking.md) - Joining, edits, prediction, limits on untrusted input, measurements and known limits.
+* [Player movement](/tech/player-movement.md) - How walking, collision, prediction and corrections work, what the server refuses, measurements and known limits.
 * [Saving](/tech/saving.md) - How worlds are saved and loaded: files, crash safety, backups, versions, damaged files, measurements and known limits.
