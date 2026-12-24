@@ -1,5 +1,9 @@
 # Directory Update Log
 
+## 2026-12-23
+
+* **Voxels**: Edits no longer leave a one-voxel step in distant terrain. A coarse voxel keeps the generated terrain wherever edits make no difference to it; see [voxel storage](/tech/voxel-storage.md#editing). Coarse chunks now depend only on the full-detail voxels, which settles what a joining client or a save needs in the [server-authoritative draft](/tech/server-authority.md).
+
 ## 2026-12-21
 
 * **Editing**: The world can be edited in the game, in 1 m blocks and 0.25 m voxels. Added the [building controls](/decisions/building-controls.md) decisions (locked cursor, left click removes, right click places, Tab, keys 1-8, 4.5 m reach, placing fills only air, no undo yet).

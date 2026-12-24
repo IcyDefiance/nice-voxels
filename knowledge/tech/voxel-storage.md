@@ -7,7 +7,7 @@ status: draft
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/world
 generated:
   by: claude-code/claude-opus-5-5
-  at: "2026-12-22T03:10:47Z"
+  at: "2026-12-24T00:33:54Z"
 ---
 
 # Summary
@@ -94,7 +94,7 @@ Every change to the world is an `EditCommand`, applied by `EditedWorld::apply` (
 
 * **Shapes:** one voxel, or one 1 m block (the 4×4×4 voxels of a cell on the 1 m grid). **Operations:** place a material, which fills only air, or remove.
 * **Storage:** `EditedWorld` keeps the chunks an edit has touched, at every LOD level, on top of terrain generated from the seed. A full-detail chunk is generated and stored on its first edit. Untouched chunks are never stored.
-* **Coarser levels:** after the full-detail voxels change, each coarser level recomputes only the voxels above the edited box, with the same rule as `downsample`, and stops at the first level where nothing changed. The rest of a coarse chunk stays as the terrain generates it. This replaces downsampling 8 chunks (about 2 ms) for each level with a few voxels.
+* **Coarser levels:** after the full-detail voxels change, each coarser level recomputes only the voxels above the edited box, and stops at the first level where nothing changed. A coarse voxel takes `downsample`'s rule of the eight voxels under it, unless that gives the same as it would for the untouched terrain, in which case it keeps the terrain as generated at that level. Generating a level directly and downsampling the level below can differ by one voxel, so this leaves no step where edited ground meets untouched ground, and removing what was placed restores the terrain exactly. It replaces downsampling 8 chunks (about 2 ms) for each level with a few voxels.
 * **What to remesh:** `affected_meshes` lists every chunk whose mesh can depend on what changed, through `border_masks`; see [World rendering](/tech/world-rendering.md#edits).
 * **Ray casts** for aiming step through voxels with `raycast` and read them with `ChunkSource::voxel`, which for terrain reads the cached height map instead of generating a chunk.
 
