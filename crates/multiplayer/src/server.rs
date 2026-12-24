@@ -20,8 +20,7 @@ use bevy::{
 };
 use bevy_replicon::{prelude::*, shared::protocol::ProtocolHash};
 use nice_voxels_world::{
-    Chunk, ChunkDiff, ChunkPos, EditCommand, EditedWorld, Terrain,
-    player::{PlayerState, VOXEL_METRES, feel, spawn_point},
+    Chunk, ChunkDiff, ChunkPos, EditCommand, EditedWorld, Terrain, player::spawn_point,
 };
 
 use crate::{
@@ -57,9 +56,6 @@ const BATCH_BYTES: usize = 256 * 1024;
 const JOIN_WINDOW_BYTES: usize = 4 * 1024 * 1024;
 /// Time between saving where the world's owner is, if they moved.
 const OWNER_INTERVAL: Duration = Duration::from_secs(60);
-/// How far the client's view may be from where the server has the player's eye, in metres: the view
-/// lags behind on steps, and is drawn between two ticks.
-const VIEW_SLACK: f64 = feel::VIEW_LAG + 0.1;
 /// Where new players look: along the ground, to where both x and z grow.
 const START_YAW: f32 = -0.75 * std::f32::consts::PI;
 
@@ -727,7 +723,7 @@ fn play(
             everyone[i].1 = joined.body.pose();
             let allowed = joined.may_edit(&limits)
                 && command.validate().is_ok()
-                && (!limits.reach || can_reach(joined.body.state(), &command))
+                && (!limits.reach || joined.body.state().can_reach(command.shape))
                 && !(limits.keep_clear && fills_anyone(&everyone, &command));
             let number = if allowed {
                 server.apply(&command)
@@ -768,14 +764,6 @@ fn play(
             current.set_if_neq(pose);
         }
     }
-}
-
-fn can_reach(player: &PlayerState, command: &EditCommand) -> bool {
-    let slack = VIEW_SLACK + player.velocity.length() * feel::TICK;
-    let voxels = 1.0 / VOXEL_METRES;
-    command
-        .shape
-        .within_reach(player.eye() * voxels, slack * voxels)
 }
 
 fn fills_anyone(everyone: &[(Entity, PlayerPose)], command: &EditCommand) -> bool {

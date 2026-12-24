@@ -8,7 +8,7 @@ use super::{
     feel::*,
     place::free_spot,
 };
-use crate::WORLD_LIMIT;
+use crate::{EditShape, WORLD_LIMIT};
 
 /// How close, in metres, players get to the edge of the world.
 const EDGE: f64 = 16.0;
@@ -78,6 +78,14 @@ impl PlayerState {
 
     pub fn eye(&self) -> DVec3 {
         self.feet + DVec3::Y * eye_height(self.crouching)
+    }
+
+    /// Whether the player can edit `shape`, which must have passed [`EditCommand::validate`]. Client
+    /// and server both ask this, for the same tick, so they agree.
+    ///
+    /// [`EditCommand::validate`]: crate::EditCommand::validate
+    pub fn can_reach(&self, shape: EditShape) -> bool {
+        shape.within_reach(self.eye() / VOXEL_METRES)
     }
 
     fn moved(self, by: DVec3) -> Self {

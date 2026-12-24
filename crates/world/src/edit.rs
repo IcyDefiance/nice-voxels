@@ -58,13 +58,13 @@ impl EditShape {
         p.cmpge(IVec3::splat(-limit)).all() && p.cmplt(IVec3::splat(limit)).all()
     }
 
-    /// Whether a player whose eye is at `eye` can reach any part of it, with `slack` on top of
-    /// [`REACH`]. All in voxels. The shape must have passed [`EditCommand::validate`].
-    pub fn within_reach(self, eye: DVec3, slack: f64) -> bool {
+    /// Whether a player whose eye is at `eye`, in voxels, can reach any part of it. The shape must
+    /// have passed [`EditCommand::validate`].
+    pub fn within_reach(self, eye: DVec3) -> bool {
         let (min, max) = self.bounds();
         let nearest = eye.max(min.as_dvec3()).min(max.as_dvec3());
         // False if `eye` isn't a number.
-        eye.distance(nearest) <= f64::from(REACH) + slack
+        eye.distance(nearest) <= f64::from(REACH)
     }
 }
 
@@ -162,12 +162,12 @@ mod tests {
         let voxel = EditShape::Voxel(IVec3::ZERO);
         let block = EditShape::Block(IVec3::ZERO);
         // The nearest point counts, not the centre.
-        assert!(voxel.within_reach(DVec3::new(1.0 + reach, 0.5, 0.5), 0.25));
-        assert!(!voxel.within_reach(DVec3::new(2.0 + reach, 0.5, 0.5), 0.25));
-        assert!(block.within_reach(DVec3::new(4.0 + reach, 2.0, 2.0), 0.25));
-        assert!(block.within_reach(DVec3::splat(2.0), 0.25));
+        assert!(voxel.within_reach(DVec3::new(0.99 + reach, 0.5, 0.5)));
+        assert!(!voxel.within_reach(DVec3::new(1.01 + reach, 0.5, 0.5)));
+        assert!(block.within_reach(DVec3::new(3.99 + reach, 2.0, 2.0)));
+        assert!(block.within_reach(DVec3::splat(2.0)));
         for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-            assert!(!block.within_reach(DVec3::new(0.0, bad, 0.0), 0.25));
+            assert!(!block.within_reach(DVec3::new(0.0, bad, 0.0)));
         }
     }
 

@@ -5,15 +5,14 @@ use nice_voxels_multiplayer::{
     client::{MovementSystems, PlayerControl},
     movement::PredictedPlayer,
 };
-use nice_voxels_world::player::{
-    PlayerState, eye_height,
-    feel::{TICK, VIEW_LAG},
-};
+use nice_voxels_world::player::{PlayerState, eye_height, feel::TICK};
 
 use crate::screens::Screen;
 
 /// How quickly the view catches up after a step, crouching or a correction, in seconds.
 const SMOOTHING: f64 = 0.06;
+/// The furthest the view may lag behind the eye while it glides over steps, in metres.
+const VIEW_LAG: f64 = 0.8;
 /// Players who are moved further than this at once, in metres, see the new place right away.
 const JUMP: f64 = 3.0;
 

@@ -96,7 +96,8 @@ fn pick_material(keys: Res<ButtonInput<KeyCode>>, mut selected: ResMut<SelectedM
     }
 }
 
-/// Casts a ray from the camera through the voxels, not the meshes.
+/// Casts a ray from the camera through the voxels, not the meshes. The camera may lag behind the
+/// body, so what it hits must also be within reach of the body, which is what the server checks.
 fn find_target(
     world: Res<SimWorld>,
     mode: Res<BuildMode>,
@@ -110,7 +111,7 @@ fn find_target(
     let origin = camera.translation / VOXEL_SIZE;
     let solid = |p| world.0.voxel(0, p) != AIR;
     let hit = raycast(origin, *camera.forward(), REACH, solid);
-    target.0 = hit.map(|hit| {
+    target.0 = hit.and_then(|hit| {
         let across = (hit.normal != IVec3::ZERO).then_some(hit.voxel + hit.normal);
         let (remove, place) = match *mode {
             BuildMode::Voxel => (EditShape::Voxel(hit.voxel), across.map(EditShape::Voxel)),
@@ -119,15 +120,19 @@ fn find_target(
                 (block(hit.voxel), across.map(block))
             }
         };
+        if !own.state().can_reach(remove) {
+            return None;
+        }
+        let place = place.filter(|&shape| own.state().can_reach(shape));
         let blocked = place.is_some_and(|shape| {
             let op = EditOp::Place(selected.voxel());
             client::fills_a_player(&EditCommand { shape, op }, &own, *id, players)
         });
-        Aim {
+        Some(Aim {
             remove,
             place,
             blocked,
-        }
+        })
     });
 }
 
@@ -351,6 +356,16 @@ mod tests {
             Camera3d::default(),
             Transform::from_xyz(0.0, 10_000.0, 0.0).looking_to(Vec3::NEG_Y, Vec3::Z),
         ));
+        app.update();
+        assert!(app.world().resource::<Target>().0.is_none());
+
+        // Right in front of the camera, but not of the body.
+        let settings = *app.world().resource::<WorldSettings>();
+        let ground = Terrain::new(settings.seed, settings.relief).height(100, 100);
+        let eye = Vec3::new(100.5, ground as f32 + 4.5, 100.5) * VOXEL_SIZE;
+        let world = app.world_mut();
+        let mut cameras = world.query_filtered::<&mut Transform, With<Camera3d>>();
+        cameras.single_mut(world).unwrap().translation = eye;
         app.update();
         assert!(app.world().resource::<Target>().0.is_none());
     }

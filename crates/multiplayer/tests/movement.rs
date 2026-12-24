@@ -8,7 +8,7 @@ use std::time::Duration;
 use bevy::{math::DVec3, prelude::*};
 use common::*;
 use nice_voxels_multiplayer::{
-    client::{MovementSystems, PlayerControl},
+    client::{EditRequest, MovementSystems, PlayerControl},
     link::{LocalEnd, local_link},
     movement::PredictedPlayer,
     protocol::{ActionMessage, Hello, MoveMessage, PlayerPose, WorldMessage},
@@ -377,4 +377,77 @@ fn nobody_builds_into_players() {
         assert_eq!(world.voxel(0, at) == material::WOOD, placed, "{at}");
     }
     assert_eq!(player(&a).corrections() + player(&b).corrections(), 0);
+}
+
+/// The voxel furthest behind and above the player that they can still reach, and the next one.
+fn edge_of_reach(state: &PlayerState) -> [IVec3; 2] {
+    let eye = state.eye() / VOXEL_METRES;
+    let along = |i: i32| (eye + DVec3::new(-0.6, 0.8, 0.0) * f64::from(i) * 0.25).floor();
+    let mut voxels = (0..200).map(|i| along(i).as_ivec3());
+    let mut last = voxels.next().unwrap();
+    let next = voxels
+        .find(|&voxel| {
+            let reached = state.can_reach(EditShape::Voxel(voxel));
+            if reached {
+                last = voxel;
+            }
+            !reached
+        })
+        .unwrap();
+    [last, next]
+}
+
+#[test]
+fn reach_is_exact_while_moving() {
+    for (seed, rate) in [(0, 60), (1, 20), (2, 144)] {
+        let (mut link, end, server_end) = SlowLink::new(seed);
+        let config = ServerConfig {
+            edit_limits: EditLimits::default(),
+            ..closed_config()
+        };
+        let mut server = server::build(&config, [server_end]).unwrap();
+        let mut app = join_local(end);
+        run_until("joining", &mut [&mut server, &mut app], |apps| {
+            link.step();
+            is_playing(apps[1])
+        });
+        let frame = Duration::from_secs(1) / rate;
+        for app in [&mut server, &mut app] {
+            fixed_time(app, frame);
+        }
+        walk(
+            &mut app,
+            WalkInput {
+                sprint: true,
+                jump: true,
+                ..walking(1.0, 0.0)
+            },
+        );
+        let (mut reached, mut missed) = (Vec::new(), Vec::new());
+        for i in 0..400 {
+            app.update();
+            if i < 200 && i % 20 == 0 {
+                let [last, next] = edge_of_reach(player(&app).state());
+                for (voxel, list) in [(last, &mut reached), (next, &mut missed)] {
+                    let command = EditCommand {
+                        shape: EditShape::Voxel(voxel),
+                        op: EditOp::Place(material::WOOD),
+                    };
+                    // As in the game, where clicks are sent in the frame they're made in.
+                    app.world_mut().write_message(EditRequest(command));
+                    app.world_mut().run_schedule(Update);
+                    list.push(voxel);
+                }
+            }
+            link.step();
+            server.update();
+        }
+        let world = server_world(&server);
+        let placed = |voxel: &&IVec3| world.voxel(0, **voxel) == material::WOOD;
+        assert_eq!(reached.iter().filter(placed).count(), 10, "{rate} fps");
+        missed.retain(|voxel| !reached.contains(voxel));
+        assert!(missed.len() > 5);
+        assert_eq!(missed.iter().filter(placed).count(), 0, "{rate} fps");
+        assert_eq!(player(&app).corrections(), 0);
+    }
 }

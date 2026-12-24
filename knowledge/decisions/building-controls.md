@@ -17,7 +17,7 @@ Decided by the maintainer on 2026-12-21, for the first version of in-game editin
 * **Modes:** Tab switches between 1 m blocks (the default) and 0.25 m voxels. See [Two-scale building](/decisions/two-scale-building.md).
 * **Materials:** keys 1 to 8 pick from a placeholder palette: stone, dirt, grass and snow from the terrain, plus wood, brick, white and dark grey. All are plain opaque colours until there are real materials.
 * **Moving,** since 2026-12-24: WASD walks, Shift sprints, Space jumps, left Ctrl crouches, and F switches flying on and off. While flying, E and Q go up and down, Shift goes faster and the scroll wheel changes the speed. See [Player movement](/decisions/player-movement.md).
-* **Reach:** 4.5 m from the camera, as in Minecraft, because it feels right. The server checks it too. Tools and machines may build faster and further later.
+* **Reach:** 4.5 m from the player's eye, as in Minecraft, because it feels right. The server checks it too. Tools and machines may build faster and further later.
 * **Nobody is walled in:** placing into a walking player is refused, and the outline turns red. Decided on 2026-12-24.
 * **Placing a 1 m block fills only the air in its cell.** It never destroys terrain or 0.25 m detail already there. Removing in 1 m mode clears the whole cell.
 * **No undo** for now. The client already records what its unconfirmed edits overwrote, but in multiplayer an undo is a command of its own that the server must check, since someone else may have built there since.

@@ -6,7 +6,7 @@ tags: [player, movement, collision, multiplayer, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/world/src/player
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-24T20:58:07Z"
+  at: "2026-12-24T22:37:51Z"
 ---
 
 # Overview
@@ -44,7 +44,7 @@ The reasons are in [the decision](/decisions/player-movement.md).
 * **Speed:** ticks are handled no faster than time passes (1% more, as clocks differ), with one second to catch up after a delay. More than two seconds waiting is dropped and corrected.
 * **Positions:** the reported one is only compared, never used.
 * **Flying,** with `--no-flying`, for the server program and for a world played or hosted from the game. Flying input then counts as standing still. Flying is limited to 2,000 m/s.
-* **Edits out of reach.** The view may lag behind the body on steps, so reach is 4.5 m plus about 0.9 m.
+* **Edits out of reach:** more than 4.5 m from the body's eye. The view may lag behind the body on steps, so the game checks what the player aims at against the body too, with the same function (`PlayerState::can_reach`). Clicks are sent in the frame they are made in, before the next tick. So both sides ask about the same moment, and no allowance is needed.
 * **Placing into a walking player.** Flying players don't count, as they pass through everything.
 
 # The view
@@ -86,7 +86,8 @@ cargo run --release -p nice-voxels-multiplayer --example measure_movement
 * **Drawing and aiming still use `f32`,** so both get shaky far from the origin, although walking doesn't. See [travelling far](/tech/world-rendering.md#known-issues).
 * **A client that stops sending ticks hangs where it is,** even in the air, until it sends more or is disconnected.
 * **After lost messages, others see a player pause and catch up.** Nothing smooths that beyond the usual blending.
-* A changed client can reach about 0.9 m too far.
+* While the view glides over a step, reach on screen is off by as much as the view lags, mostly 0.25 m or less.
+* **A changed client can edit through walls** within reach. The server checks the distance, but not whether something is in the way. See [the issue](https://github.com/IcyDefiance/nice-voxels/issues/10).
 
 # Not tested
 

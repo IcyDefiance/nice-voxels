@@ -35,9 +35,6 @@ pub const STEP_HEIGHT: f64 = 0.5;
 /// How fast steps can be taken, up or down. Lets players sprint on stairs of 45 degrees, but
 /// slows them on the way up steeper slopes, and makes them fall on the way down.
 pub const CLIMB_SPEED: f64 = 8.0;
-/// The furthest the view may lag behind the eye while it glides over steps. Players who cheat can
-/// reach this much further than they should, as the server has to allow for it.
-pub const VIEW_LAG: f64 = 0.8;
 
 pub const FLY_SPEED: f64 = 20.0;
 pub const FAST_FLY_SPEED: f64 = 100.0;

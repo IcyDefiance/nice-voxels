@@ -67,7 +67,7 @@ None of these are designed; this only says what the code leaves open.
 Said by the maintainer on 2026-12-24. None of it is built yet.
 
 * **Flying stays.** Once there are roles and permissions, it becomes one of the permissions. Until then it is a server option.
-* **Players should block each other,** instead of passing through one another as they do now. This comes as a separate change.
+* **Players should block each other,** instead of passing through one another as they do now. This comes as a separate change; see [the issue](https://github.com/IcyDefiance/nice-voxels/issues/11).
 * **Starting near the origin is fine for now,** for everyone but the owner. Later it becomes a server option, and players will be able to change their own starting place. That is a little like beds in Minecraft, but will probably work differently.
 
 # Open questions
