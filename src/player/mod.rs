@@ -37,6 +37,8 @@ mod tests {
         session::{self, Play, WorldChoice},
     };
 
+    const FRAME: Duration = Duration::from_micros(16_667);
+
     fn app() -> App {
         let mut app = session::test_app_with(|app: &mut App| {
             app.add_plugins(super::plugin)
@@ -52,15 +54,15 @@ mod tests {
         app.world_mut()
             .resource_mut::<NextState<Screen>>()
             .set(Screen::Gameplay);
-        // A little slower than real time for the server, so that it keeps up.
-        let frame = Duration::from_micros(16_667);
-        app.insert_resource(TimeUpdateStrategy::ManualDuration(frame));
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(FRAME));
         run(&mut app, 30);
         app
     }
 
+    /// In real time, as the server corrects players who are faster than that.
     fn run(app: &mut App, frames: usize) {
         for _ in 0..frames {
+            std::thread::sleep(FRAME);
             app.update();
             let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
             keys.clear();
