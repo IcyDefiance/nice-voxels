@@ -72,7 +72,11 @@ pub fn join_local(end: LocalEnd) -> App {
     app
 }
 
-/// Updates every app until `done`, or fails after 30 seconds.
+/// Only stops tests that hang. Joining a large world takes about 30 seconds on CI, whose build isn't
+/// optimised.
+const TIME_LIMIT: Duration = Duration::from_secs(120);
+
+/// Updates every app until `done`, or fails after [`TIME_LIMIT`].
 #[track_caller]
 pub fn run_until(what: &str, apps: &mut [&mut App], mut done: impl FnMut(&mut [&mut App]) -> bool) {
     let started = Instant::now();
@@ -83,10 +87,7 @@ pub fn run_until(what: &str, apps: &mut [&mut App], mut done: impl FnMut(&mut [&
         if done(apps) {
             return;
         }
-        assert!(
-            started.elapsed() < Duration::from_secs(30),
-            "gave up: {what}"
-        );
+        assert!(started.elapsed() < TIME_LIMIT, "gave up: {what}");
         std::thread::sleep(Duration::from_millis(1));
     }
 }
