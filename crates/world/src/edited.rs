@@ -92,9 +92,11 @@ impl EditedWorld {
     /// [`EditCommand::validate`]; the caller decides what to accept.
     ///
     /// Full-detail voxels change first. Then each coarser level recomputes the voxels above the
-    /// edit with [`coarse_value`](Self::coarse_value), and stops at the first level where nothing
-    /// changes. So every coarse voxel depends only on the voxels under it, whatever the order of
-    /// the commands that made them.
+    /// edit, and stops at the first level where nothing changes. A coarse voxel takes
+    /// [`downsample`](crate::downsample)'s rule of the eight voxels under it, unless that gives the
+    /// same as it would for the untouched terrain; then it keeps the terrain as generated at its
+    /// level. So every coarse voxel depends only on the voxels under it, whatever the order of the
+    /// commands that made them.
     pub fn apply(&self, command: &EditCommand) -> EditResult {
         let mut edits = self.edits.write().unwrap_or_else(|e| e.into_inner());
         let mut result = EditResult::default();
