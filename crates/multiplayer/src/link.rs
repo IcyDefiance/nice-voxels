@@ -144,7 +144,7 @@ pub(crate) fn server_plugin(app: &mut App) {
 
 /// The server's end of a connection through memory.
 #[derive(Component)]
-struct LocalClient(LocalEnd);
+pub(crate) struct LocalClient(LocalEnd);
 
 /// Adds a client in the same process.
 pub(crate) fn add_local_client(world: &mut World, end: LocalEnd) {

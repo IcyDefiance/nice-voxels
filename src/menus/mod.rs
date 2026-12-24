@@ -5,6 +5,7 @@ mod join;
 mod main;
 mod pause;
 mod settings;
+mod worlds;
 
 use bevy::prelude::*;
 
@@ -17,6 +18,7 @@ pub(super) fn plugin(app: &mut App) {
         main::plugin,
         settings::plugin,
         pause::plugin,
+        worlds::plugin,
     ));
 }
 
@@ -25,6 +27,9 @@ pub enum Menu {
     #[default]
     None,
     Main,
+    Worlds,
+    NewWorld,
+    DeleteWorld,
     Join,
     Credits,
     Settings,

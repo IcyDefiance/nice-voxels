@@ -4,7 +4,6 @@ use std::borrow::Cow;
 
 use bevy::{
     ecs::system::IntoObserverSystem,
-    input_focus::AutoFocus,
     prelude::*,
     text::{EditableText, TextCursorStyle},
     ui_widgets::TextInput,
@@ -51,6 +50,16 @@ pub fn label(text: impl Into<String>) -> impl Scene {
     }
 }
 
+/// A label for details.
+pub fn small_label(text: impl Into<String>) -> impl Scene {
+    bsn! {
+        #SmallLabel
+        Text(text)
+        TextFont { font_size: px(18.0) }
+        TextColor(BUTTON_TEXT)
+    }
+}
+
 /// A large rounded button with text and an action defined as an [`Observer`].
 pub fn button<E, M, I>(text: impl Into<String>, action: I) -> impl Scene
 where
@@ -65,6 +74,28 @@ where
             Node {
                 width: px(380),
                 height: px(80),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                border_radius: BorderRadius::MAX,
+            }
+        },
+    )
+}
+
+/// A button that fits next to others in a row.
+pub fn button_medium<E, M, I>(text: impl Into<String>, action: I) -> impl Scene
+where
+    E: EntityEvent,
+    I: IntoObserverSystem<E, M, ()> + Clone + Sync,
+    M: 'static,
+{
+    button_base(
+        text,
+        action,
+        bsn! {
+            Node {
+                width: px(180),
+                height: px(56),
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
                 border_radius: BorderRadius::MAX,
@@ -129,7 +160,8 @@ where
     }
 }
 
-/// A field to type a line of text in. It has the keyboard's focus once spawned.
+/// A field to type a line of text in. Add [`AutoFocus`](bevy::input_focus::AutoFocus) to one of a
+/// menu's fields to give it the keyboard's focus.
 pub fn text_field(text: impl Into<String>) -> impl Scene {
     let text = EditableText {
         max_characters: Some(100),
@@ -150,6 +182,5 @@ pub fn text_field(text: impl Into<String>) -> impl Scene {
         TextFont { font_size: px(28.0) }
         TextColor(BUTTON_TEXT)
         TextCursorStyle
-        AutoFocus
     }
 }

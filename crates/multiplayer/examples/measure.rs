@@ -33,7 +33,7 @@ fn joins() {
         (100_000, 400),
     ] {
         let mut server = server::build(&config(), []).unwrap();
-        prepare(&server, 1, edits, spread);
+        prepare(&mut server, 1, edits, spread);
         let world = server_world(&server);
         let chunks = world.edited_full_detail();
         let diffs: Vec<_> = chunks
@@ -82,7 +82,7 @@ fn joins() {
 fn delay() {
     let (end, server_end) = nice_voxels_multiplayer::link::local_link();
     let config = ServerConfig { ..config() };
-    let server = server::ServerThread::start(config, server_end).unwrap();
+    let server = start_thread(config, server_end);
     let to = server.address().unwrap().to_string();
     let mut host = join_local(end);
     let (mut a, mut b) = (join(&to), join(&to));

@@ -48,7 +48,7 @@ use super::{
 use crate::{
     AppSystems,
     screens::Screen,
-    session::{self, NewWorld, Play},
+    session::{self, NewWorld, Play, WorldChoice},
 };
 
 /// Frames to draw before measuring, so one-off work like compiling shaders isn't counted.
@@ -166,7 +166,7 @@ fn start(
     commands
         .entity(*camera)
         .insert(RenderTarget::Image(benchmark.target.clone().into()));
-    commands.queue(|world: &mut World| session::play(world, Play::Alone));
+    commands.queue(|world: &mut World| session::play(world, Play::Alone(WorldChoice::Unsaved)));
     println!("{} at {}x{}", adapter.name, size.x, size.y);
 }
 

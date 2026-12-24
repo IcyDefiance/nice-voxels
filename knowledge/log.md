@@ -1,5 +1,10 @@
 # Directory Update Log
 
+## 2026-12-24
+
+* **Saving**: Worlds are saved by the server, and can be created, chosen and deleted from the menu or by name on the command line. Added the [saving decision](/decisions/saving.md) (a full save plus a live journal, half-hourly backups, only the owner's position) and [how it works](/tech/saving.md), with measurements, known limits and how to restore a backup. How machines are saved is an open question there.
+* **Terrain**: Added a [draft on changing the generator](/decisions/generator-changes.md), so that updates can add ores to existing worlds without moving the ground.
+
 ## 2026-12-23
 
 * **Multiplayer**: Players can host, join by address, or run a server program, and see each other and each other's edits. Single-player uses the same server. Added the [networking decision](/decisions/networking.md) (bevy_replicon over QUIC, own edits shown at once) and [how it works](/tech/networking.md), with measurements and known limits. The [server-authoritative design](/tech/server-authority.md) is no longer a draft.

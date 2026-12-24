@@ -8,7 +8,7 @@ use nice_voxels_multiplayer::{
     client::{self, ConnectTo, LocalPlayer},
     link::local_link,
     protocol::{Player, PlayerPose},
-    server::{self, EditLimits, ServerConfig, ServerThread},
+    server::{self, EditLimits, ServerConfig},
 };
 use nice_voxels_world::{ChunkSource, EditCommand, EditOp, EditShape, material};
 
@@ -73,7 +73,7 @@ fn clients_that_join_early_late_and_during_edits_get_the_same_world() {
 #[test]
 fn edits_during_a_long_join_arent_lost() {
     let mut server = server::build(&config(), []).unwrap();
-    prepare(&server, 3, 20_000, 1500);
+    prepare(&mut server, 3, 20_000, 1500);
     assert!(server_world(&server).edited_full_detail().len() > 500);
     let to = address(&server);
     let mut a = join(&to);
@@ -172,7 +172,7 @@ fn own_edits_show_at_once() {
 #[test]
 fn a_server_thread_runs_until_dropped() {
     let (end, server_end) = local_link();
-    let thread = ServerThread::start(config(), server_end).unwrap();
+    let thread = start_thread(config(), server_end);
     let mut host = join_local(end);
     let mut guest = join(&thread.address().unwrap().to_string());
     run_until("joining", &mut [&mut host, &mut guest], |apps| {
@@ -210,7 +210,7 @@ fn a_client_can_leave_and_join_another_server() {
     for seed in [1, 2] {
         let config = ServerConfig { seed, ..config() };
         let mut server = server::build(&config, []).unwrap();
-        prepare(&server, seed, 100, 50);
+        prepare(&mut server, seed, 100, 50);
         client::connect(app.world_mut(), ConnectTo::Address(address(&server)));
         run_until("joining", &mut [&mut server, &mut app], |apps| {
             is_playing(apps[1])

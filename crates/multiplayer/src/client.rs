@@ -85,15 +85,18 @@ pub struct WorldSettings {
     pub seed: u64,
     /// Metres between the lowest and highest possible ground.
     pub relief: f32,
+    /// Where the player was when they last played, if the server knows.
+    pub start: Option<PlayerPose>,
 }
 
 /// The player's own id. Exists only while playing.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LocalPlayer(pub PlayerId);
 
-/// Where the player's own eye is. Keep it up to date before [`PredictionSystems`].
+/// Where the player's own eye is. Keep it up to date before [`PredictionSystems`]. Until it's set, the
+/// server isn't told; [`connect`] clears it.
 #[derive(Resource, Clone, Copy, Debug, Default)]
-pub struct LocalPose(pub PlayerPose);
+pub struct LocalPose(pub Option<PlayerPose>);
 
 /// Asks for a change to the world. It shows at once, but the server may refuse it, and then it's
 /// undone.
@@ -149,8 +152,7 @@ enum Stage {
 
 /// The world so far, while joining.
 struct Join {
-    seed: u64,
-    relief: f32,
+    settings: WorldSettings,
     /// How many chunks the server announced.
     expected: usize,
     chunks: Vec<(ChunkPos, ChunkDiff)>,
@@ -164,6 +166,7 @@ struct Join {
 /// Starts connecting, ending any connection there was.
 pub fn connect(world: &mut World, to: ConnectTo) {
     disconnect(world);
+    world.resource_mut::<LocalPose>().0 = None;
     let stage = match to {
         ConnectTo::Local(end) => {
             link::connect_local(world, end);
@@ -298,18 +301,25 @@ impl Session {
                     player,
                     seed,
                     relief,
+                    start,
                     chunks,
                     next_edit,
                 },
             ) => {
-                if !(0.0..=MAX_RELIEF).contains(&relief) || chunks > MAX_JOIN_CHUNKS {
+                if !(0.0..=MAX_RELIEF).contains(&relief)
+                    || chunks > MAX_JOIN_CHUNKS
+                    || start.is_some_and(|start| !start.is_valid())
+                {
                     return Err("the server's world isn't valid");
                 }
                 self.player = player;
                 self.next_edit = next_edit;
                 self.stage = Stage::Joining(Join {
-                    seed,
-                    relief,
+                    settings: WorldSettings {
+                        seed,
+                        relief,
+                        start,
+                    },
                     expected: chunks as usize,
                     chunks: Vec::new(),
                     batches: 0,
@@ -372,7 +382,7 @@ fn finish_join(mut commands: Commands, mut session: ResMut<Session>) {
     let Some(task) = &mut join.task else {
         if join.chunks.len() == join.expected {
             let chunks = std::mem::take(&mut join.chunks);
-            let (seed, relief) = (join.seed, join.relief);
+            let (seed, relief) = (join.settings.seed, join.settings.relief);
             join.task =
                 Some(AsyncComputeTaskPool::get().spawn(async move {
                     EditedWorld::from_diffs(Terrain::new(seed, relief), chunks)
@@ -386,10 +396,7 @@ fn finish_join(mut commands: Commands, mut session: ResMut<Session>) {
                 world.apply(command);
             }
             let world = PredictedWorld::new(world);
-            commands.insert_resource(WorldSettings {
-                seed: join.seed,
-                relief: join.relief,
-            });
+            commands.insert_resource(join.settings);
             commands.insert_resource(SimWorld(world.world().clone()));
             commands.insert_resource(LocalPlayer(player));
             session.stage = Stage::Playing(world);
@@ -442,7 +449,7 @@ fn predict_edits(
             };
             messages.write(EditMessage {
                 id,
-                eye: pose.0.eye,
+                eye: pose.0.unwrap_or_default().eye,
                 command,
             });
             result
@@ -456,11 +463,12 @@ fn send_pose(
     mut messages: MessageWriter<PoseMessage>,
     mut last: Local<Option<Instant>>,
 ) {
-    if matches!(session.stage, Stage::Playing(_))
+    if let Some(pose) = pose.0
+        && matches!(session.stage, Stage::Playing(_))
         && last.is_none_or(|at| at.elapsed() >= POSE_INTERVAL)
     {
         *last = Some(Instant::now());
-        messages.write(PoseMessage(pose.0));
+        messages.write(PoseMessage(pose));
     }
 }
 

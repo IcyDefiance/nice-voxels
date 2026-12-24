@@ -9,3 +9,5 @@
 * [Multiplayer](multiplayer.md) - Single-player and co-op, maybe larger servers later, with three rules from the start that keep it possible.
 * [Networking](networking.md) - bevy_replicon over QUIC, own edits shown at once, the server on its own thread in single-player, and a server program.
 * [Building controls](building-controls.md) - Locked cursor, left click removes, right click places, Tab switches 1 m / 0.25 m, keys 1-8 pick a material, 4.5 m reach, no undo yet.
+* [Saving](saving.md) - The server saves each world as a full save plus a live journal of edits, with half-hourly backups; saves from another terrain generator are refused for now.
+* [Changing the terrain generator](generator-changes.md) - Draft: old worlds keep the ground they were made with, while new ores can still be added to them wherever nobody has dug.

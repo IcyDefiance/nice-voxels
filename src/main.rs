@@ -52,6 +52,7 @@ impl Plugin for AppPlugin {
             plugins
         };
         app.add_plugins(plugins);
+        app.add_plugins(nice_voxels_multiplayer::signals::plugin);
 
         // Add other plugins.
         app.add_plugins((
@@ -71,7 +72,7 @@ impl Plugin for AppPlugin {
         if voxel_world::benchmark::requested() {
             app.add_plugins(voxel_world::benchmark::plugin);
         }
-        if let Some(how) = session::requested(std::env::args()) {
+        if let Some(how) = session::requested(std::env::args().skip(1)) {
             app.add_systems(PostStartup, move |mut commands: Commands| {
                 let how = how.clone();
                 commands.queue(|world: &mut World| session::play(world, how));

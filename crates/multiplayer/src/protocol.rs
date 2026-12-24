@@ -9,7 +9,7 @@ use nice_voxels_world::{ChunkDiff, ChunkPos, EditCommand, TERRAIN_FINGERPRINT, W
 use serde::{Deserialize, Serialize};
 
 /// Change this when messages or their meaning change, so that old clients are refused.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 /// The port a server listens on unless told otherwise.
 pub const DEFAULT_PORT: u16 = 24_250;
 /// The width of a voxel in metres. Positions of players are in metres, and of voxels in voxels.
@@ -162,6 +162,8 @@ pub enum WorldMessage {
         player: PlayerId,
         seed: u64,
         relief: f32,
+        /// Where the player was when they last played, if the server knows.
+        start: Option<PlayerPose>,
         /// How many chunks follow.
         chunks: u32,
         /// The number of the first `Edit` that isn't already in the chunks.

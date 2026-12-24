@@ -1,6 +1,9 @@
 //! The menu for joining a server by its address.
 
-use bevy::{input::common_conditions::input_just_pressed, prelude::*, text::EditableText};
+use bevy::{
+    input::common_conditions::input_just_pressed, input_focus::AutoFocus, prelude::*,
+    text::EditableText,
+};
 
 use crate::{
     menus::Menu,
@@ -43,6 +46,7 @@ fn spawn_join_menu(mut commands: Commands, last: Res<LastAddress>) {
             --
             @widget::text_field(last)
             AddressField
+            AutoFocus
             --
             @widget::button("Connect", connect_on_click)
             --

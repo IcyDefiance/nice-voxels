@@ -106,10 +106,11 @@ impl EditedWorld {
         base: impl ChunkSource + 'static,
         diffs: impl IntoIterator<Item = (ChunkPos, ChunkDiff)>,
     ) -> Result<Self, DiffError> {
+        let threads = all_threads();
         let world = Self::new(base);
         let mut edits = Edits::default();
         let diffs: Vec<_> = diffs.into_iter().collect();
-        let rebuilt = in_parallel(&diffs, |(pos, diff)| {
+        let rebuilt = in_parallel(&diffs, threads, |(pos, diff)| {
             if !chunk_in_limits(*pos) {
                 return Err(DiffError::OutsideWorld);
             }
@@ -138,7 +139,7 @@ impl EditedWorld {
             above.sort_unstable_by_key(|(pos, i)| (pos.to_array(), *i));
             above.dedup();
             let chunks: Vec<_> = above.chunk_by(|a, b| a.0 == b.0).collect();
-            let rebuilt = in_parallel(&chunks, |voxels| {
+            let rebuilt = in_parallel(&chunks, threads, |voxels| {
                 let pos = voxels[0].0;
                 let mut chunk = None;
                 let mut changed = Vec::new();
@@ -312,9 +313,17 @@ impl EditedWorld {
     }
 }
 
-/// Calls `f` for each item on several threads. The results are in the items' order.
-fn in_parallel<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+/// How many threads the computer can run at once.
+pub fn all_threads() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get())
+}
+
+/// Calls `f` for each item on up to `threads` threads. The results are in the items' order.
+pub(crate) fn in_parallel<T: Sync, R: Send>(
+    items: &[T],
+    threads: usize,
+    f: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
     // Starting a thread isn't worth it for a few items.
     let share = items.len().div_ceil(threads).max(8);
     if items.len() <= share {
@@ -344,7 +353,7 @@ fn local(i: usize) -> IVec3 {
 }
 
 /// Calls `f` for each voxel from `min` (inclusive) to `max` (exclusive).
-fn for_each_voxel(min: VoxelPos, max: VoxelPos, mut f: impl FnMut(VoxelPos)) {
+pub(crate) fn for_each_voxel(min: VoxelPos, max: VoxelPos, mut f: impl FnMut(VoxelPos)) {
     for y in min.y..max.y {
         for x in min.x..max.x {
             for z in min.z..max.z {
@@ -533,7 +542,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn random_commands(seed: u64, count: usize) -> Vec<EditCommand> {
+    pub(crate) fn random_commands(seed: u64, count: usize) -> Vec<EditCommand> {
         let mut random = Random(seed);
         (0..count)
             .map(|_| {

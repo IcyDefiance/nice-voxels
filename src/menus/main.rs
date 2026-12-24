@@ -1,13 +1,8 @@
 //! The main menu (seen on the title screen).
 
 use bevy::prelude::*;
-use nice_voxels_multiplayer::protocol::DEFAULT_PORT;
 
-use crate::{
-    menus::Menu,
-    session::{self, Notice, Play},
-    theme::widget,
-};
+use crate::{menus::Menu, session::Notice, theme::widget};
 
 pub(super) fn plugin(app: &mut App) {
     app.add_systems(OnEnter(Menu::Main), spawn_main_menu);
@@ -22,9 +17,7 @@ fn spawn_main_menu(mut commands: Commands, notice: Res<Notice>) {
         Children [
             @widget::label(notice)
             --
-            @widget::button("Play", play_alone)
-            --
-            @widget::button("Host", host)
+            @widget::button("Play", open_worlds_menu)
             --
             @widget::button("Join", open_join_menu)
             --
@@ -37,12 +30,8 @@ fn spawn_main_menu(mut commands: Commands, notice: Res<Notice>) {
     });
 }
 
-fn play_alone(_: On<PointerClick>, mut commands: Commands) {
-    commands.queue(|world: &mut World| session::play(world, Play::Alone));
-}
-
-fn host(_: On<PointerClick>, mut commands: Commands) {
-    commands.queue(|world: &mut World| session::play(world, Play::Host(DEFAULT_PORT)));
+fn open_worlds_menu(_: On<PointerClick>, mut next_menu: ResMut<NextState<Menu>>) {
+    next_menu.set(Menu::Worlds);
 }
 
 fn open_join_menu(_: On<PointerClick>, mut next_menu: ResMut<NextState<Menu>>) {
