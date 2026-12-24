@@ -91,11 +91,10 @@ impl EditedWorld {
     /// Applies a command: the only way the world changes. Doesn't check
     /// [`EditCommand::validate`]; the caller decides what to accept.
     ///
-    /// Full-detail voxels change first. Then each coarser level recomputes just the voxels above
-    /// the edited box from the level below, the same way [`downsample`](crate::downsample) does;
-    /// the rest of a coarse chunk stays as the terrain generates it. This stops at the first
-    /// level where nothing changes. The same commands in the same order always give the same
-    /// world, at every level.
+    /// Full-detail voxels change first. Then each coarser level recomputes the voxels above the
+    /// edit with [`coarse_value`](Self::coarse_value), and stops at the first level where nothing
+    /// changes. So every coarse voxel depends only on the voxels under it, whatever the order of
+    /// the commands that made them.
     pub fn apply(&self, command: &EditCommand) -> EditResult {
         let mut edits = self.edits.write().unwrap_or_else(|e| e.into_inner());
         let mut result = EditResult::default();
@@ -110,13 +109,8 @@ impl EditedWorld {
                 min = min.div_euclid(IVec3::splat(2));
                 max = (max + 1).div_euclid(IVec3::splat(2));
                 values.clear();
-                let finer = level - 1;
                 for_each_voxel(min, max, |p| {
-                    let cell = std::array::from_fn(|j| {
-                        let child = IVec3::new(j as i32 & 1, (j as i32 >> 1) & 1, j as i32 >> 2);
-                        self.lookup(&edits, finer, p * 2 + child)
-                    });
-                    values.push((p, coarse_voxel(cell)));
+                    values.push((p, self.coarse_value(&edits, level, p)));
                 });
             }
             if !self.write(&mut edits, level, &values, &mut result) {
@@ -132,6 +126,27 @@ impl EditedWorld {
         match edits.get(&Node { level, pos }) {
             Some(chunk) => chunk.get(index(l.x, l.y, l.z)),
             None => self.base.voxel(level, p),
+        }
+    }
+
+    /// The voxel at `p` of coarse `level`, from the voxels under it.
+    ///
+    /// [`downsample`](crate::downsample)'s rule makes one voxel of the eight under it. If that
+    /// gives the same as it would for the terrain as generated, the voxel is the terrain as
+    /// generated at this level; otherwise it is that result. Generating a level directly and
+    /// downsampling the level below can differ by a voxel, so using the generated value wherever
+    /// edits made no difference leaves no step where edited ground meets untouched ground, and
+    /// removing what was placed restores the terrain exactly.
+    fn coarse_value(&self, edits: &Edits, level: u32, p: VoxelPos) -> Voxel {
+        let children: [VoxelPos; 8] = std::array::from_fn(|j| {
+            p * 2 + IVec3::new(j as i32 & 1, (j as i32 >> 1) & 1, j as i32 >> 2)
+        });
+        let now = coarse_voxel(children.map(|c| self.lookup(edits, level - 1, c)));
+        let generated = coarse_voxel(children.map(|c| self.base.voxel(level - 1, c)));
+        if now == generated {
+            self.base.voxel(level, p)
+        } else {
+            now
         }
     }
 
@@ -469,6 +484,145 @@ pub(crate) mod tests {
     }
 
     const BRICK_FOR_TEST: Voxel = crate::material::BRICK;
+
+    /// The coarse voxel the eight voxels under `p` make, at `level` − 1.
+    fn from_below(source: &dyn ChunkSource, level: u32, p: VoxelPos) -> Voxel {
+        coarse_voxel(std::array::from_fn(|j| {
+            let child = IVec3::new(j as i32 & 1, (j as i32 >> 1) & 1, j as i32 >> 2);
+            source.voxel(level - 1, p * 2 + child)
+        }))
+    }
+
+    #[test]
+    fn coarse_ground_beside_edits_stays_as_generated() {
+        let terrain = Terrain::new(5, 30.0);
+        let world = EditedWorld::new(Terrain::new(5, 30.0));
+        // 1 m blocks on the ground, all of one material, along a line across hills.
+        let shapes: Vec<EditShape> = (0..48)
+            .map(|i| {
+                let (x, z) = (i * 9, 37 + i * 3);
+                EditShape::Block(EditShape::block_of(IVec3::new(x, terrain.height(x, z), z)))
+            })
+            .collect();
+        for &shape in &shapes {
+            world.apply(&place(shape, WOOD));
+        }
+        // Near every edit, a coarse voxel may differ from the generated terrain only where the
+        // edits changed what the voxels under it make. Anywhere else a difference would be a step.
+        let (mut checked, mut mismatches) = (0, 0);
+        for shape in &shapes {
+            let (min, max) = shape.bounds();
+            for level in 1..=4 {
+                let lo = (min >> level as i32) - 1;
+                let hi = ((max - 1) >> level as i32) + 2;
+                for_each_voxel(lo, hi, |p| {
+                    let generated = terrain.voxel(level, p);
+                    let generated_below = from_below(&terrain, level, p);
+                    // Places where generating and downsampling disagree: where a step could show.
+                    mismatches += usize::from(generated != generated_below);
+                    if world.voxel(level, p) != generated {
+                        assert_ne!(
+                            from_below(&world, level, p),
+                            generated_below,
+                            "level {level}, voxel {p}: changed although the edit didn't change it"
+                        );
+                    }
+                    checked += 1;
+                });
+            }
+        }
+        assert!(checked > 1000 && mismatches > 20, "{checked} {mismatches}");
+    }
+
+    /// Every voxel at levels 0 to 4 around `shapes` is the same in both sources.
+    fn same_around(a: &dyn ChunkSource, b: &dyn ChunkSource, shapes: &[EditShape]) {
+        for shape in shapes {
+            let (min, max) = shape.bounds();
+            for level in 0..=4 {
+                let lo = (min >> level as i32) - 1;
+                let hi = ((max - 1) >> level as i32) + 2;
+                for_each_voxel(lo, hi, |p| {
+                    assert_eq!(
+                        a.voxel(level, p),
+                        b.voxel(level, p),
+                        "level {level}, voxel {p}"
+                    );
+                });
+            }
+        }
+    }
+
+    fn blocks_on_the_ground(terrain: &Terrain) -> Vec<EditShape> {
+        (0..40)
+            .map(|i| {
+                let (x, z) = (i * 7 - 100, i * 5 - 60);
+                EditShape::Block(EditShape::block_of(IVec3::new(x, terrain.height(x, z), z)))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn removing_what_was_placed_restores_the_terrain() {
+        let terrain = Terrain::new(9, 30.0);
+        let world = EditedWorld::new(Terrain::new(9, 30.0));
+        let shapes = blocks_on_the_ground(&terrain);
+        // Place on the ground, then dig out what's there and fill it back.
+        for &shape in &shapes {
+            world.apply(&place(shape, WOOD));
+        }
+        let before: Vec<Vec<Voxel>> = shapes
+            .iter()
+            .map(|s| {
+                let (min, max) = s.bounds();
+                let mut v = Vec::new();
+                for_each_voxel(min, max, |p| v.push(terrain.voxel(0, p)));
+                v
+            })
+            .collect();
+        for (shape, before) in shapes.iter().zip(&before) {
+            world.apply(&remove(*shape));
+            let (min, max) = shape.bounds();
+            let mut i = 0;
+            for_each_voxel(min, max, |p| {
+                if before[i] != AIR {
+                    world.apply(&place(EditShape::Voxel(p), before[i]));
+                }
+                i += 1;
+            });
+        }
+        same_around(&world, &terrain, &shapes);
+    }
+
+    #[test]
+    fn coarse_levels_dont_depend_on_the_order_of_edits() {
+        let terrain = Terrain::new(3, 30.0);
+        let shapes = blocks_on_the_ground(&terrain);
+        let materials = [WOOD, WHITE, STONE];
+        let commands: Vec<EditCommand> = shapes
+            .iter()
+            .enumerate()
+            .map(|(i, &s)| place(s, materials[i % 3]))
+            .collect();
+        let forwards = EditedWorld::new(Terrain::new(3, 30.0));
+        for c in &commands {
+            forwards.apply(c);
+        }
+        // Build and remove a block in the air above every other one first, then apply the rest
+        // backwards. The full-detail voxels end up the same.
+        let shuffled = EditedWorld::new(Terrain::new(3, 30.0));
+        for c in commands.iter().step_by(2) {
+            let EditShape::Block(cell) = c.shape else {
+                unreachable!()
+            };
+            let above = EditShape::Block(cell + IVec3::Y * 2);
+            shuffled.apply(&place(above, BRICK_FOR_TEST));
+            shuffled.apply(&remove(above));
+        }
+        for c in commands.iter().rev() {
+            shuffled.apply(c);
+        }
+        same_around(&forwards, &shuffled, &shapes);
+    }
 
     /// Every chunk's quads at `level` within one chunk of `around`.
     fn meshes(
