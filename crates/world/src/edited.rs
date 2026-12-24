@@ -101,45 +101,63 @@ impl EditedWorld {
     /// The world with the edits in `diffs` already made: what a joining client is sent.
     ///
     /// Coarser levels are rebuilt from the voxels that differ, and come out the same as if the
-    /// edits had been applied one by one.
+    /// edits had been applied one by one. Uses all of the computer's threads.
     pub fn from_diffs(
         base: impl ChunkSource + 'static,
         diffs: impl IntoIterator<Item = (ChunkPos, ChunkDiff)>,
     ) -> Result<Self, DiffError> {
         let world = Self::new(base);
         let mut edits = Edits::default();
-        // The voxels of the current level that differ from the generated terrain.
-        let mut changed: Vec<VoxelPos> = Vec::new();
-        for (pos, diff) in diffs {
-            if !chunk_in_limits(pos) {
+        let diffs: Vec<_> = diffs.into_iter().collect();
+        let rebuilt = in_parallel(&diffs, |(pos, diff)| {
+            if !chunk_in_limits(*pos) {
                 return Err(DiffError::OutsideWorld);
             }
-            let (chunk, indices) = diff.apply_to(&world.base.chunk(0, pos))?;
+            let (chunk, indices) = diff.apply_to(&world.base.chunk(0, *pos))?;
+            Ok((*pos, Arc::new(chunk), indices))
+        });
+        // The voxels of the current level that differ from the generated terrain.
+        let mut changed: Vec<VoxelPos> = Vec::new();
+        for chunk in rebuilt {
+            let (pos, chunk, indices) = chunk?;
             let origin = pos * CHUNK_SIZE as i32;
             changed.extend(indices.into_iter().map(|i| origin + local(i)));
-            if edits
-                .insert(Node { level: 0, pos }, Arc::new(chunk))
-                .is_some()
-            {
+            if edits.insert(Node { level: 0, pos }, chunk).is_some() {
                 return Err(DiffError::DuplicateChunk);
             }
         }
         for level in 1..=MAX_LEVEL {
-            for p in &mut changed {
-                *p = p.div_euclid(IVec3::splat(2));
-            }
-            changed.sort_unstable_by_key(|p| p.to_array());
-            changed.dedup();
-            let mut values = Vec::new();
-            changed.retain(|&p| {
-                let value = world.coarse_value(&edits, level, p);
-                let differs = value != world.base.voxel(level, p);
-                if differs {
-                    values.push((p, value));
+            // Sorted by chunk, to rebuild each chunk by itself.
+            let mut above: Vec<(ChunkPos, usize)> = changed
+                .iter()
+                .map(|p| {
+                    let (pos, l) = split(p.div_euclid(IVec3::splat(2)));
+                    (pos, index(l.x, l.y, l.z))
+                })
+                .collect();
+            above.sort_unstable_by_key(|(pos, i)| (pos.to_array(), *i));
+            above.dedup();
+            let chunks: Vec<_> = above.chunk_by(|a, b| a.0 == b.0).collect();
+            let rebuilt = in_parallel(&chunks, |voxels| {
+                let pos = voxels[0].0;
+                let mut chunk = None;
+                let mut changed = Vec::new();
+                for &(_, i) in *voxels {
+                    let p = pos * CHUNK_SIZE as i32 + local(i);
+                    let voxel = world.coarse_value(&edits, level, p);
+                    if voxel != world.base.voxel(level, p) {
+                        let chunk = chunk.get_or_insert_with(|| world.base.chunk(level, pos));
+                        chunk.set(i, voxel);
+                        changed.push(p);
+                    }
                 }
-                differs
+                chunk.map(|chunk| (Node { level, pos }, Arc::new(chunk), changed))
             });
-            world.write(&mut edits, level, &values, &mut EditResult::default());
+            changed.clear();
+            for (node, chunk, voxels) in rebuilt.into_iter().flatten() {
+                edits.insert(node, chunk);
+                changed.extend(voxels);
+            }
         }
         *world.edits.write().unwrap_or_else(|e| e.into_inner()) = edits;
         Ok(world)
@@ -292,6 +310,28 @@ impl EditedWorld {
         }
         !touched.is_empty()
     }
+}
+
+/// Calls `f` for each item on several threads. The results are in the items' order.
+fn in_parallel<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    // Starting a thread isn't worth it for a few items.
+    let share = items.len().div_ceil(threads).max(8);
+    if items.len() <= share {
+        return items.iter().map(f).collect();
+    }
+    std::thread::scope(|scope| {
+        let f = &f;
+        let threads: Vec<_> = items
+            .chunks(share)
+            .map(|items| scope.spawn(move || items.iter().map(f).collect::<Vec<_>>()))
+            .collect();
+        let results = threads.into_iter().map(|t| match t.join() {
+            Ok(results) => results,
+            Err(panic) => std::panic::resume_unwind(panic),
+        });
+        results.flatten().collect()
+    })
 }
 
 /// The local coordinates of index `i` in a chunk: the reverse of [`index`].
