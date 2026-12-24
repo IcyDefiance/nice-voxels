@@ -24,6 +24,7 @@ Runs a Nice Voxels server.
   --port <number>       UDP port to listen on (default 24250)
   --bind <address>      Address of this computer to listen on (default 0.0.0.0; :: for IPv6)
   --max-players <n>     Most players at once (default 16)
+  --no-flying           Players can only walk, and their movement is checked completely
   --help                Show this
 
 For a new world:
@@ -73,6 +74,10 @@ fn parse(args: Vec<String>) -> Result<ServerConfig, String> {
     let (mut seed, mut relief) = (None, None);
     let mut args = args.into_iter();
     while let Some(flag) = args.next() {
+        if flag == "--no-flying" {
+            config.flying = false;
+            continue;
+        }
         let value = args.next();
         let listen = config.listen.as_mut().expect("the server is open");
         match flag.as_str() {

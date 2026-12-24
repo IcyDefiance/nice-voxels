@@ -17,9 +17,8 @@ use nice_voxels_world::EditCommand;
 use super::{
     SaveError,
     files::{self, Loaded, WorldFiles},
-    format::Batch,
+    format::{Batch, SavedPose},
 };
-use crate::protocol::PlayerPose;
 
 /// How long edits are gathered before they are written together: about what a crash can lose.
 const GATHER: Duration = Duration::from_secs(1);
@@ -37,7 +36,7 @@ pub struct Saver {
 
 enum Job {
     Edit(EditCommand),
-    Owner(PlayerPose),
+    Owner(SavedPose),
 }
 
 /// Why saving doesn't work at the moment, if it doesn't.
@@ -92,7 +91,7 @@ impl Saver {
     }
 
     /// Saves where the world's owner is. Doesn't wait.
-    pub fn owner(&self, pose: PlayerPose) {
+    pub fn owner(&self, pose: SavedPose) {
         self.send(Job::Owner(pose));
     }
 

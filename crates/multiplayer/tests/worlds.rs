@@ -107,6 +107,7 @@ fn predictions_end_up_right_despite_delays() {
             rate: 0.0,
             burst: if seed % 2 == 0 { f32::INFINITY } else { 60.0 },
             reach: false,
+            keep_clear: false,
         };
         let config = ServerConfig {
             edit_limits,
@@ -239,7 +240,7 @@ fn players_see_each_other_move_and_leave() {
         let mut players = world.query::<(&Player, &PlayerPose)>();
         players
             .iter(world)
-            .any(|(p, pose)| Some(p.0) == b_id && pose.eye == eye)
+            .any(|(p, pose)| Some(p.0) == b_id && is_near(pose.eye(), eye))
     });
     // Positions that aren't real places are ignored.
     look_from(&mut b, Vec3::new(f32::NAN, 0.0, f32::INFINITY));

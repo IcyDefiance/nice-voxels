@@ -8,17 +8,20 @@ use std::{
     time::{Duration, Instant},
 };
 
-use bevy::{prelude::*, state::app::StatesPlugin};
+use bevy::{math::DVec3, prelude::*, state::app::StatesPlugin, time::TimeUpdateStrategy};
 use bytes::Bytes;
 use nice_voxels_multiplayer::{
-    client::{self, ConnectTo, EditRequest, LocalPose, SessionEnded, SimWorld},
+    client::{
+        self, ConnectTo, EditRequest, MovementSystems, PlayerControl, SessionEnded, SimWorld,
+    },
     link::{LocalEnd, local_link},
-    protocol::PlayerPose,
+    movement::PredictedPlayer,
     save::worlds::Worlds,
     server::{self, EditLimits, ServerConfig, ServerThread, ServerWorld},
 };
 use nice_voxels_world::{
     CHUNK_VOLUME, ChunkSource, EditCommand, EditOp, EditShape, EditedWorld, Terrain, material,
+    player::{PlayerInput, feel},
 };
 
 pub const SEED: u64 = 7;
@@ -50,6 +53,8 @@ pub fn address(server: &App) -> String {
 pub fn client_app() -> App {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, StatesPlugin, client::plugin));
+    app.init_resource::<FlyTo>()
+        .add_systems(FixedUpdate, fly_to.before(MovementSystems));
     app.finish();
     app.cleanup();
     app
@@ -109,12 +114,34 @@ pub fn edit(app: &mut App, command: EditCommand) {
     app.world_mut().write_message(EditRequest(command));
 }
 
+/// Where a test wants the player's feet, if anywhere.
+#[derive(Resource, Default)]
+struct FlyTo(Option<DVec3>);
+
+fn fly_to(
+    to: Res<FlyTo>,
+    player: Option<Res<PredictedPlayer>>,
+    mut control: ResMut<PlayerControl>,
+) {
+    if let (Some(to), Some(player)) = (to.0, player) {
+        let velocity = (to - player.state().feet) * feel::TICK_RATE;
+        control.input = PlayerInput::Fly(velocity.as_vec3());
+    }
+}
+
+/// Makes the player fly until their eye is at `eye`, and stay there.
 pub fn look_from(app: &mut App, eye: Vec3) {
-    app.world_mut().resource_mut::<LocalPose>().0 = Some(PlayerPose {
-        eye,
-        yaw: 1.0,
-        pitch: 0.5,
-    });
+    let feet = eye.as_dvec3() - DVec3::Y * feel::EYE_HEIGHT;
+    app.world_mut().resource_mut::<FlyTo>().0 = Some(feet);
+}
+
+pub fn is_near(a: DVec3, b: Vec3) -> bool {
+    a.distance(b.as_dvec3()) < 1e-3
+}
+
+/// Makes this much time pass in every update, however long it really takes.
+pub fn fixed_time(app: &mut App, step: Duration) {
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(step));
 }
 
 pub fn terrain() -> Terrain {

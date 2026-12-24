@@ -9,6 +9,7 @@ mod audio;
 mod dev_tools;
 mod editing;
 mod menus;
+mod player;
 mod players;
 mod screens;
 mod session;
@@ -61,6 +62,7 @@ impl Plugin for AppPlugin {
             #[cfg(feature = "dev")]
             dev_tools::plugin,
             menus::plugin,
+            player::plugin,
             players::plugin,
             screens::plugin,
             session::plugin,
@@ -71,6 +73,10 @@ impl Plugin for AppPlugin {
         #[cfg(feature = "benchmark")]
         if voxel_world::benchmark::requested() {
             app.add_plugins(voxel_world::benchmark::plugin);
+        }
+        if std::env::args().any(|a| a == "--no-flying") {
+            let mut world = app.world_mut().resource_mut::<session::NewWorld>();
+            world.0.flying = false;
         }
         if let Some(how) = session::requested(std::env::args().skip(1)) {
             app.add_systems(PostStartup, move |mut commands: Commands| {

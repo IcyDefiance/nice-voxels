@@ -142,6 +142,26 @@ fn stairs_up_and_down_stay_grounded() {
 }
 
 #[test]
+fn steep_slopes_are_slower() {
+    // Up 0.5 m every 0.5 m, and every 0.25 m.
+    let sprint = WalkInput {
+        sprint: true,
+        ..towards(1.0, 0.0)
+    };
+    let climb = |run: i32| {
+        let world = Shape(move |p: VoxelPos| p.x >= 0 && p.y < 2 * (p.x.div_euclid(run) + 1));
+        let start = walk(standing(-3.0, 0.0, &world), sprint, 1.0, &world);
+        walk(start, sprint, 2.0, &world).feet - start.feet
+    };
+    assert!(climb(2).x > SPRINT_SPEED * 2.0 * 0.95, "{}", climb(2));
+    let steep = climb(1).y / 2.0;
+    assert!(
+        (CLIMB_SPEED * 0.7..=CLIMB_SPEED * 1.05).contains(&steep),
+        "{steep}"
+    );
+}
+
+#[test]
 fn a_low_ceiling_stops_a_step() {
     // The step fits, but not the head above it.
     let world = Shape(|p: VoxelPos| p.x >= 8 && (p.y < 2 || p.y >= 9));

@@ -2,14 +2,17 @@
 
 use std::fmt;
 
-use bevy::prelude::*;
+use bevy::{math::DVec3, prelude::*};
 use bevy_replicon::prelude::*;
 use bevy_replicon::shared::protocol::ProtocolHash;
-use nice_voxels_world::{ChunkDiff, ChunkPos, EditCommand, TERRAIN_FINGERPRINT, WORLD_LIMIT};
+use nice_voxels_world::{
+    ChunkDiff, ChunkPos, EditCommand, TERRAIN_FINGERPRINT,
+    player::{Body, PlayerInput, PlayerState, eye_height},
+};
 use serde::{Deserialize, Serialize};
 
 /// Change this when messages or their meaning change, so that old clients are refused.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 /// The port a server listens on unless told otherwise.
 pub const DEFAULT_PORT: u16 = 24_250;
 /// The width of a voxel in metres. Positions of players are in metres, and of voxels in voxels.
@@ -33,9 +36,8 @@ pub(crate) fn register(app: &mut App) {
     app.add_client_message::<Hello>(Channel::Ordered)
         .add_server_message::<Goodbye>(Channel::Ordered)
         .make_message_independent::<Goodbye>()
-        .add_client_message::<EditMessage>(Channel::Ordered)
+        .add_client_message::<ActionMessage>(Channel::Ordered)
         .add_client_message::<JoinProgress>(Channel::Ordered)
-        .add_client_message::<PoseMessage>(Channel::Unreliable)
         .add_server_message::<WorldMessage>(Channel::Ordered)
         // Otherwise replicon could hold a message back until entities it knows of have arrived.
         .make_message_independent::<WorldMessage>()
@@ -106,42 +108,72 @@ pub struct PlayerId(pub u32);
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Player(pub PlayerId);
 
-/// Where a player's eye is, in metres, and where they look.
+/// Where a player is and where they look. The server works it out from their [`ActionMessage`]s.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PlayerPose {
-    pub eye: Vec3,
+    /// The middle of the body's underside, in metres.
+    pub feet: DVec3,
     pub yaw: f32,
     pub pitch: f32,
+    pub crouching: bool,
+    pub flying: bool,
 }
 
 impl PlayerPose {
-    /// Whether it's a real place in the world.
-    pub fn is_valid(&self) -> bool {
-        let limit = WORLD_LIMIT as f32 * VOXEL_SIZE;
-        self.eye.is_finite()
-            && self.eye.abs().max_element() <= limit
-            && self.yaw.is_finite()
-            && self.pitch.is_finite()
+    pub fn new(state: &PlayerState, yaw: f32, pitch: f32) -> Self {
+        Self {
+            feet: state.feet,
+            yaw,
+            pitch,
+            crouching: state.crouching,
+            flying: state.flying,
+        }
     }
 
-    pub fn rotation(&self) -> Quat {
-        Quat::from_euler(EulerRot::YXZ, self.yaw, self.pitch, 0.0)
+    /// Whether it's a real place in the world.
+    pub fn is_valid(&self) -> bool {
+        PlayerState::at(self.feet).is_valid() && self.yaw.is_finite() && self.pitch.is_finite()
+    }
+
+    pub fn eye(&self) -> DVec3 {
+        self.feet + DVec3::Y * eye_height(self.crouching)
+    }
+
+    /// The space nobody may place voxels in. Players who fly don't take up any.
+    pub fn body(&self) -> Option<Body> {
+        (!self.flying).then(|| Body::new(self.feet, self.crouching))
     }
 }
 
-/// Where the client's own player is. Only the latest matters, so it's sent unreliably.
-#[derive(Message, Clone, Copy, Debug, Serialize, Deserialize)]
-pub struct PoseMessage(pub PlayerPose);
+/// The most ticks in one [`ActionMessage::Move`].
+pub const MAX_TICKS_PER_MOVE: usize = 30;
 
-/// A client asks for an edit. The answer is a [`WorldMessage::Edit`] or
-/// [`WorldMessage::EditRefused`] with the same `id`.
-#[derive(Message, Clone, Copy, Debug, Serialize, Deserialize)]
-pub struct EditMessage {
-    /// Counts up for each client.
-    pub id: u32,
-    /// Where the player's eye was, in metres, for the server to check their reach.
-    pub eye: Vec3,
-    pub command: EditCommand,
+/// What a player does. It's a single type to keep the order: the server has to know where the
+/// player was at each edit.
+#[derive(Message, Clone, Debug, Serialize, Deserialize)]
+pub enum ActionMessage {
+    Move(MoveMessage),
+    /// Asks for an edit. The answer is a [`WorldMessage::Edit`] or
+    /// [`WorldMessage::EditRefused`] with the same `id`, which counts up for each client.
+    Edit {
+        id: u32,
+        command: EditCommand,
+    },
+}
+
+/// The player's next ticks. The server repeats them to work out where the player is.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MoveMessage {
+    /// From one to [`MAX_TICKS_PER_MOVE`].
+    pub ticks: Vec<PlayerInput>,
+    pub yaw: f32,
+    pub pitch: f32,
+    /// Where this took the player on the client. If the server gets somewhere else, it sends a
+    /// [`WorldMessage::Correction`].
+    pub feet: DVec3,
+    /// How many corrections the client had received before. The server doesn't correct moves made
+    /// before its last correction arrived.
+    pub corrections: u32,
 }
 
 /// A joining client has received this many [`WorldMessage::Chunks`], so the server may send more.
@@ -162,8 +194,10 @@ pub enum WorldMessage {
         player: PlayerId,
         seed: u64,
         relief: f32,
-        /// Where the player was when they last played, if the server knows.
-        start: Option<PlayerPose>,
+        /// Where the player starts.
+        start: PlayerPose,
+        /// Whether players may fly.
+        flying: bool,
         /// How many chunks follow.
         chunks: u32,
         /// The number of the first `Edit` that isn't already in the chunks.
@@ -182,4 +216,11 @@ pub enum WorldMessage {
     },
     /// The client's edit was refused, or changed nothing.
     EditRefused { id: u32 },
+    /// The player isn't where the client thought.
+    Correction {
+        /// How many of the client's ticks the server has handled.
+        ticks: u64,
+        /// How the player was after those.
+        state: PlayerState,
+    },
 }

@@ -19,17 +19,22 @@ use bevy::{
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
 };
 use bevy_replicon::{prelude::*, shared::protocol::ProtocolHash};
-use nice_voxels_world::{Chunk, ChunkDiff, ChunkPos, EditCommand, EditedWorld, Terrain};
+use nice_voxels_world::{
+    Chunk, ChunkDiff, ChunkPos, EditCommand, EditedWorld, Terrain,
+    player::{PlayerState, VOXEL_METRES, feel, spawn_point},
+};
 
 use crate::{
     link::{self, LocalClient, LocalEnd},
+    movement::SimulatedPlayer,
     protocol::{
-        self, DEFAULT_PORT, EditMessage, Goodbye, Hello, JoinProgress, Player, PlayerId,
-        PlayerPose, PoseMessage, VOXEL_SIZE, WorldMessage,
+        self, ActionMessage, DEFAULT_PORT, Goodbye, Hello, JoinProgress, Player, PlayerId,
+        PlayerPose, WorldMessage,
     },
     save::{
         SaveError, backups,
         files::Loaded,
+        format::SavedPose,
         saver::{Problem, Saver},
     },
 };
@@ -52,6 +57,11 @@ const BATCH_BYTES: usize = 256 * 1024;
 const JOIN_WINDOW_BYTES: usize = 4 * 1024 * 1024;
 /// Time between saving where the world's owner is, if they moved.
 const OWNER_INTERVAL: Duration = Duration::from_secs(60);
+/// How far the client's view may be from where the server has the player's eye, in metres: the view
+/// lags behind on steps, and is drawn between two ticks.
+const VIEW_SLACK: f64 = feel::VIEW_LAG + 0.1;
+/// Where new players look: along the ground, to where both x and z grow.
+const START_YAW: f32 = -0.75 * std::f32::consts::PI;
 
 /// What world to run, and who may join.
 #[derive(Clone, Debug)]
@@ -64,6 +74,8 @@ pub struct ServerConfig {
     pub relief: f32,
     pub max_players: usize,
     pub edit_limits: EditLimits,
+    /// Whether players may fly, through everything.
+    pub flying: bool,
     /// Where to listen for clients from the network. `None` keeps the server closed.
     pub listen: Option<SocketAddr>,
 }
@@ -76,6 +88,7 @@ impl Default for ServerConfig {
             relief: 300.0,
             max_players: 16,
             edit_limits: EditLimits::default(),
+            flying: true,
             listen: None,
         }
     }
@@ -105,6 +118,8 @@ pub struct EditLimits {
     pub burst: f32,
     /// Whether players can only edit what they can reach.
     pub reach: bool,
+    /// Whether players can't place anything where someone stands.
+    pub keep_clear: bool,
 }
 
 impl Default for EditLimits {
@@ -113,6 +128,7 @@ impl Default for EditLimits {
             rate: 20.0,
             burst: 40.0,
             reach: true,
+            keep_clear: true,
         }
     }
 }
@@ -123,6 +139,7 @@ impl EditLimits {
         rate: f32::INFINITY,
         burst: f32::INFINITY,
         reach: false,
+        keep_clear: false,
     };
 }
 
@@ -150,6 +167,7 @@ pub fn build(
     protocol::register(&mut app);
     app.insert_resource(server_world)
         .insert_resource(config.edit_limits)
+        .insert_resource(FlyingAllowed(config.flying))
         .insert_resource(PlayerLimit(config.max_players))
         .init_resource::<NextPlayerId>()
         .add_observer(greet)
@@ -158,9 +176,8 @@ pub fn build(
             Update,
             (
                 accept_hellos,
-                move_players,
+                play,
                 save_owner,
-                apply_edits,
                 send_joins,
                 drop_silent_clients,
             )
@@ -378,8 +395,8 @@ pub struct ServerWorld {
     /// The number the next edit gets.
     next_edit: u64,
     /// Where the player in this process is, or was when the world was last played.
-    owner: Option<PlayerPose>,
-    saved_owner: Option<PlayerPose>,
+    owner: Option<SavedPose>,
+    saved_owner: Option<SavedPose>,
     /// Missing if the world isn't saved.
     saver: Option<Saver>,
     /// Something about the world's files that the player should know.
@@ -448,6 +465,9 @@ impl ServerWorld {
 }
 
 #[derive(Resource)]
+struct FlyingAllowed(bool);
+
+#[derive(Resource)]
 struct PlayerLimit(usize);
 
 #[derive(Resource, Default)]
@@ -463,6 +483,7 @@ struct Joined {
     id: PlayerId,
     /// Its entity in the world.
     player: Entity,
+    body: SimulatedPlayer,
     /// Edits it may still make right now; refilled over time.
     allowance: f32,
     refilled: Instant,
@@ -512,6 +533,7 @@ fn accept_hellos(
     joined: Query<(), With<Joined>>,
     protocol: Res<ProtocolHash>,
     limit: Res<PlayerLimit>,
+    flying: Res<FlyingAllowed>,
     server: Res<ServerWorld>,
     mut next_id: ResMut<NextPlayerId>,
     mut goodbyes: MessageWriter<ToClients<Goodbye>>,
@@ -547,9 +569,13 @@ fn accept_hellos(
         players += 1;
         let id = PlayerId(next_id.0);
         next_id.0 += 1;
-        let player = commands
-            .spawn((Player(id), PlayerPose::default(), Replicated))
-            .id();
+        let returning = server.owner.filter(|_| is_local).map(PlayerPose::from);
+        let start = returning.unwrap_or_else(|| PlayerPose {
+            feet: spawn_point(&server.world),
+            yaw: START_YAW,
+            ..default()
+        });
+        let player = commands.spawn((Player(id), start, Replicated)).id();
         let snapshot: Vec<_> = server
             .world
             .edited_full_detail()
@@ -563,7 +589,8 @@ fn accept_hellos(
                 player: id,
                 seed: server.seed,
                 relief: server.relief,
-                start: if is_local { server.owner } else { None },
+                start,
+                flying: flying.0,
                 chunks: snapshot.len() as u32,
                 next_edit: server.next_edit,
             },
@@ -573,6 +600,7 @@ fn accept_hellos(
             Joined {
                 id,
                 player,
+                body: SimulatedPlayer::new(start),
                 allowance: f32::MAX,
                 refilled: Instant::now(),
             },
@@ -656,27 +684,6 @@ fn batches(world: &EditedWorld, chunks: &[(ChunkPos, Arc<Chunk>)]) -> Vec<Batch>
     out
 }
 
-fn move_players(
-    mut messages: MessageReader<FromClient<PoseMessage>>,
-    clients: Query<(&Joined, Has<LocalClient>)>,
-    mut poses: Query<&mut PlayerPose>,
-    mut server: ResMut<ServerWorld>,
-) {
-    for message in messages.read() {
-        let pose = message.message.0;
-        if pose.is_valid()
-            && let Some(client) = message.client_id.entity()
-            && let Ok((joined, is_local)) = clients.get(client)
-            && let Ok(mut current) = poses.get_mut(joined.player)
-        {
-            if is_local {
-                server.owner = Some(pose);
-            }
-            current.set_if_neq(pose);
-        }
-    }
-}
-
 /// Saves where the owner is now and then. Stopping the server also does.
 fn save_owner(mut server: ResMut<ServerWorld>, mut next: Local<Option<Instant>>) {
     let now = Instant::now();
@@ -686,51 +693,94 @@ fn save_owner(mut server: ResMut<ServerWorld>, mut next: Local<Option<Instant>>)
     }
 }
 
-/// The one place players change the world.
-fn apply_edits(
-    mut requests: MessageReader<FromClient<EditMessage>>,
+/// Does what players did, in the order they did it. The one place they change the world.
+fn play(
+    time: Res<Time<Real>>,
+    mut actions: MessageReader<FromClient<ActionMessage>>,
     mut server: ResMut<ServerWorld>,
     limits: Res<EditLimits>,
-    mut clients: Query<(Entity, &mut Joined)>,
+    flying: Res<FlyingAllowed>,
+    mut clients: Query<(Entity, &mut Joined, Has<LocalClient>)>,
+    mut poses: Query<&mut PlayerPose>,
     mut messages: MessageWriter<ToClients<WorldMessage>>,
 ) {
-    for request in requests.read() {
-        let Some(sender) = request.client_id.entity() else {
-            continue;
-        };
-        // Clients that haven't joined can't edit.
-        let Ok((_, mut joined)) = clients.get_mut(sender) else {
-            continue;
-        };
-        let by = joined.id;
-        let EditMessage { id, eye, command } = request.message;
-        let allowed = joined.may_edit(&limits)
-            && command.validate().is_ok()
-            && (!limits.reach || command.shape.within_reach(eye / VOXEL_SIZE));
-        let number = if allowed {
-            server.apply(&command)
-        } else {
-            None
-        };
-        let Some(number) = number else {
-            messages.write(ToClients {
-                targets: SendTargets::Single(request.client_id),
-                message: WorldMessage::EditRefused { id },
-            });
-            continue;
-        };
-        for (client, _) in &clients {
-            messages.write(ToClients {
-                targets: SendTargets::Single(client.into()),
-                message: WorldMessage::Edit {
-                    number,
-                    by,
-                    id,
-                    command,
-                },
-            });
+    for action in actions.read() {
+        // Clients that haven't joined can't do anything.
+        if let Some(sender) = action.client_id.entity()
+            && let Ok((_, mut joined, _)) = clients.get_mut(sender)
+        {
+            joined.body.receive(action.message.clone());
         }
     }
+    let world = server.world.clone();
+    let mut everyone: Vec<(Entity, PlayerPose)> = clients
+        .iter()
+        .map(|(client, joined, _)| (client, joined.body.pose()))
+        .collect();
+    for i in 0..everyone.len() {
+        let client = everyone[i].0;
+        let Ok((_, mut joined, is_local)) = clients.get_mut(client) else {
+            continue;
+        };
+        joined.body.refill(time.delta());
+        while let Some((id, command)) = joined.body.play(&*world, flying.0) {
+            everyone[i].1 = joined.body.pose();
+            let allowed = joined.may_edit(&limits)
+                && command.validate().is_ok()
+                && (!limits.reach || can_reach(joined.body.state(), &command))
+                && !(limits.keep_clear && fills_anyone(&everyone, &command));
+            let number = if allowed {
+                server.apply(&command)
+            } else {
+                None
+            };
+            let Some(number) = number else {
+                messages.write(ToClients {
+                    targets: SendTargets::Single(client.into()),
+                    message: WorldMessage::EditRefused { id },
+                });
+                continue;
+            };
+            for (client, _) in &everyone {
+                messages.write(ToClients {
+                    targets: SendTargets::Single((*client).into()),
+                    message: WorldMessage::Edit {
+                        number,
+                        by: joined.id,
+                        id,
+                        command,
+                    },
+                });
+            }
+        }
+        if let Some((ticks, state)) = joined.body.take_correction() {
+            messages.write(ToClients {
+                targets: SendTargets::Single(client.into()),
+                message: WorldMessage::Correction { ticks, state },
+            });
+        }
+        let pose = joined.body.pose();
+        everyone[i].1 = pose;
+        if is_local {
+            server.owner = Some(pose.into());
+        }
+        if let Ok(mut current) = poses.get_mut(joined.player) {
+            current.set_if_neq(pose);
+        }
+    }
+}
+
+fn can_reach(player: &PlayerState, command: &EditCommand) -> bool {
+    let slack = VIEW_SLACK + player.velocity.length() * feel::TICK;
+    let voxels = 1.0 / VOXEL_METRES;
+    command
+        .shape
+        .within_reach(player.eye() * voxels, slack * voxels)
+}
+
+fn fills_anyone(everyone: &[(Entity, PlayerPose)], command: &EditCommand) -> bool {
+    let mut bodies = everyone.iter().filter_map(|(_, pose)| pose.body());
+    bodies.any(|body| body.is_filled_by(command))
 }
 
 impl Joined {

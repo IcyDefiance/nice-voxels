@@ -24,6 +24,9 @@ pub struct PlayerState {
     pub grounded: bool,
     pub crouching: bool,
     pub flying: bool,
+    /// How far, in metres, steps have taken the player up ahead of [`CLIMB_SPEED`], or down if it's
+    /// negative. The next step in the same direction has to wait until it's zero.
+    pub climbed: f64,
 }
 
 /// What the player wants to do in one tick.
@@ -56,6 +59,17 @@ impl PlayerState {
             feet,
             ..Self::default()
         }
+    }
+
+    /// Whether a player can really be like this. Must hold before calling [`step`] on a state from an
+    /// untrusted peer.
+    pub fn is_valid(&self) -> bool {
+        let limit = f64::from(WORLD_LIMIT) * VOXEL_METRES;
+        self.feet.is_finite()
+            && self.feet.abs().max_element() <= limit
+            && self.velocity.is_finite()
+            && self.velocity.abs().max_element() <= MAX_FLY_SPEED * 2.0
+            && self.climbed.abs() <= STEP_HEIGHT + VOXEL_METRES
     }
 
     pub fn body(&self) -> Body {
@@ -109,6 +123,7 @@ fn fly(state: PlayerState, velocity: Vec3) -> PlayerState {
         grounded: false,
         crouching: false,
         flying: true,
+        climbed: 0.0,
     }
 }
 
@@ -123,6 +138,8 @@ fn walk(mut state: PlayerState, input: &WalkInput, solids: &impl Solids) -> Play
     state.crouching =
         input.crouch || (state.crouching && !Body::new(state.feet, false).is_free(solids));
 
+    let rest = (state.climbed.abs() - CLIMB_SPEED * TICK).max(0.0);
+    state.climbed = rest.copysign(state.climbed);
     accelerate(&mut state, input);
     if state.grounded && input.jump {
         state.grounded = false;
@@ -181,10 +198,7 @@ fn move_through_air(mut state: PlayerState, solids: &impl Solids) -> PlayerState
 
 fn walk_on_ground(state: PlayerState, solids: &impl Solids) -> PlayerState {
     let wanted = state.velocity.with_y(0.0) * TICK;
-    let ground = |wanted| {
-        let next = state.moved(slide_or_step_up(&state, wanted, solids));
-        follow_ground(next, solids)
-    };
+    let ground = |wanted| follow_ground(slide_or_step_up(state, wanted, solids), solids);
     let mut next = ground(wanted);
     if state.crouching && !next.grounded {
         // Keep whatever part of the movement doesn't go over the edge.
@@ -198,19 +212,22 @@ fn walk_on_ground(state: PlayerState, solids: &impl Solids) -> PlayerState {
                 ..state
             });
     }
-    let moved = next.feet - state.feet;
-    stop_at_walls(&mut next, moved);
     next
 }
 
-/// Goes down with the ground if it's at most a step lower; otherwise the player starts to fall.
+/// Goes down with the ground if it's at most a step lower and not too steep. Otherwise the player
+/// starts to fall.
 fn follow_ground(mut state: PlayerState, solids: &impl Solids) -> PlayerState {
     // A little further, to tell ground exactly a step lower from none.
     let reach = -STEP_HEIGHT - VOXEL_METRES / 2.0;
     let down = state.body().sweep(solids, 1, reach);
-    state.grounded = down != reach;
+    let is_step = down < -VOXEL_METRES / 2.0;
+    state.grounded = down != reach && !(is_step && state.climbed < 0.0);
     if state.grounded {
         state.feet.y += down;
+        if is_step {
+            state.climbed = down;
+        }
     }
     state
 }
@@ -230,18 +247,28 @@ fn slide(state: &PlayerState, wanted: DVec3, solids: &impl Solids) -> DVec3 {
     moved
 }
 
-/// [`slide`], but climbs steps in the way.
-fn slide_or_step_up(state: &PlayerState, wanted: DVec3, solids: &impl Solids) -> DVec3 {
-    let flat = slide(state, wanted, solids);
+/// Moves the player along the ground. Climbs steps in the way, and loses the speed towards walls.
+fn slide_or_step_up(state: PlayerState, wanted: DVec3, solids: &impl Solids) -> PlayerState {
+    let flat = slide(&state, wanted, solids);
     if flat == wanted {
-        return flat;
+        return state.moved(flat);
     }
     let up = DVec3::Y * state.body().sweep(solids, 1, STEP_HEIGHT);
-    let over = up + slide(&state.moved(up), wanted, solids);
-    if over.with_y(0.0).length_squared() <= flat.length_squared() {
-        return flat;
+    let across = slide(&state.moved(up), wanted, solids);
+    if across.length_squared() <= flat.length_squared() {
+        let mut stopped = state.moved(flat);
+        stop_at_walls(&mut stopped, flat);
+        return stopped;
     }
-    over + DVec3::Y * state.moved(over).body().sweep(solids, 1, -up.y)
+    if state.climbed > 0.0 {
+        // Wait for the step, but keep the speed.
+        return state.moved(flat);
+    }
+    let mut next = state.moved(up + across);
+    next.feet.y += next.body().sweep(solids, 1, -up.y);
+    next.climbed = next.feet.y - state.feet.y;
+    stop_at_walls(&mut next, across);
+    next
 }
 
 /// Loses the speed towards anything that stopped the player.
