@@ -14,7 +14,8 @@ use nice_voxels_multiplayer::{
     client::{self, ConnectTo, EditRequest, LocalPose, SessionEnded, SimWorld},
     link::{LocalEnd, local_link},
     protocol::PlayerPose,
-    server::{self, EditLimits, ServerConfig, ServerWorld},
+    save::worlds::Worlds,
+    server::{self, EditLimits, ServerConfig, ServerThread, ServerWorld},
 };
 use nice_voxels_world::{
     CHUNK_VOLUME, ChunkSource, EditCommand, EditOp, EditShape, EditedWorld, Terrain, material,
@@ -109,11 +110,11 @@ pub fn edit(app: &mut App, command: EditCommand) {
 }
 
 pub fn look_from(app: &mut App, eye: Vec3) {
-    app.world_mut().resource_mut::<LocalPose>().0 = PlayerPose {
+    app.world_mut().resource_mut::<LocalPose>().0 = Some(PlayerPose {
         eye,
         yaw: 1.0,
         pitch: 0.5,
-    };
+    });
 }
 
 pub fn terrain() -> Terrain {
@@ -157,8 +158,9 @@ impl Random {
 }
 
 /// Makes `count` edits before anyone joins.
-pub fn prepare(server: &App, seed: u64, count: usize, spread: i32) {
-    let (world, terrain) = (server_world(server), terrain());
+pub fn prepare(server: &mut App, seed: u64, count: usize, spread: i32) {
+    let terrain = terrain();
+    let mut world = server.world_mut().resource_mut::<ServerWorld>();
     let mut random = Random(seed);
     for _ in 0..count {
         world.apply(&random.command(&terrain, spread));
@@ -203,5 +205,27 @@ impl SlowLink {
                 }
             }
         }
+    }
+}
+
+/// Starts a server on its own thread, and waits until it's ready.
+pub fn start_thread(config: ServerConfig, local: LocalEnd) -> ServerThread {
+    let mut thread = ServerThread::start(config, local).unwrap();
+    let started = Instant::now();
+    while thread.check_started().is_none_or(|result| result.is_err()) {
+        assert!(started.elapsed() < Duration::from_secs(30), "never started");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    thread
+}
+
+/// Makes a world in `temp`, and the configuration of a server that saves to it.
+pub fn saved_config(temp: &std::path::Path) -> ServerConfig {
+    let folder = Worlds::new(temp).create("Test", SEED, RELIEF).unwrap();
+    ServerConfig {
+        saved_world: Some(folder),
+        // Those of the saved world count.
+        seed: SEED + 1,
+        ..config()
     }
 }

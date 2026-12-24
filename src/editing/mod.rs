@@ -221,7 +221,7 @@ mod tests {
     use nice_voxels_world::Terrain;
 
     use super::*;
-    use crate::session::{self, Play};
+    use crate::session::{self, Play, WorldChoice};
 
     /// A world played alone, and the editing systems that don't need a window.
     fn app() -> App {
@@ -238,8 +238,12 @@ mod tests {
                     .in_set(AppSystems::RecordInput)
                     .run_if(resource_exists::<SimWorld>),
             );
-        session::play(app.world_mut(), Play::Alone);
+        session::play(app.world_mut(), Play::Alone(WorldChoice::Unsaved));
         session::update_until(&mut app, |app| app.world().contains_resource::<SimWorld>());
+        // Only there does the server hear where the player is.
+        app.world_mut()
+            .resource_mut::<NextState<Screen>>()
+            .set(Screen::Gameplay);
         app
     }
 

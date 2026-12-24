@@ -5,7 +5,7 @@ description: "One server owns the world and checks every change, and single-play
 tags: [multiplayer, networking, architecture]
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-24T02:06:32Z"
+  at: "2026-12-24T15:53:27Z"
 ---
 
 # Design
@@ -29,7 +29,7 @@ In-game editing (2026-12-21) followed this design before there was a network, wh
 * **One function changes the world.** `EditedWorld::apply` in the `nice-voxels-world` crate. The server runs it for every client, and each client applies the commands the server sends back with the same function, to its own copy.
 * **Checks are split.** `EditCommand::validate` checks what doesn't depend on the player, such as the material. Reach needs the player's position, so the client checks it while aiming and the server checks it again.
 * **Only edits are stored.** `EditedWorld` keeps the chunks edits have touched, on top of terrain generated from the seed.
-* **Coarse levels depend only on the full-detail voxels,** not on the order of the commands that made them; tests check both this and that replaying commands gives identical chunks. So a joining client or a saved game needs only the edited full-detail chunks (or the commands); the stored coarse chunks are a cache, which `EditedWorld::from_diffs` rebuilds from them and the seed.
+* **Coarse levels depend only on the full-detail voxels,** not on the order of the commands that made them; tests check both this and that replaying commands gives identical chunks. So a joining client or a saved game needs only the edited full-detail chunks (or the commands); the stored coarse chunks are a cache, which `EditedWorld::from_diffs` rebuilds from them and the seed. [Saving](/tech/saving.md) uses both: a save holds the chunks, and its journal the commands since.
 * **Edits show one frame after they are applied** in single-player, because meshes are rebuilt at once and swapped in the next frame. With a local server the client still shows its own edits at once, so this hasn't changed.
 
 # Not worked out yet

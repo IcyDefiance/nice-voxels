@@ -3,9 +3,10 @@
 use std::{
     collections::VecDeque,
     net::{IpAddr, Ipv4Addr, SocketAddr},
+    path::{Path, PathBuf},
     sync::{
-        Arc,
-        mpsc::{self, RecvTimeoutError},
+        Arc, Mutex,
+        mpsc::{self, Receiver, RecvTimeoutError, TryRecvError},
     },
     thread::JoinHandle,
     time::Duration,
@@ -18,13 +19,18 @@ use bevy::{
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
 };
 use bevy_replicon::{prelude::*, shared::protocol::ProtocolHash};
-use nice_voxels_world::{Chunk, ChunkDiff, ChunkPos, EditedWorld, Terrain};
+use nice_voxels_world::{Chunk, ChunkDiff, ChunkPos, EditCommand, EditedWorld, Terrain};
 
 use crate::{
-    link::{self, LocalEnd},
+    link::{self, LocalClient, LocalEnd},
     protocol::{
         self, DEFAULT_PORT, EditMessage, Goodbye, Hello, JoinProgress, Player, PlayerId,
         PlayerPose, PoseMessage, VOXEL_SIZE, WorldMessage,
+    },
+    save::{
+        SaveError, backups,
+        files::Loaded,
+        saver::{Problem, Saver},
     },
 };
 
@@ -44,10 +50,15 @@ const TASKS_PER_JOIN: usize = 32;
 const BATCH_BYTES: usize = 256 * 1024;
 /// How much a joining client may be sent before it confirms having received any.
 const JOIN_WINDOW_BYTES: usize = 4 * 1024 * 1024;
+/// Time between saving where the world's owner is, if they moved.
+const OWNER_INTERVAL: Duration = Duration::from_secs(60);
 
 /// What world to run, and who may join.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct ServerConfig {
+    /// The folder of the saved world to play in. `None` starts a new world that's never saved.
+    pub saved_world: Option<PathBuf>,
+    /// Only for a world that's not saved. A saved one has its own seed and relief.
     pub seed: u64,
     /// Metres between the lowest and highest possible ground.
     pub relief: f32,
@@ -60,6 +71,7 @@ pub struct ServerConfig {
 impl Default for ServerConfig {
     fn default() -> Self {
         Self {
+            saved_world: None,
             seed: 1,
             relief: 300.0,
             max_players: 16,
@@ -116,11 +128,12 @@ impl EditLimits {
 
 /// Builds the server, ready to update. `local` connects clients in the same process.
 ///
-/// Fails if it can't listen, for example because the port is taken.
+/// Fails if it can't load the world, or can't listen, for example because the port is taken.
 pub fn build(
     config: &ServerConfig,
     local: impl IntoIterator<Item = LocalEnd>,
 ) -> Result<App, String> {
+    let server_world = ServerWorld::open(config)?;
     let mut app = App::new();
     app.add_plugins((
         MinimalPlugins,
@@ -135,28 +148,24 @@ pub fn build(
         link::server_plugin,
     ));
     protocol::register(&mut app);
-    app.insert_resource(ServerWorld {
-        world: Arc::new(EditedWorld::new(Terrain::new(config.seed, config.relief))),
-        seed: config.seed,
-        relief: config.relief,
-        next_edit: 0,
-    })
-    .insert_resource(config.edit_limits)
-    .insert_resource(PlayerLimit(config.max_players))
-    .init_resource::<NextPlayerId>()
-    .add_observer(greet)
-    .add_observer(remove_player)
-    .add_systems(
-        Update,
-        (
-            accept_hellos,
-            move_players,
-            apply_edits,
-            send_joins,
-            drop_silent_clients,
-        )
-            .chain(),
-    );
+    app.insert_resource(server_world)
+        .insert_resource(config.edit_limits)
+        .insert_resource(PlayerLimit(config.max_players))
+        .init_resource::<NextPlayerId>()
+        .add_observer(greet)
+        .add_observer(remove_player)
+        .add_systems(
+            Update,
+            (
+                accept_hellos,
+                move_players,
+                save_owner,
+                apply_edits,
+                send_joins,
+                drop_silent_clients,
+            )
+                .chain(),
+        );
     app.finish();
     app.cleanup();
 
@@ -176,8 +185,9 @@ pub fn build(
     Ok(app)
 }
 
-/// Tells everyone the server is closing, and disconnects them.
-pub fn shut_down(mut app: App) {
+/// Tells everyone the server is closing, saves the world and disconnects them. Fails if the last
+/// edits couldn't be saved.
+pub fn shut_down(mut app: App) -> Result<(), String> {
     let world = app.world_mut();
     let clients: Vec<Entity> = world
         .query_filtered::<Entity, With<ConnectedClient>>()
@@ -190,18 +200,25 @@ pub fn shut_down(mut app: App) {
         });
     }
     app.update();
+    // After the last edits that anyone was told of.
+    let saved = app
+        .world_mut()
+        .resource_mut::<ServerWorld>()
+        .finish_saving();
     if !clients.is_empty() && app.world().contains_resource::<ListenAddress>() {
         // Dropping the app stops the network at once, so give the goodbyes time to leave.
         std::thread::sleep(Duration::from_millis(100));
         link::stop_listening(app.world_mut());
         std::thread::sleep(Duration::from_millis(50));
     }
+    saved
 }
 
 /// Updates the server at a steady rate until `stop` returns true or the app is told to exit.
 ///
-/// `stop` gets the time left until the next update, and has to wait that long.
-pub fn run(mut app: App, mut stop: impl FnMut(Duration) -> bool) {
+/// `stop` gets the time left until the next update, and has to wait that long. The result is that of
+/// [`shut_down`].
+pub fn run(mut app: App, mut stop: impl FnMut(Duration) -> bool) -> Result<(), String> {
     let mut next = Instant::now();
     loop {
         app.update();
@@ -213,21 +230,35 @@ pub fn run(mut app: App, mut stop: impl FnMut(Duration) -> bool) {
             break;
         }
     }
-    shut_down(app);
+    shut_down(app)
 }
 
-/// A server on its own thread. Dropping it stops the server and waits for it to finish.
+/// A server on its own thread. Dropping it stops the server, which saves its world, and waits for
+/// that.
 pub struct ServerThread {
     stop: Option<mpsc::Sender<()>>,
-    thread: Option<JoinHandle<()>>,
+    thread: Option<JoinHandle<Result<(), String>>>,
+    /// Gets a message once the server is ready, or failed to start.
+    starting: Mutex<Receiver<Result<Started, String>>>,
+    started: Option<Started>,
+}
+
+/// What's known once a server is ready.
+#[derive(Default)]
+struct Started {
     address: Option<SocketAddr>,
+    notice: Option<String>,
+    problem: Problem,
 }
 
 impl ServerThread {
-    /// Starts a server and returns once it's ready. `local` connects this process's player.
+    /// Starts a server. Loading a large world takes a while, so [`check_started`] says when it's
+    /// ready. `local` connects this process's player.
+    ///
+    /// [`check_started`]: Self::check_started
     pub fn start(config: ServerConfig, local: LocalEnd) -> Result<Self, String> {
         let (stop, stopped) = mpsc::channel::<()>();
-        let (ready, is_ready) = mpsc::channel();
+        let (ready, starting) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("server".into())
             .spawn(move || {
@@ -236,38 +267,80 @@ impl ServerThread {
                     Ok(app) => app,
                     Err(error) => {
                         let _ = ready.send(Err(error));
-                        return;
+                        return Ok(());
                     }
                 };
-                let _ = ready.send(Ok(address(&app)));
+                let server = app.world().resource::<ServerWorld>();
+                let _ = ready.send(Ok(Started {
+                    address: address(&app),
+                    notice: server.notice.clone(),
+                    problem: server
+                        .saver
+                        .as_ref()
+                        .map(Saver::problem)
+                        .unwrap_or_default(),
+                }));
                 run(app, |wait| {
                     !matches!(stopped.recv_timeout(wait), Err(RecvTimeoutError::Timeout))
-                });
+                })
             })
             .map_err(|e| e.to_string())?;
-        let address = is_ready
-            .recv()
-            .map_err(|_| "the server stopped while starting".to_string())??;
         Ok(Self {
             stop: Some(stop),
             thread: Some(thread),
-            address,
+            starting: Mutex::new(starting),
+            started: None,
         })
     }
 
-    /// Where it listens, if it's open to the network.
+    /// Whether the server is ready, or why it couldn't start. `None` if it's still starting.
+    pub fn check_started(&mut self) -> Option<Result<(), String>> {
+        if self.started.is_some() {
+            return Some(Ok(()));
+        }
+        let starting = self.starting.get_mut().unwrap_or_else(|e| e.into_inner());
+        let result = match starting.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return None,
+            Err(TryRecvError::Disconnected) => Err("the server crashed while starting".into()),
+        };
+        Some(result.map(|started| self.started = Some(started)))
+    }
+
+    /// Where it listens, if it's ready and open to the network.
     pub fn address(&self) -> Option<SocketAddr> {
-        self.address
+        self.started.as_ref()?.address
+    }
+
+    /// Something about the world's files that the player should know.
+    pub fn notice(&self) -> Option<String> {
+        self.started.as_ref()?.notice.clone()
+    }
+
+    /// Why saving doesn't work at the moment, if it doesn't.
+    pub fn save_problem(&self) -> Option<String> {
+        self.started.as_ref()?.problem.get()
+    }
+
+    /// Stops the server and waits for it to save. Fails if the last edits couldn't be saved.
+    pub fn stop(mut self) -> Result<(), String> {
+        self.join()
+    }
+
+    fn join(&mut self) -> Result<(), String> {
+        self.stop = None;
+        match self.thread.take().map(JoinHandle::join) {
+            Some(Ok(result)) => result,
+            Some(Err(_)) => Err("the server had crashed".into()),
+            None => Ok(()),
+        }
     }
 }
 
 impl Drop for ServerThread {
     fn drop(&mut self) {
-        self.stop = None;
-        if let Some(thread) = self.thread.take()
-            && thread.join().is_err()
-        {
-            error!("The server had crashed");
+        if let Err(error) = self.join() {
+            error!("Stopping the server: {error}");
         }
     }
 }
@@ -280,14 +353,98 @@ pub fn address(app: &App) -> Option<SocketAddr> {
     app.world().get_resource::<ListenAddress>().map(|a| a.0)
 }
 
+/// Says why a world can't be loaded, and what the player could do about it.
+fn cant_load(folder: &Path, error: &SaveError) -> String {
+    let backups = folder.join(backups::FOLDER);
+    let hint = match error {
+        SaveError::NotASave | SaveError::Damaged(_) if backups.exists() => {
+            format!(" There are backups in {}.", backups.display())
+        }
+        _ => String::new(),
+    };
+    format!(
+        "The world in {} can't be loaded: {error}.{hint}",
+        folder.display()
+    )
+}
+
 /// The world everyone plays in.
 #[derive(Resource)]
 pub struct ServerWorld {
+    /// For reading. [`apply`](Self::apply) changes it, as only that saves the change.
     pub world: Arc<EditedWorld>,
     seed: u64,
     relief: f32,
     /// The number the next edit gets.
     next_edit: u64,
+    /// Where the player in this process is, or was when the world was last played.
+    owner: Option<PlayerPose>,
+    saved_owner: Option<PlayerPose>,
+    /// Missing if the world isn't saved.
+    saver: Option<Saver>,
+    /// Something about the world's files that the player should know.
+    notice: Option<String>,
+}
+
+impl ServerWorld {
+    /// Loads the world, or makes a new one if it isn't to be saved.
+    fn open(config: &ServerConfig) -> Result<Self, String> {
+        let (saver, loaded) = match &config.saved_world {
+            Some(folder) => {
+                let (saver, loaded) = Saver::open(folder).map_err(|e| cant_load(folder, &e))?;
+                (Some(saver), loaded)
+            }
+            None => {
+                let (seed, relief) = (config.seed, config.relief);
+                let loaded = Loaded {
+                    world: EditedWorld::new(Terrain::new(seed, relief)),
+                    seed,
+                    relief,
+                    owner: None,
+                    notice: None,
+                };
+                (None, loaded)
+            }
+        };
+        Ok(Self {
+            world: Arc::new(loaded.world),
+            seed: loaded.seed,
+            relief: loaded.relief,
+            next_edit: 0,
+            owner: loaded.owner,
+            saved_owner: loaded.owner,
+            saver,
+            notice: loaded.notice,
+        })
+    }
+
+    /// Applies an edit and saves it. Returns its number, or `None` if it changed nothing.
+    pub fn apply(&mut self, command: &EditCommand) -> Option<u64> {
+        if self.world.apply(command).is_empty() {
+            return None;
+        }
+        if let Some(saver) = &self.saver {
+            saver.edit(*command);
+        }
+        self.next_edit += 1;
+        Some(self.next_edit - 1)
+    }
+
+    fn save_owner(&mut self) {
+        if let Some(owner) = self.owner
+            && let Some(saver) = &self.saver
+            && self.saved_owner != self.owner
+        {
+            saver.owner(owner);
+            self.saved_owner = self.owner;
+        }
+    }
+
+    /// Saves everything that isn't yet, and lets go of the files.
+    fn finish_saving(&mut self) -> Result<(), String> {
+        self.save_owner();
+        self.saver.take().map_or(Ok(()), Saver::finish)
+    }
 }
 
 #[derive(Resource)]
@@ -351,7 +508,7 @@ fn remove_player(
 fn accept_hellos(
     mut commands: Commands,
     mut hellos: MessageReader<FromClient<Hello>>,
-    clients: Query<Has<Joined>, With<ConnectedClient>>,
+    clients: Query<(Has<Joined>, Has<LocalClient>), With<ConnectedClient>>,
     joined: Query<(), With<Joined>>,
     protocol: Res<ProtocolHash>,
     limit: Res<PlayerLimit>,
@@ -367,7 +524,10 @@ fn accept_hellos(
         let Some(client) = hello.client_id.entity() else {
             continue;
         };
-        if clients.get(client) != Ok(false) || handled.contains(&client) {
+        let Ok((false, is_local)) = clients.get(client) else {
+            continue;
+        };
+        if handled.contains(&client) {
             continue;
         }
         handled.push(client);
@@ -403,6 +563,7 @@ fn accept_hellos(
                 player: id,
                 seed: server.seed,
                 relief: server.relief,
+                start: if is_local { server.owner } else { None },
                 chunks: snapshot.len() as u32,
                 next_edit: server.next_edit,
             },
@@ -497,22 +658,35 @@ fn batches(world: &EditedWorld, chunks: &[(ChunkPos, Arc<Chunk>)]) -> Vec<Batch>
 
 fn move_players(
     mut messages: MessageReader<FromClient<PoseMessage>>,
-    clients: Query<&Joined>,
+    clients: Query<(&Joined, Has<LocalClient>)>,
     mut poses: Query<&mut PlayerPose>,
+    mut server: ResMut<ServerWorld>,
 ) {
     for message in messages.read() {
         let pose = message.message.0;
         if pose.is_valid()
             && let Some(client) = message.client_id.entity()
-            && let Ok(joined) = clients.get(client)
+            && let Ok((joined, is_local)) = clients.get(client)
             && let Ok(mut current) = poses.get_mut(joined.player)
         {
+            if is_local {
+                server.owner = Some(pose);
+            }
             current.set_if_neq(pose);
         }
     }
 }
 
-/// The one place the world changes.
+/// Saves where the owner is now and then. Stopping the server also does.
+fn save_owner(mut server: ResMut<ServerWorld>, mut next: Local<Option<Instant>>) {
+    let now = Instant::now();
+    if next.is_none_or(|next| now >= next) {
+        *next = Some(now + OWNER_INTERVAL);
+        server.save_owner();
+    }
+}
+
+/// The one place players change the world.
 fn apply_edits(
     mut requests: MessageReader<FromClient<EditMessage>>,
     mut server: ResMut<ServerWorld>,
@@ -533,15 +707,18 @@ fn apply_edits(
         let allowed = joined.may_edit(&limits)
             && command.validate().is_ok()
             && (!limits.reach || command.shape.within_reach(eye / VOXEL_SIZE));
-        if !allowed || server.world.apply(&command).is_empty() {
+        let number = if allowed {
+            server.apply(&command)
+        } else {
+            None
+        };
+        let Some(number) = number else {
             messages.write(ToClients {
                 targets: SendTargets::Single(request.client_id),
                 message: WorldMessage::EditRefused { id },
             });
             continue;
-        }
-        let number = server.next_edit;
-        server.next_edit += 1;
+        };
         for (client, _) in &clients {
             messages.write(ToClients {
                 targets: SendTargets::Single(client.into()),

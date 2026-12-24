@@ -64,12 +64,25 @@ fn set_up_camera(
     world: Res<WorldSettings>,
 ) {
     let sky = Color::srgb_u8(150, 190, 230);
-    let ground = Terrain::new(world.seed, world.relief).height(0, 0) as f32 * VOXEL_SIZE;
+    let place = match world.start {
+        Some(start) => Transform::from_translation(start.eye).with_rotation(Quat::from_euler(
+            EulerRot::YXZ,
+            start.yaw,
+            start.pitch,
+            0.0,
+        )),
+        None => {
+            let ground = Terrain::new(world.seed, world.relief).height(0, 0) as f32 * VOXEL_SIZE;
+            Transform::from_xyz(0.0, ground + START_HEIGHT, 0.0)
+                .looking_to(Vec3::new(1.0, -0.15, 1.0), Vec3::Y)
+        }
+    };
     let (entity, camera) = &mut *camera;
     camera.clear_color = ClearColorConfig::Custom(sky);
     commands.entity(*entity).insert((
-        Transform::from_xyz(0.0, ground + START_HEIGHT, 0.0)
-            .looking_to(Vec3::new(1.0, -0.15, 1.0), Vec3::Y),
+        place,
+        // Usually updated later in the frame, but the server is told where the player is before.
+        GlobalTransform::from(place),
         Projection::Perspective(PerspectiveProjection {
             fov: 60_f32.to_radians(),
             // Only used to cull chunks; the depth buffer has no far limit.

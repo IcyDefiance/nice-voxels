@@ -425,6 +425,7 @@ fn nonsense_from_a_server_does_no_harm() {
         player: PlayerId(0),
         seed: 1,
         relief: 30.0,
+        start: None,
         chunks: 1,
         next_edit: 0,
     };
@@ -435,8 +436,8 @@ fn nonsense_from_a_server_does_no_harm() {
         command: place(IVec3::ZERO),
     };
     let world = {
-        let server = server::build(&closed_config(), []).unwrap();
-        prepare(&server, 1, 5, 10);
+        let mut server = server::build(&closed_config(), []).unwrap();
+        prepare(&mut server, 1, 5, 10);
         server_world(&server)
     };
     let (node, chunk) = &world.edited_full_detail()[0];
@@ -467,6 +468,7 @@ fn nonsense_from_a_server_does_no_harm() {
         player: PlayerId(0),
         seed: 1,
         relief,
+        start: None,
         chunks,
         next_edit: 1,
     };

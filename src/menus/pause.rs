@@ -13,6 +13,11 @@ pub(super) fn plugin(app: &mut App) {
 }
 
 fn spawn_pause_menu(mut commands: Commands, server: Option<Res<LocalServer>>) {
+    // Whether saving works is worth knowing before quitting.
+    let saving = server
+        .as_ref()
+        .and_then(|s| s.message())
+        .unwrap_or_default();
     let hosting = match server.and_then(|s| s.port()) {
         Some(port) => format!("Others can join on port {port} (UDP)"),
         None => String::new(),
@@ -25,6 +30,8 @@ fn spawn_pause_menu(mut commands: Commands, server: Option<Res<LocalServer>>) {
             @widget::header("Game paused")
             --
             @widget::label(hosting)
+            --
+            @widget::label(saving)
             --
             @widget::button("Continue", close_menu)
             --

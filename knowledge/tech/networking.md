@@ -6,7 +6,7 @@ tags: [multiplayer, networking, architecture, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/multiplayer
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-24T02:06:32Z"
+  at: "2026-12-24T15:53:27Z"
 ---
 
 # Overview
@@ -20,14 +20,16 @@ The `nice-voxels-multiplayer` crate (`crates/multiplayer`) holds the server and 
 | `server` | The server app, and `ServerThread` for running it inside the game. |
 | `client` | Joining, the client's copy of the world, and sending edits. |
 | `prediction` | Shows the player's own edits early and corrects them. |
+| `save` | Saves and loads worlds; see [saving](/tech/saving.md). |
+| `signals` | Stops properly when the system ends the program. |
 | `replication` | Checks replicon's own messages before a client reads them. |
 
 In the game, `session` starts the server if needed and connects; `players` draws the others.
 
 # Running it
 
-* The title screen has **Play**, **Host** (UDP port 24250) and **Join**.
-* `--host [port]` and `--join <address>` skip the menu, which helps when testing with two windows.
+* **Play** on the title screen lists the saved worlds, to play alone or host (UDP port 24250). **Join** asks for an address.
+* `--host [port]`, `--world <name>` and `--join <address>` skip the menu, which helps when testing with two windows. See [saving](/tech/saving.md#running-it) for the choice of world.
 * The server alone, which prints its options with `--help`:
 
   ```sh
@@ -37,7 +39,7 @@ In the game, `session` starts the server if needed and connects; `players` draws
 # Joining
 
 1. The client says hello with the protocol version, the fingerprint of the terrain generator (`TERRAIN_FINGERPRINT`) and a hash of replicon's protocol. If one differs, the server says which and disconnects, and the title screen shows it.
-2. The server sends the seed, the relief, and every edited full-detail chunk as the voxels that differ from the generated terrain (`ChunkDiff`). At most 4 MiB is on its way at once; the client confirms what it got.
+2. The server sends the seed, the relief, and every edited full-detail chunk as the voxels that differ from the generated terrain (`ChunkDiff`). The world's owner, in the server's own process, also gets their last position. At most 4 MiB is on its way at once; the client confirms what it got.
 3. Edits made meanwhile are sent straight away, on the same ordered channel. The client keeps them until the chunks are complete.
 4. The client rebuilds the coarse chunks on all threads, applies the kept edits, and starts playing.
 
@@ -84,7 +86,6 @@ cargo run --release -p nice-voxels-multiplayer --example measure
 
 # Known limits
 
-* **The world is lost when the server stops.** There is no saving yet.
 * **Clients can't tell which server they reached.** The connection is encrypted, but nothing proves the server's identity, and there are no accounts.
 * **Reach is checked against the position the client reports.** Players fly without collision, so their movement isn't checked either.
 * **A hostile player can use up the server's memory** by editing many places, up to the edit rate.
