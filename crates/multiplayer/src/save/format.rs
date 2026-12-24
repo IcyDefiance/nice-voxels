@@ -5,15 +5,19 @@
 //! Everything has a checksum.
 //!
 //! **Raise [`VERSION`] when anything here changes,** including the types it holds, such as
-//! `ChunkDiff` and `EditCommand`, and what applying an edit does. A test loads a stored file to
-//! notice. Files with another version are refused, so an older game never drops what it doesn't
+//! `ChunkDiff` and `EditCommand`, and what applying an edit does. A test notices
+//! when the layout does. Files with another version are refused, so an older game never drops what it doesn't
 //! know.
 
+use crc::{CRC_32_ISO_HDLC, Crc, Table};
 use nice_voxels_world::{ChunkDiff, ChunkDiffs, ChunkPos, EditCommand, TERRAIN_FINGERPRINT};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use super::SaveError;
 use crate::protocol::{MAX_RELIEF, PlayerPose};
+
+/// The usual CRC-32, as in zip files.
+pub(super) static CRC: Crc<u32, Table<16>> = Crc::<u32, Table<16>>::new(&CRC_32_ISO_HDLC);
 
 /// The version of the file format.
 pub const VERSION: u32 = 1;
@@ -117,7 +121,7 @@ fn check_start(bytes: &[u8], marker: [u8; 8]) -> Result<(), SaveError> {
 // ---- Saves ----
 
 fn section_checksum(tag: [u8; 4], contents: &[u8]) -> u32 {
-    let mut hasher = crc32fast::Hasher::new();
+    let mut hasher = CRC.digest();
     hasher.update(&tag);
     hasher.update(&(contents.len() as u64).to_le_bytes());
     hasher.update(contents);
@@ -212,7 +216,7 @@ fn check_owner(owner: Option<PlayerPose>) -> Result<(), SaveError> {
 pub fn start_journal(number: u64) -> Vec<u8> {
     let mut out = start(JOURNAL_MARKER);
     out.extend(number.to_le_bytes());
-    out.extend(crc32fast::hash(&number.to_le_bytes()).to_le_bytes());
+    out.extend(CRC.checksum(&number.to_le_bytes()).to_le_bytes());
     out
 }
 
@@ -220,8 +224,8 @@ pub fn write_batch(batch: &Batch) -> Vec<u8> {
     let contents = to_bytes(batch);
     let length = u32::try_from(contents.len()).expect("a batch is far smaller than 4 GiB");
     let mut out = length.to_le_bytes().to_vec();
-    out.extend(crc32fast::hash(&length.to_le_bytes()).to_le_bytes());
-    out.extend(crc32fast::hash(&contents).to_le_bytes());
+    out.extend(CRC.checksum(&length.to_le_bytes()).to_le_bytes());
+    out.extend(CRC.checksum(&contents).to_le_bytes());
     out.extend(contents);
     out
 }
@@ -229,12 +233,12 @@ pub fn write_batch(batch: &Batch) -> Vec<u8> {
 /// The contents of the batch at the start of `bytes`, if it's complete.
 fn complete_batch(bytes: &[u8]) -> Option<&[u8]> {
     let length = bytes.get(..4)?;
-    if u32_at(bytes, 4)? != crc32fast::hash(length) {
+    if u32_at(bytes, 4)? != CRC.checksum(length) {
         return None;
     }
     let end = BATCH_START.checked_add(u32_at(bytes, 0)? as usize)?;
     let contents = bytes.get(BATCH_START..end)?;
-    (u32_at(bytes, 8)? == crc32fast::hash(contents)).then_some(contents)
+    (u32_at(bytes, 8)? == CRC.checksum(contents)).then_some(contents)
 }
 
 /// Reads a journal. Each batch reaches the disk before the next is written, so only the last can
@@ -242,7 +246,7 @@ fn complete_batch(bytes: &[u8]) -> Option<&[u8]> {
 pub fn read_journal(bytes: &[u8]) -> Result<JournalContents, SaveError> {
     check_start(bytes, JOURNAL_MARKER)?;
     let number = u64_at(bytes, START).ok_or_else(|| damaged("the journal is cut short"))?;
-    if u32_at(bytes, START + 8) != Some(crc32fast::hash(&number.to_le_bytes())) {
+    if u32_at(bytes, START + 8) != Some(CRC.checksum(&number.to_le_bytes())) {
         return Err(damaged("the start of the journal has changed"));
     }
     let mut journal = JournalContents {
@@ -324,7 +328,7 @@ pub(super) mod tests {
         // Changes with the terrain, not the layout.
         save.header.generator = 0;
         let journal = [start_journal(4), write_batch(&batch(0..20))].concat();
-        let sums = [write_save(&save), journal].map(|bytes| crc32fast::hash(&bytes));
+        let sums = [write_save(&save), journal].map(|bytes| CRC.checksum(&bytes));
         assert_eq!((VERSION, sums), (1, [4_240_272_070, 1_614_458_628]));
     }
 

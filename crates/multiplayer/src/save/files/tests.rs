@@ -289,8 +289,7 @@ fn a_world_opens_only_once() {
 
 /// Damages the files at random, half of the time with the checksums made right again. The result
 /// has to be an error that leaves the files alone, or a world.
-#[test]
-fn damaged_files_never_panic_or_get_overwritten() {
+fn check_damaged_files(seed: u64) {
     let (_temp, folder) = create();
     let (mut files, _) = open(&folder).unwrap();
     write(&mut files, &edits(7, 40, 40));
@@ -300,13 +299,13 @@ fn damaged_files_never_panic_or_get_overwritten() {
     drop(files);
     fs::remove_dir_all(folder.join(backups::FOLDER)).unwrap();
     let original = contents(&folder);
-    let mut state = 1_u64;
+    let mut state = seed;
     let mut random = |n: usize| {
         state = state.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(1);
         (state >> 33) as usize % n
     };
     let (mut errors, mut worlds) = (0, 0);
-    for round in 0..3000 {
+    for round in 0..1000 {
         let (path, bytes) = &original[random(2)];
         let mut bytes = bytes.clone();
         for _ in 0..=random(4) {
@@ -339,9 +338,26 @@ fn damaged_files_never_panic_or_get_overwritten() {
     }
     // Both kinds have to come up for this to test anything.
     assert!(
-        errors > 1000 && worlds > 50,
+        errors > 300 && worlds > 15,
         "{errors} errors, {worlds} worlds"
     );
+}
+
+// Several tests, so they run at the same time.
+
+#[test]
+fn damaged_files_never_panic_or_get_overwritten_1() {
+    check_damaged_files(1);
+}
+
+#[test]
+fn damaged_files_never_panic_or_get_overwritten_2() {
+    check_damaged_files(2);
+}
+
+#[test]
+fn damaged_files_never_panic_or_get_overwritten_3() {
+    check_damaged_files(3);
 }
 
 /// Makes the checksums match the contents again, as far as the lengths still make sense.
@@ -357,12 +373,12 @@ fn fix_checksums(bytes: &mut [u8]) {
             if end > bytes.len() {
                 return;
             }
-            let sum = crc32fast::hash(&[&bytes[at..at + 12], &bytes[at + 16..end]].concat());
+            let sum = format::CRC.checksum(&[&bytes[at..at + 12], &bytes[at + 16..end]].concat());
             set(bytes, at + 12, sum);
             at = end;
         }
     } else if bytes.len() >= format::JOURNAL_START {
-        set(bytes, 20, crc32fast::hash(&bytes[12..20]));
+        set(bytes, 20, format::CRC.checksum(&bytes[12..20]));
         at = format::JOURNAL_START;
         while bytes.len() >= at + 12 {
             let length = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
@@ -370,8 +386,8 @@ fn fix_checksums(bytes: &mut [u8]) {
             if end > bytes.len() {
                 return;
             }
-            set(bytes, at + 4, crc32fast::hash(&bytes[at..at + 4]));
-            set(bytes, at + 8, crc32fast::hash(&bytes[at + 12..end]));
+            set(bytes, at + 4, format::CRC.checksum(&bytes[at..at + 4]));
+            set(bytes, at + 8, format::CRC.checksum(&bytes[at + 12..end]));
             at = end;
         }
     }

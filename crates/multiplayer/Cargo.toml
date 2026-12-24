@@ -20,7 +20,8 @@ serde = { version = "1", features = ["derive"] }
 # Finds the user's data folder, where worlds are saved.
 dirs = "7"
 jiff = "1"
-crc32fast = "1.5"
+# In plain Rust: the faster `crc32fast` crashes when built with Cranelift, as CI does for tests.
+crc = "3"
 
 # For saving when the system ends the program.
 [target.'cfg(unix)'.dependencies]
