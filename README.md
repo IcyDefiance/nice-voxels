@@ -12,6 +12,12 @@ bevy run            # native dev build
 bevy run --release  # native release build
 ```
 
+The title screen can host a game or join one by address. To run a server without the game:
+
+```sh
+cargo run --release -p nice-voxels-multiplayer --bin nice-voxels-server
+```
+
 ## Knowledge
 
 Design intent, decisions and technical notes live in [`knowledge/`](knowledge/index.md), an
