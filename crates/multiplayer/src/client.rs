@@ -1,7 +1,7 @@
 //! The client's side: connecting, joining, and keeping a copy of the world in step with the
 //! server's.
 //!
-//! [`connect`] !start.is_valid()s it. Once the client has joined, [`SimWorld`] exists, [`EditRequest`]s change
+//! [`connect`] starts it. Once the client has joined, [`SimWorld`] exists, [`EditRequest`]s change
 //! the world, and [`WorldChanged`] says what changed. [`SessionEnded`] says when it's over.
 
 use std::{
@@ -159,6 +159,7 @@ struct Session {
     /// The number of the next edit the server should send.
     next_edit: u64,
     player: PlayerId,
+    /// The world's. Empty until the server has sent them.
     materials: Arc<WorldMaterials>,
     registry: Arc<Registry>,
 }
@@ -197,16 +198,14 @@ pub fn connect(world: &mut World, to: ConnectTo) {
             Stage::Resolving(IoTaskPool::get().spawn(async move { resolve(&address) }))
         }
     };
-    // The server has the same mods, so its world has the same numbers.
     let registry = world.resource::<Registered>().0.clone();
-    let materials = Arc::new(WorldMaterials::new(registry.materials()));
     world.insert_resource(Session {
         stage,
         heard: Instant::now(),
         goodbye: None,
         next_edit: 0,
         player: PlayerId(0),
-        materials,
+        materials: default(),
         registry,
     });
 }
@@ -338,18 +337,24 @@ impl Session {
                     player,
                     seed,
                     relief,
+                    materials,
                     start,
                     flying,
                     chunks,
                     next_edit,
                 },
             ) => {
-                if !(0.0..=MAX_RELIEF).contains(&relief)
-                    || chunks > MAX_JOIN_CHUNKS
-                    || !start.is_valid()
-                {
+                let generator = self.registry.default_generator();
+                let materials = WorldMaterials::from_ids(self.registry.materials(), &materials)
+                    .filter(|materials| generator.can_build(materials));
+                let Some(materials) = materials.filter(|_| {
+                    (0.0..=MAX_RELIEF).contains(&relief)
+                        && chunks <= MAX_JOIN_CHUNKS
+                        && start.is_valid()
+                }) else {
                     return Err("the server's world isn't valid");
-                }
+                };
+                self.materials = Arc::new(materials);
                 self.player = player;
                 self.next_edit = next_edit;
                 self.stage = Stage::Joining(Join {

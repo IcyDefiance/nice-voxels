@@ -75,6 +75,10 @@ pub fn address(server: &App) -> String {
 }
 
 pub fn client_app() -> App {
+    client_app_with(mods)
+}
+
+pub fn client_app_with(mods: fn(&mut App)) -> App {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, StatesPlugin, client::plugin, mods));
     app.init_resource::<FlyTo>()

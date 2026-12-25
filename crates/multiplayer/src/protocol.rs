@@ -12,7 +12,7 @@ use nice_voxels_world::{
 use serde::{Deserialize, Serialize};
 
 /// Change this when messages or their meaning change, so that old clients are refused.
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 /// The port a server listens on unless told otherwise.
 pub const DEFAULT_PORT: u16 = 24_250;
 /// The width of a voxel in metres. Positions of players are in metres, and of voxels in voxels.
@@ -195,6 +195,8 @@ pub enum WorldMessage {
         player: PlayerId,
         seed: u64,
         relief: f32,
+        /// The ids of the world's materials. The first has number 1.
+        materials: Vec<String>,
         /// Where the player starts.
         start: PlayerPose,
         /// Whether players may fly.

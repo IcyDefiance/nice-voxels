@@ -131,6 +131,21 @@ pub struct JournalContents {
     pub complete: usize,
 }
 
+impl JournalContents {
+    /// Checks the edits against the materials of the world they belong to. They may have any of
+    /// them, not only those that players can place now.
+    pub fn check_edits(&self, materials: &WorldMaterials) -> Result<(), SaveError> {
+        match self
+            .edits
+            .iter()
+            .all(|edit| edit.validate(materials).is_ok())
+        {
+            true => Ok(()),
+            false => Err(damaged("the journal has an impossible edit")),
+        }
+    }
+}
+
 fn damaged(what: impl Into<String>) -> SaveError {
     SaveError::Damaged(what.into())
 }
@@ -323,11 +338,8 @@ fn complete_batch(bytes: &[u8]) -> Option<&[u8]> {
 /// Each batch reaches the disk before the next is written, so only the last can
 /// be incomplete, after a crash. Anything wrong before a good batch is damage.
 ///
-/// Edits may hold any of the world's materials, not only those that players can place now.
-pub fn read_journal(
-    bytes: &[u8],
-    materials: &WorldMaterials,
-) -> Result<JournalContents, SaveError> {
+/// Doesn't check the edits; see [`JournalContents::check_edits`].
+pub fn read_journal(bytes: &[u8]) -> Result<JournalContents, SaveError> {
     check_start(bytes, JOURNAL_MARKER)?;
     let number = u64_at(bytes, START).ok_or_else(|| damaged("the journal is cut short"))?;
     if u32_at(bytes, START + 8) != Some(CRC.checksum(&number.to_le_bytes())) {
@@ -341,13 +353,6 @@ pub fn read_journal(
     };
     while let Some(contents) = complete_batch(&bytes[journal.complete..]) {
         let batch: Batch = from_bytes(contents)?;
-        if batch
-            .edits
-            .iter()
-            .any(|edit| edit.validate(materials).is_err())
-        {
-            return Err(damaged("the journal has an impossible edit"));
-        }
         check_owner(batch.owner)?;
         journal.edits.extend(batch.edits);
         journal.owner = batch.owner.or(journal.owner);
@@ -551,11 +556,11 @@ pub(super) mod tests {
                 if left[..next] == bytes[..next] {
                     continue;
                 }
-                let read = read_journal(&left, &materials()).unwrap();
+                let read = read_journal(&left).unwrap();
                 assert_eq!(read.edits.len(), counts[whole], "cut at {cut}");
                 assert_eq!(read.complete, ends[whole]);
             }
-            let read = read_journal(&bytes[..cut], &materials()).unwrap();
+            let read = read_journal(&bytes[..cut]).unwrap();
             assert_eq!(
                 read.edits,
                 (0..counts[whole])
@@ -563,11 +568,8 @@ pub(super) mod tests {
                     .collect::<Vec<_>>()
             );
         }
-        assert_eq!(
-            read_journal(&bytes, &materials()).unwrap().owner,
-            Some(pose(10.0))
-        );
-        assert!((0..ends[0]).all(|cut| read_journal(&bytes[..cut], &materials()).is_err()));
+        assert_eq!(read_journal(&bytes).unwrap().owner, Some(pose(10.0)));
+        assert!((0..ends[0]).all(|cut| read_journal(&bytes[..cut]).is_err()));
     }
 
     #[test]
@@ -576,16 +578,13 @@ pub(super) mod tests {
         for i in 0..ends[2] {
             let mut changed = bytes.clone();
             changed[i] ^= 0x10;
-            assert!(read_journal(&changed, &materials()).is_err(), "byte {i}");
+            assert!(read_journal(&changed).is_err(), "byte {i}");
         }
         // The last batch can't be told from one that wasn't finished.
         for i in ends[2]..bytes.len() {
             let mut changed = bytes.clone();
             changed[i] ^= 0x10;
-            assert_eq!(
-                read_journal(&changed, &materials()).unwrap().edits.len(),
-                10
-            );
+            assert_eq!(read_journal(&changed).unwrap().edits.len(), 10);
         }
     }
 
@@ -601,7 +600,7 @@ pub(super) mod tests {
         };
         let bytes = [start_journal(1), write_batch(&batch)].concat();
         assert!(matches!(
-            read_journal(&bytes, &materials()),
+            read_journal(&bytes).unwrap().check_edits(&materials()),
             Err(SaveError::Damaged(_))
         ));
     }
@@ -615,11 +614,12 @@ pub(super) mod tests {
             registry.register(material).unwrap();
         }
         let bytes = [start_journal(1), write_batch(&batch(0..8))].concat();
-        let read = read_journal(&bytes, &WorldMaterials::new(&registry)).unwrap();
+        let read = read_journal(&bytes).unwrap();
         assert_eq!(read.edits.len(), 8);
+        read.check_edits(&WorldMaterials::new(&registry)).unwrap();
         let unknown = WorldMaterials::new(&MaterialRegistry::default());
         assert!(matches!(
-            read_journal(&bytes, &unknown),
+            read.check_edits(&unknown),
             Err(SaveError::Damaged(_))
         ));
     }

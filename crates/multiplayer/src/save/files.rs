@@ -12,8 +12,7 @@ use std::{
 use bevy::log::{info, warn};
 use jiff::{SignedDuration, Timestamp};
 use nice_voxels_world::{
-    ChunkSource, EditCommand, EditedWorld, MaterialListError, Registry, WorldMaterials,
-    all_threads, replay,
+    ChunkSource, EditCommand, EditedWorld, Registry, WorldMaterials, all_threads, replay,
 };
 
 use super::{
@@ -124,7 +123,9 @@ pub(super) fn rename(from: impl AsRef<Path>, to: &Path) -> std::io::Result<()> {
 
 /// Opens a world to play in, for a program with these plugins. Uses all of the computer's threads.
 ///
-/// A world from an older version of the game is converted, and the original goes into the backups.
+/// A world from an older version of the game is converted, and materials that plugins have added since
+/// are added to the world's. Either is saved before this returns, and the original goes into the
+/// backups. So a journal never holds a number that the save next to it doesn't explain.
 ///
 /// Changes nothing on the disk if it fails.
 pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), SaveError> {
@@ -137,24 +138,30 @@ pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), 
     let lock = lock(folder)?;
     let bytes = fs::read(&path).map_err(SaveError::io("Reading", &path))?;
     let mut save = format::read_save(&bytes, registry)?;
-    let materials = WorldMaterials::from_ids(registry.materials(), &save.materials);
-    let materials = Arc::new(materials.map_err(|error| match error {
-        MaterialListError::Impossible => SaveError::Damaged("impossible list of materials".into()),
-        MaterialListError::Unknown(id) => SaveError::UnknownMaterial(id),
-    })?);
+    let mut materials = WorldMaterials::from_ids(registry.materials(), &save.materials)
+        .ok_or_else(|| SaveError::Damaged("impossible list of materials".into()))?;
+    let added = materials.add_registered(registry.materials());
+    let added = added.map_err(|_| SaveError::TooManyMaterials)?;
+    save.materials = materials.ids();
+    let missing: Vec<_> = materials.missing(registry.materials()).collect();
+    if !missing.is_empty() {
+        warn!(
+            "Using placeholders for missing materials: {}",
+            missing.join(", ")
+        );
+    }
+    let materials = Arc::new(materials);
     let generator = registry.generator(&save.header.generator);
     let generator = generator.expect("reading the save checked it");
-    let listed = |id: &String| materials.number(id).is_some();
-    if !generator.materials().iter().all(listed) {
-        let missing = "a material of the terrain isn't listed";
-        return Err(SaveError::Damaged(missing.into()));
-    }
-    let journal = read_journal(folder, &materials)?;
+    let journal = read_journal(folder)?;
 
     let number = save.header.number;
     let continues = |found: &FoundJournal| found.contents.number == number;
     let edits = match &journal {
-        Some(found) if continues(found) => &found.contents.edits[..],
+        Some(found) if continues(found) => {
+            found.contents.check_edits(&materials)?;
+            &found.contents.edits[..]
+        }
         _ => &[],
     };
     let (seed, relief) = (save.header.seed, save.header.relief);
@@ -174,13 +181,23 @@ pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), 
 
     // Everything is fine, so files may change from here on.
     let old_version = format::version(&bytes).filter(|version| *version != format::VERSION);
-    if let Some(version) = old_version {
-        let kept = backups::keep_original(folder, &[SAVE, JOURNAL], version, Timestamp::now())?;
-        info!(
-            "Converting the world from save format {version} to {}. The original is in {}.",
-            format::VERSION,
-            kept.display()
-        );
+    let change = match old_version {
+        Some(version) => Some((
+            format!("format-{version}"),
+            format!(
+                "Converting the world from save format {version} to {}",
+                format::VERSION
+            ),
+        )),
+        None if added > 0 => Some((
+            "materials".into(),
+            format!("Adding {added} new materials to the world"),
+        )),
+        None => None,
+    };
+    if let Some((label, what)) = &change {
+        let kept = backups::keep_original(folder, &[SAVE, JOURNAL], label, Timestamp::now())?;
+        info!("{what}. The original is in {}.", kept.display());
     }
     let mut files = WorldFiles {
         folder: folder.into(),
@@ -210,7 +227,7 @@ pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), 
         // Everything in an older journal is in the save already.
         _ => {}
     }
-    if old_version.is_some() {
+    if change.is_some() {
         // The edits in the old journal are in `save.chunks` by now.
         files.write_save(Timestamp::now())?;
         files.start_journal()?;
@@ -237,10 +254,7 @@ struct FoundJournal {
     size: usize,
 }
 
-fn read_journal(
-    folder: &Path,
-    materials: &WorldMaterials,
-) -> Result<Option<FoundJournal>, SaveError> {
+fn read_journal(folder: &Path) -> Result<Option<FoundJournal>, SaveError> {
     let path = folder.join(JOURNAL);
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
@@ -248,7 +262,7 @@ fn read_journal(
         Err(e) => return Err(SaveError::io("Reading", &path)(e)),
     };
     Ok(Some(FoundJournal {
-        contents: format::read_journal(&bytes, materials)?,
+        contents: format::read_journal(&bytes)?,
         size: bytes.len(),
         path,
     }))

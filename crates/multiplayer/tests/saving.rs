@@ -4,14 +4,15 @@ mod common;
 
 use bevy::prelude::*;
 use common::*;
+use nice_voxels_modding::{Material, RegisterExt};
 use nice_voxels_multiplayer::{
-    client::WorldSettings,
+    client::{self, ConnectTo, SimMaterials, WorldSettings},
     link::local_link,
     movement::PredictedPlayer,
     protocol::{PlayerPose, VOXEL_SIZE},
-    server,
+    server::{self, ServerConfig},
 };
-use nice_voxels_world::EditedWorld;
+use nice_voxels_world::{AIR, ChunkSource, EditCommand, EditOp, EditShape, EditedWorld};
 
 #[test]
 fn players_rejoin_a_restarted_server() {
@@ -99,6 +100,62 @@ fn a_world_that_cant_be_loaded_is_left_alone() {
     assert!(error.contains("damaged"), "{error}");
     assert!(error.contains(&*folder.to_string_lossy()), "{error}");
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
+}
+
+/// A mod is removed between two sessions. Its material is numbered after the base ones, though the
+/// mod comes first.
+#[test]
+fn players_see_the_worlds_materials() {
+    fn with_ore(app: &mut App) {
+        app.register_material(Material::new("my_mod:ore", "Ore", [1, 2, 3]));
+        mods(app);
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let config = saved_config(temp.path());
+    let at = IVec3::new(0, 200, 0);
+    let command = |op| EditCommand {
+        shape: EditShape::Voxel(at),
+        op,
+    };
+    for (mods, name) in [
+        (with_ore as fn(&mut App), "Ore"),
+        (mods, "Missing: my_mod:ore"),
+    ] {
+        let config = ServerConfig {
+            mods,
+            ..config.clone()
+        };
+        let (end, server_end) = local_link();
+        let mut server = server::build(&config, [server_end]).unwrap();
+        let mut app = client_app_with(mods);
+        client::connect(app.world_mut(), ConnectTo::Local(end));
+        run_until("joining", &mut [&mut server, &mut app], |apps| {
+            is_playing(apps[1])
+        });
+        let materials = app.world().resource::<SimMaterials>().0.clone();
+        assert_eq!(materials.get(WOOD).unwrap().id, "base:wood");
+        let ore = materials.number("my_mod:ore").unwrap();
+        assert_eq!((ore, &*materials.get(ore).unwrap().name), (9, name));
+
+        look_from(&mut app, at.as_vec3() * VOXEL_SIZE + Vec3::Y);
+        run_until("moving", &mut [&mut server, &mut app], |apps| {
+            let world = apps[0].world_mut();
+            let mut poses = world.query::<&PlayerPose>();
+            poses.iter(world).all(|p| p.eye().y > 49.0)
+        });
+        let op = match name {
+            "Ore" => EditOp::Place(ore),
+            _ => EditOp::Remove,
+        };
+        let expected = if name == "Ore" { ore } else { AIR };
+        assert_ne!(client_world(&app).voxel(0, at), expected);
+        edit(&mut app, command(op));
+        run_until("editing", &mut [&mut server, &mut app], |apps| {
+            server_world(apps[0]).voxel(0, at) == expected
+                && client_world(apps[1]).voxel(0, at) == expected
+        });
+        server::shut_down(server).unwrap();
+    }
 }
 
 /// As when the disk is full: the player is told, and nothing is lost if there's room again.

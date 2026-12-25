@@ -42,20 +42,16 @@ pub(super) fn add(world: &Path, save: &Path, now: Timestamp) -> Result<(), SaveE
     Ok(())
 }
 
-/// Copies those of `files` that exist into a folder of their own, before a world is converted from
-/// an older `version` of the format. It's never deleted. Returns where it is.
+/// Copies those of `files` that exist into a folder of their own, before opening a world changes
+/// them. Its name starts with `label`, and it's never deleted. Returns where it is.
 pub(super) fn keep_original(
     world: &Path,
     files: &[&str],
-    version: u32,
+    label: &str,
     now: Timestamp,
 ) -> Result<PathBuf, SaveError> {
     let time = now.strftime("%Y-%m-%dT%H-%M-%SZ");
-    let names = (1..).map(|i| {
-        world
-            .join(FOLDER)
-            .join(format!("format-{version}-{time}-{i}"))
-    });
+    let names = (1..).map(|i| world.join(FOLDER).join(format!("{label}-{time}-{i}")));
     let kept = { names }.find(|path| !path.exists());
     let kept = kept.expect("there's always another number");
     // Gets its name once it's complete.

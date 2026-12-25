@@ -1,5 +1,6 @@
 use bevy::math::IVec3;
-use nice_voxels_world::{CHUNK_VOLUME, ChunkSource, EditOp, EditShape, Voxel};
+use nice_voxels_modding::{Material, ModdingPlugin, RegisterExt, registered_by};
+use nice_voxels_world::{AIR, CHUNK_VOLUME, ChunkSource, EditOp, EditShape, MAX_MATERIALS, Voxel};
 use tempfile::TempDir;
 
 use super::*;
@@ -428,17 +429,114 @@ fn a_worlds_materials_must_fit() {
     let deep = loaded.world.voxel(0, IVec3::new(0, -1000, 0));
     assert_eq!(loaded.materials.get(deep).unwrap().id, "base:stone");
 
-    let error = open_with(|m| m.push("my_mod:ore".into())).err().unwrap();
-    assert!(matches!(&error, SaveError::UnknownMaterial(id) if id == "my_mod:ore"));
-    assert!(error.to_string().contains("my_mod:ore"));
     for change in [
         |m: &mut Vec<String>| m.push("base:wood".into()),
         |m: &mut Vec<String>| m.push("Not an id".into()),
-        // The hills are made of it.
-        |m: &mut Vec<String>| drop(m.remove(0)),
+        |m: &mut Vec<String>| m.extend((0..MAX_MATERIALS).map(|i| format!("a:m{i}"))),
     ] {
         assert!(matches!(open_with(change), Err(SaveError::Damaged(_))));
     }
+    // One place is left, and a material of the terrain is new.
+    let error = open_with(|m| {
+        m.truncate(3);
+        m.extend((4..MAX_MATERIALS).map(|i| format!("a:m{i}")));
+    });
+    assert!(matches!(error, Err(SaveError::TooManyMaterials)));
+}
+
+/// The base blocks, and a mod that comes before them.
+fn with_ore() -> Arc<Registry> {
+    registered_by(|app| {
+        app.register_material(Material::new("my_mod:ore", "Ore", [1, 2, 3]));
+        app.add_plugins((
+            ModdingPlugin {
+                default_generator: "base:hills",
+            },
+            nice_voxels_base::blocks::plugin,
+            nice_voxels_base::terrain::plugin,
+        ));
+    })
+}
+
+fn materials_on_disk(folder: &Path) -> Vec<String> {
+    let bytes = fs::read(folder.join(SAVE)).unwrap();
+    format::read_save(&bytes, &registry()).unwrap().materials
+}
+
+#[test]
+fn mods_can_come_and_go() {
+    let (_temp, folder) = create();
+    let edits = edits(11, 60, 40);
+    let (mut files, _) = open(&folder).unwrap();
+    write(&mut files, &edits);
+    drop(files);
+    let before = contents(&folder);
+
+    // The mod is added. That's on the disk before anything is played.
+    let with_ore = with_ore();
+    let (mut files, loaded) = super::open(&folder, &with_ore).unwrap();
+    const ORE: Voxel = 9;
+    assert_eq!(loaded.materials.number("my_mod:ore"), Some(ORE));
+    assert_same(&loaded.world, &played(&edits));
+    assert_eq!(materials_on_disk(&folder).last().unwrap(), "my_mod:ore");
+    let [kept] = &originals(&folder)[..] else {
+        panic!("the original is kept once");
+    };
+    let bytes = |files: Vec<(PathBuf, Vec<u8>)>| files.into_iter().map(|f| f.1).collect::<Vec<_>>();
+    assert_eq!(bytes(contents(kept)), bytes(before));
+    let block = |y, op| EditCommand {
+        shape: EditShape::Block(IVec3::new(3, y, 3)),
+        op,
+    };
+    let ores = [60, 61].map(|y| block(y, EditOp::Place(ORE)));
+    write(&mut files, &ores);
+    drop(files);
+
+    // The mod is gone, with its ore in the journal and then in the save.
+    let at = |y| IVec3::new(3, y, 3) * 4;
+    for _ in 0..2 {
+        let (mut files, loaded) = open(&folder).unwrap();
+        assert_eq!(loaded.notice, None);
+        assert_eq!(loaded.world.voxel(0, at(60)), ORE);
+        assert_eq!(
+            loaded.materials.get(ORE).unwrap().name,
+            "Missing: my_mod:ore"
+        );
+        let [place, remove] = [ores[0], block(60, EditOp::Remove)];
+        assert!(place.validate_request(&loaded.materials).is_err());
+        assert!(remove.validate_request(&loaded.materials).is_ok());
+        files.merge(time(1)).unwrap();
+    }
+    let (mut files, _) = open(&folder).unwrap();
+    write(&mut files, &[block(60, EditOp::Remove)]);
+    drop(files);
+
+    // The mod is back. What was removed stays gone, and nothing had to be added.
+    let (_files, loaded) = super::open(&folder, &with_ore).unwrap();
+    assert_eq!(loaded.world.voxel(0, at(60)), AIR);
+    let ore = loaded.world.voxel(0, at(61));
+    assert_eq!(loaded.materials.get(ore).unwrap().name, "Ore");
+    assert_eq!(originals(&folder).len(), 1);
+}
+
+/// The journal set aside has a material that the older save doesn't know.
+#[test]
+fn a_backup_from_before_a_mod_can_be_restored() {
+    let (_temp, folder) = create();
+    let old_save = fs::read(folder.join(SAVE)).unwrap();
+    let (mut files, _) = super::open(&folder, &with_ore()).unwrap();
+    write(
+        &mut files,
+        &[EditCommand {
+            shape: EditShape::Voxel(IVec3::new(0, 200, 0)),
+            op: EditOp::Place(9),
+        }],
+    );
+    drop(files);
+    fs::write(folder.join(SAVE), old_save).unwrap();
+    let loaded = load(&folder);
+    assert!(loaded.notice.unwrap().contains("newer save"));
+    assert_eq!(loaded.world.edited_count(), 0);
 }
 
 /// Damages a world's files at random, half of the time with the checksums made right again. The

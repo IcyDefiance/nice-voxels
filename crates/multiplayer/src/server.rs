@@ -603,6 +603,7 @@ fn accept_hellos(
                 player: id,
                 seed: server.seed,
                 relief: server.relief,
+                materials: server.materials.ids(),
                 start,
                 flying: flying.0,
                 chunks: snapshot.len() as u32,
