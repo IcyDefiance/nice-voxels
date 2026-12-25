@@ -22,6 +22,7 @@ description: "Design intent, decisions and technical setup for Nice Voxels, a vo
 * [Player movement](/decisions/player-movement.md) - A 1.8 m player who steps up 0.5 m; the server simulates, clients predict; our own controller instead of a physics engine; flying is a server option.
 * [Saving](/decisions/saving.md) - The server saves each world as a full save plus a live journal of edits, with half-hourly backups; saves from another terrain generator are refused for now.
 * [Changing the terrain generator](/decisions/generator-changes.md) - Draft: old worlds keep the ground they were made with, while new ores can still be added to them wherever nobody has dug.
+* [Mods, materials and generators](/decisions/mods.md) - Draft: Bevy plugins register materials and terrain generators under permanent text ids, and worlds keep a placeholder for materials whose mod is gone.
 
 # Tech
 

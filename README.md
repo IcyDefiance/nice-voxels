@@ -15,7 +15,7 @@ bevy run --release  # native release build
 The title screen lists your saved worlds, to play alone or host, and can join someone else's by address. To run a server without the game:
 
 ```sh
-cargo run --release -p nice-voxels-multiplayer --bin nice-voxels-server
+cargo run --release -p nice-voxels-server
 ```
 
 ## Knowledge

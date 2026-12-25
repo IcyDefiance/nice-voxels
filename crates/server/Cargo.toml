@@ -1,0 +1,23 @@
+[package]
+name = "nice-voxels-server"
+description = "The Nice Voxels server program, for running a world without the game."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+nice-voxels-multiplayer = { path = "../multiplayer" }
+# No rendering: the server runs without graphics.
+bevy = { version = "0.20.1", default-features = false, features = ["std", "bevy_log"] }
+
+[dev-dependencies]
+nice-voxels-world = { path = "../world" }
+# These are for the helpers shared with the multiplayer crate's tests.
+bevy = { version = "0.20.1", default-features = false, features = ["bevy_state"] }
+bytes = "1.10"
+tempfile = "3"
+
+[lints.clippy]
+too_many_arguments = "allow"
+type_complexity = "allow"
+nonstandard_macro_braces = "warn"

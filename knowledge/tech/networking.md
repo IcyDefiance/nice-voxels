@@ -6,7 +6,7 @@ tags: [multiplayer, networking, architecture, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/multiplayer
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-24T20:58:07Z"
+  at: "2026-12-25T01:26:25Z"
 ---
 
 # Overview
@@ -25,7 +25,7 @@ The `nice-voxels-multiplayer` crate (`crates/multiplayer`) holds the server and 
 | `signals` | Stops properly when the system ends the program. |
 | `replication` | Checks replicon's own messages before a client reads them. |
 
-In the game, `session` starts the server if needed and connects; `players` draws the others.
+The server program is a small crate of its own, `nice-voxels-server` (`crates/server`). In the game, `session` starts the server if needed and connects; `players` draws the others.
 
 # Running it
 
@@ -35,7 +35,7 @@ In the game, `session` starts the server if needed and connects; `players` draws
 * The server alone, which prints its options with `--help`:
 
   ```sh
-  cargo run --release -p nice-voxels-multiplayer --bin nice-voxels-server
+  cargo run --release -p nice-voxels-server
   ```
 
 # Joining

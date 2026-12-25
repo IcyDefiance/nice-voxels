@@ -69,7 +69,6 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 - [ ] crates/multiplayer/src/prediction.rs
 - [ ] crates/multiplayer/src/server.rs
 - [ ] crates/multiplayer/src/client.rs
-- [ ] crates/multiplayer/src/bin/nice-voxels-server.rs
 
 ## Multiplayer crate: integration tests and measurements
 
@@ -81,6 +80,11 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 - [ ] crates/multiplayer/examples/measure.rs
 - [ ] crates/multiplayer/examples/measure_movement.rs
 - [ ] crates/multiplayer/examples/measure_saving.rs
+
+## Server program
+
+- [ ] crates/server/src/main.rs
+- [ ] crates/server/tests/stopping.rs
 
 ## Game: app and shared parts
 

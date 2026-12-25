@@ -1,7 +1,7 @@
 //! Multiplayer for Nice Voxels: a server that owns the world, and the client's side of it.
 //!
 //! Nothing here draws anything. The [`server`] is a Bevy app without graphics. It runs on a thread
-//! inside the game for single-player and hosting, or by itself as `nice-voxels-server`. The game
+//! inside the game for single-player and hosting, or by itself in the `nice-voxels-server` crate. The game
 //! adds the [`client`] plugin, which keeps a copy of the world and shows the player's own edits
 //! before the server confirms them.
 //!
