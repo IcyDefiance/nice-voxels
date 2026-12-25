@@ -143,7 +143,7 @@ impl ChunkMesher {
 
 /// Whether the chunk at `pos` can't have any faces: it's air, or solid and walled in by solid
 /// uniform neighbours.
-pub fn has_no_faces(world: &World, pos: ChunkPos) -> bool {
+fn has_no_faces(world: &World, pos: ChunkPos) -> bool {
     match world.chunk(pos) {
         None | Some(Chunk::Uniform(AIR)) => true,
         Some(Chunk::Uniform(_)) => FACES
