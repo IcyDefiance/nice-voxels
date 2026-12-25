@@ -14,7 +14,7 @@ const HALF: usize = CHUNK_SIZE / 2;
 /// `(i & 1, (i >> 1) & 1, (i >> 2) & 1)`.
 pub fn downsample(children: [&Chunk; 8]) -> Chunk {
     if let Chunk::Uniform(v) = children[0]
-        && children.iter().all(|c| *c == &Chunk::Uniform(*v))
+        && children.iter().all(|c| c.is_all(*v))
     {
         return Chunk::Uniform(*v);
     }
@@ -72,12 +72,11 @@ mod tests {
 
     use super::*;
     use crate::material::testing::{STONE, WOOD};
-    use crate::world::{Dirty, World};
+    use crate::world::{Dirty, LocalPos, World};
 
     #[test]
     fn uniform_children_stay_uniform() {
-        let stone = Chunk::Uniform(STONE);
-        assert_eq!(downsample([&stone; 8]), stone);
+        assert!(downsample([&Chunk::Uniform(STONE); 8]).is_all(STONE));
     }
 
     #[test]
@@ -96,9 +95,9 @@ mod tests {
                 .unwrap_or(&Chunk::AIR)
         });
         let coarse = downsample(children);
-        assert_eq!(coarse.get(index(0, 0, 0)), WOOD);
-        assert_eq!(coarse.get(index(61, 0, 61)), WOOD);
-        assert_eq!(coarse.get(index(0, 1, 0)), AIR);
+        assert_eq!(coarse.get(LocalPos::new(0, 0, 0)), WOOD);
+        assert_eq!(coarse.get(LocalPos::new(61, 0, 61)), WOOD);
+        assert_eq!(coarse.get(LocalPos::new(0, 1, 0)), AIR);
     }
 
     #[test]

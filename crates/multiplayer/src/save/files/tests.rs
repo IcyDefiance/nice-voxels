@@ -767,3 +767,13 @@ fn a_failed_write_is_repaired_by_the_next() {
     assert_eq!(loaded.notice, None);
     assert_same(&loaded.world, &played(&edits));
 }
+
+#[test]
+fn long_lists_of_ids_are_cut_short() {
+    let ids: Vec<_> = (1..=MAX_MATERIALS).map(|i| format!("a:m{i}")).collect();
+    assert_eq!(first_few(&ids[..1]), "a:m1");
+    assert_eq!(first_few(&ids[..5]), "a:m1, a:m2, a:m3, a:m4, a:m5");
+    let six = first_few(&ids[..6]);
+    assert_eq!(six, "a:m1, a:m2, a:m3, a:m4, a:m5 and 1 more");
+    assert!(first_few(&ids).ends_with("a:m5 and 16378 more"));
+}

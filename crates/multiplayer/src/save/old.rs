@@ -21,16 +21,23 @@ pub mod version_1 {
         saved_at: i64,
     }
 
+    /// The fingerprint of the last hills of version 1, and that of the same hills now that it's
+    /// calculated in another way.
+    const HILLS: (u64, u64) = (0xEC20_E079_0B93_EBFB, 0x7D80_400D_FDFE_6AC4);
+
     impl From<Header> for format::Header {
         fn from(old: Header) -> Self {
             Self {
                 name: old.name,
                 seed: old.seed,
                 relief: old.relief,
-                // Hills from before the last change of version 1 have another fingerprint, so
-                // they're still refused.
                 generator: "base:hills".into(),
-                fingerprint: old.generator,
+                // Earlier hills keep their old one, so they're still refused.
+                fingerprint: if old.generator == HILLS.0 {
+                    HILLS.1
+                } else {
+                    old.generator
+                },
                 number: old.number,
                 saved_at: old.saved_at,
             }

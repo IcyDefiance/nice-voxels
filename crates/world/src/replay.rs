@@ -9,7 +9,7 @@
 use glam::IVec3;
 use rustc_hash::FxHashMap;
 
-use crate::chunk::{CHUNK_SIZE, index};
+use crate::chunk::CHUNK_SIZE;
 use crate::diff::{ChunkDiff, DiffError};
 use crate::edit::EditCommand;
 use crate::edited::{for_each_voxel, in_parallel};
@@ -52,8 +52,8 @@ pub fn replay(
             let min = (min - origin).max(IVec3::ZERO);
             let max = (max - origin).min(IVec3::splat(CHUNK_SIZE as i32));
             for_each_voxel(min, max, |p| {
-                let i = index(p.x as usize, p.y as usize, p.z as usize);
-                chunk.set(i, command.op.apply(chunk.get(i)));
+                let l = p.as_usizevec3();
+                chunk.set(l, command.op.apply(chunk.get(l)));
             });
         }
         Ok((*pos, ChunkDiff::between(&generated, &chunk)))

@@ -3,7 +3,7 @@
 use glam::{IVec3, USizeVec3};
 use rustc_hash::FxHashMap;
 
-use crate::chunk::{CHUNK_SIZE, Chunk, Voxel, index};
+use crate::chunk::{CHUNK_SIZE, Chunk, Voxel};
 
 /// A chunk's position, in chunks.
 pub type ChunkPos = IVec3;
@@ -89,15 +89,14 @@ impl World {
     /// The voxel at `p`.
     pub fn get_voxel(&self, p: VoxelPos) -> Voxel {
         let (pos, l) = split(p);
-        self.chunk(pos)
-            .map_or(crate::AIR, |c| c.get(index(l.x, l.y, l.z)))
+        self.chunk(pos).map_or(crate::AIR, |c| c.get(l))
     }
 
     /// Sets one voxel and marks the chunks to remesh.
     pub fn set_voxel(&mut self, p: VoxelPos, voxel: Voxel, dirty: &mut Dirty) {
         let (pos, l) = split(p);
         let chunk = self.chunks.entry(pos).or_insert(Chunk::AIR);
-        if chunk.set(index(l.x, l.y, l.z), voxel) {
+        if chunk.set(l, voxel) {
             dirty.push_touching(pos, l, l + 1);
         }
     }
@@ -117,13 +116,13 @@ impl World {
                     let chunk = self.chunks.entry(pos).or_insert(Chunk::AIR);
                     let mut changed = false;
                     if lo == LocalPos::ZERO && hi == LocalPos::splat(CHUNK_SIZE) {
-                        changed = *chunk != Chunk::Uniform(voxel);
+                        changed = !chunk.is_all(voxel);
                         *chunk = Chunk::Uniform(voxel);
                     } else {
                         for y in lo.y..hi.y {
                             for x in lo.x..hi.x {
                                 for z in lo.z..hi.z {
-                                    changed |= chunk.set(index(x, y, z), voxel);
+                                    changed |= chunk.set(LocalPos::new(x, y, z), voxel);
                                 }
                             }
                         }
@@ -185,7 +184,7 @@ mod tests {
         let mut world = World::new();
         let mut dirty = Dirty::default();
         world.fill_box(IVec3::ZERO, IVec3::splat(62), WOOD, &mut dirty);
-        assert_eq!(world.chunk(IVec3::ZERO), Some(&Chunk::Uniform(WOOD)));
+        assert!(world.chunk(IVec3::ZERO).unwrap().is_all(WOOD));
         assert_eq!(dirty.0.len(), 7);
     }
 }

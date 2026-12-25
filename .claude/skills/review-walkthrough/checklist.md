@@ -8,10 +8,10 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 
 ## World crate: storage
 
-- [x] crates/world/src/lib.rs @ 0e9d1ed6af2e
-- [~] crates/world/src/material.rs, next: `MaterialRegistry::rename`
-- [ ] crates/world/src/packed.rs
-- [ ] crates/world/src/chunk.rs
+- [x] crates/world/src/lib.rs @ 38beaa5b7e3e
+- [x] crates/world/src/material.rs @ e6de802f21d1
+- [x] crates/world/src/packed.rs @ 495ed4400c2b
+- [x] crates/world/src/chunk.rs @ 799f5415d521
 - [ ] crates/world/src/world.rs
 
 ## World crate: generators and meshing
@@ -138,4 +138,4 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 
 ## Ideas for later
 
-None yet.
+- `crates/multiplayer/src/save/old.rs`: drop the conversion of version 1 saves, its stored world and its tests, as worlds needn't keep opening before 1.0. Decide it when reviewing the saving files.

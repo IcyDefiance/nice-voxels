@@ -1,28 +1,44 @@
 //! What voxels can be made of.
 //!
 //! The game's plugins register their materials in a [`MaterialRegistry`] under permanent text ids.
-//! Voxels hold numbers, which follow from the order of registering, so they only have a meaning
-//! within one build of the game. Saved worlds have a list of ids to go with their numbers, and
-//! [`renumber`](MaterialRegistry::renumber) brings them up to date.
-
-use std::fmt;
-
-use rustc_hash::{FxHashMap, FxHashSet};
+//! Voxels hold numbers, which follow from the order of registering:
+//!
+//! | Number    | Meaning                                                   |
+//! | --------- | --------------------------------------------------------- |
+//! | 0         | [`AIR`], which isn't a material and isn't in the registry |
+//! | 1         | [`MISSING`], which replaces materials whose mod is gone   |
+//! | 2 onwards | what plugins registered, in that order                    |
+//!
+//! So numbers only have a meaning within one build of the game. Saved worlds have a list of ids to
+//! go with theirs, and [`renumber`](MaterialRegistry::renumber) brings them up to date when they're
+//! opened. For example:
+//!
+//! | Saved number | Saved id                            | New number  |
+//! | ------------ | ----------------------------------- | ----------- |
+//! | 2            | `base:stone`, now registered later  | 3           |
+//! | 3            | `my_mod:old_ore`, renamed since     | 9           |
+//! | 4            | `gone:brick`, whose mod was removed | 1, for good |
 
 use crate::chunk::{AIR, Voxel};
 use crate::diff::ChunkDiff;
 use crate::edit::{EditCommand, EditOp};
 use crate::generator::Fnv;
 use crate::replay::ChunkDiffs;
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::BTreeSet;
+use std::fmt;
 
-/// The most bytes in a material's id.
+/// The most bytes in the id of a material or generator. A generator's id must fit in the start of a
+/// save, which is all that the list of worlds reads.
 pub const MAX_ID_BYTES: usize = 64;
+
 /// The most materials there can be, including [`MISSING`]. Numbers up to here take at most two bytes
 /// in a message. With three, what changed in a single chunk might not fit in one.
 pub const MAX_MATERIALS: usize = (1 << 14) - 1;
 
 /// The number of the material that replaces those whose mod is gone. Every registry has it.
 pub const MISSING: Voxel = Voxel::from_number(1);
+
 const MISSING_ID: &str = "base:missing";
 
 /// Something voxels can be made of. All materials are opaque and solid.
@@ -55,10 +71,10 @@ impl Material {
 /// Every material this program knows, and what the numbers in voxels mean. [`AIR`] isn't a material.
 #[derive(Clone, Debug)]
 pub struct MaterialRegistry {
-    /// Material `n` is at `n - 1`.
+    /// Material `n` is at `n - 1`, as 0 is air, which isn't in here.
     materials: Vec<Material>,
     numbers: FxHashMap<String, Voxel>,
-    /// From old ids to new ones.
+    /// From old ids to new ones. Once resolved, each leads straight to a registered material.
     renames: FxHashMap<String, String>,
 }
 
@@ -87,9 +103,11 @@ impl MaterialRegistry {
         if self.materials.len() == MAX_MATERIALS {
             return Err(RegisterError::TooMany(material.id));
         }
+
         let number = Voxel::from_number(self.materials.len() as u16 + 1);
         self.numbers.insert(material.id.clone(), number);
         self.materials.push(material);
+
         Ok(())
     }
 
@@ -99,36 +117,48 @@ impl MaterialRegistry {
         if let Some(bad) = [old, new].into_iter().find(|id| !is_valid_id(id)) {
             return Err(RegisterError::BadId(bad.into()));
         }
-        match self.renames.insert(old.into(), new.into()) {
-            Some(_) => Err(RegisterError::RenamedTwice(old.into())),
-            None => Ok(()),
+
+        if self.renames.contains_key(old) {
+            return Err(RegisterError::RenamedTwice(old.into()));
         }
+
+        self.renames.insert(old.into(), new.into());
+
+        Ok(())
     }
 
     /// Makes every rename lead straight to a registered material, once everything is registered.
     pub(crate) fn resolve_renames(&mut self) -> Result<(), RegisterError> {
         let mut resolved = FxHashMap::default();
+
         for (old, mut new) in &self.renames {
             if self.contains(old) {
                 return Err(RegisterError::RenamedButRegistered(old.clone()));
             }
+
             let mut steps = 1;
+
             while let Some(next) = self.renames.get(new) {
                 new = next;
                 steps += 1;
+
                 if steps > self.renames.len() {
                     return Err(RegisterError::RenamedInCircle(old.clone()));
                 }
             }
+
             if !self.contains(new) {
                 return Err(RegisterError::RenamedToUnknown {
                     old: old.clone(),
                     new: new.clone(),
                 });
             }
+
             resolved.insert(old.clone(), new.clone());
         }
+
         self.renames = resolved;
+
         Ok(())
     }
 
@@ -166,15 +196,26 @@ impl MaterialRegistry {
     /// A hash of every material and its number, to notice a server or client with other mods.
     pub fn fingerprint(&self) -> u64 {
         let mut hash = Fnv::default();
+
         for material in &self.materials {
-            for text in [&material.id, &material.name] {
+            // Names every field, so that a new one can't be forgotten here.
+            let Material {
+                id,
+                name,
+                color,
+                placeable,
+            } = material;
+
+            for text in [id, name] {
                 hash.add(text.bytes());
                 // Marks the end, as it's never in a text.
                 hash.add([0xFF]);
             }
-            hash.add(material.color);
-            hash.add([material.placeable.into()]);
+
+            hash.add(*color);
+            hash.add([u8::from(*placeable)]);
         }
+
         hash.0
     }
 
@@ -194,41 +235,51 @@ impl MaterialRegistry {
         edits: &mut [EditCommand],
     ) -> Option<Vec<String>> {
         let mut seen = FxHashSet::default();
-        let mut used = ids.iter().filter(|id| !id.is_empty());
-        if ids.len() > MAX_MATERIALS || !used.all(|id| is_valid_id(id) && seen.insert(id)) {
+        let mut named = ids.iter().filter(|id| !id.is_empty());
+
+        if ids.len() > MAX_MATERIALS || !named.all(|id| is_valid_id(id) && seen.insert(id)) {
             return None;
         }
+
         let number = |id: &String| {
             let id = self.renames.get(id).unwrap_or(id);
             (!id.is_empty()).then(|| self.number(id).unwrap_or(MISSING))
         };
+
         let numbers: Vec<Option<Voxel>> = ids.iter().map(number).collect();
-        let mut lost = vec![false; ids.len()];
+        let mut lost = BTreeSet::new();
+
         let placed = edits.iter_mut().filter_map(|edit| match &mut edit.op {
             EditOp::Place(voxel) => Some(voxel),
             EditOp::Remove => None,
         });
+
         let in_chunks = diffs.values_mut().flat_map(ChunkDiff::voxels_mut);
+
         for voxel in in_chunks.chain(placed).filter(|voxel| **voxel != AIR) {
             let old = usize::from(voxel.number()) - 1;
             *voxel = (*numbers.get(old)?)?;
-            lost[old] |= *voxel == MISSING && ids[old] != MISSING_ID;
+
+            if *voxel == MISSING && ids[old] != MISSING_ID {
+                lost.insert(old);
+            }
         }
-        let lost = ids.iter().zip(lost).filter(|(_, lost)| *lost);
-        Some(lost.map(|(id, _)| id.clone()).collect())
+
+        Some(lost.into_iter().map(|old| ids[old].clone()).collect())
     }
 }
 
 /// Whether `id` is `mod:name`, with lower-case letters, digits and `_` in both parts.
 pub fn is_valid_id(id: &str) -> bool {
-    let valid = |part: &str| {
+    let is_valid_part = |part: &str| {
         let mut bytes = part.bytes();
         !part.is_empty() && bytes.all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_'))
     };
+
     id.len() <= MAX_ID_BYTES
         && id
             .split_once(':')
-            .is_some_and(|(owner, name)| valid(owner) && valid(name))
+            .is_some_and(|(owner, name)| is_valid_part(owner) && is_valid_part(name))
 }
 
 /// Why something can't be registered. Holds its id.
@@ -326,7 +377,7 @@ mod tests {
     use glam::IVec3;
 
     use super::{testing::*, *};
-    use crate::{Chunk, EditShape, Generator, Registry, bumps::Bumps};
+    use crate::{Chunk, EditShape, Generator, Registry, bumps::Bumps, position};
 
     fn register(ids: &[&str]) -> Result<MaterialRegistry, RegisterError> {
         let mut registry = MaterialRegistry::default();
@@ -459,6 +510,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_refused_rename_changes_nothing() {
+        let mut registry = register(&["a:b", "a:c"]).unwrap();
+        registry.rename("a:a", "a:b").unwrap();
+        registry.rename("a:a", "a:c").unwrap_err();
+        registry.resolve_renames().unwrap();
+        let (after, _) = reopened(&registry, &["a:a"], &[1]).unwrap();
+        assert_eq!(after, ["a:b"]);
+    }
+
     /// Saves a world with `ids` and one voxel for each of `used`, renumbers it, and returns the ids
     /// of those voxels and of what was lost. `None` if it's refused.
     fn reopened(
@@ -470,7 +531,7 @@ mod tests {
         let used: Vec<_> = used.iter().copied().map(Voxel::from_number).collect();
         let mut chunk = Chunk::AIR;
         for (i, &voxel) in used.iter().enumerate() {
-            chunk.set(i, voxel);
+            chunk.set(position(i), voxel);
         }
         let diff = ChunkDiff::between(&Chunk::AIR, &chunk);
         let mut diffs = ChunkDiffs::from_iter([(IVec3::ZERO, diff)]);
@@ -481,7 +542,7 @@ mod tests {
         let mut edits: Vec<_> = used.iter().map(place).collect();
         let lost = registry.renumber(&ids, &mut diffs, &mut edits)?;
         let (chunk, _) = diffs[&IVec3::ZERO].apply_to(&Chunk::AIR, registry).unwrap();
-        let after: Vec<Voxel> = (0..used.len()).map(|i| chunk.get(i)).collect();
+        let after: Vec<Voxel> = (0..used.len()).map(|i| chunk.get(position(i))).collect();
         // Edits change in the same way.
         assert_eq!(edits, after.iter().map(place).collect::<Vec<_>>());
         let id = |voxel| registry.get(voxel).unwrap().id.clone();
@@ -501,6 +562,9 @@ mod tests {
         let (after, lost) = open(&gone, &[1, 2, 1]).unwrap();
         assert_eq!(after, [MISSING_ID, "a:a", MISSING_ID]);
         assert_eq!(lost, ["gone:x"]);
+        // Lost ids come in the order of the list, not in that of the voxels.
+        let (_, lost) = open(&gone, &[3, 1]).unwrap();
+        assert_eq!(lost, ["gone:x", "gone:y"]);
         // What's missing already isn't lost again.
         let (after, lost) = open(&[MISSING_ID, "a:a"], &[1, 2]).unwrap();
         assert_eq!(after, [MISSING_ID, "a:a"]);

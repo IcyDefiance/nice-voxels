@@ -5,7 +5,7 @@ description: "The server saves each world as a full save plus a live journal of 
 tags: [saving, architecture, decision]
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-24T15:53:27Z"
+  at: "2026-12-25T21:28:13Z"
 ---
 
 # Decision
@@ -17,6 +17,7 @@ Agreed with the maintainer on 2026-12-23 and 2026-12-24. [Saving](/tech/saving.m
 * **Backups:** each merge makes one. The newest 20 are kept, plus the last one of each of the 7 most recent days that have any.
 * **Only the world owner's position** is saved: the player in the server's own process. Guests start at the spawn point, as there are no accounts to recognise them by.
 * **A save from another terrain generator is refused** for now, and left untouched. See [changing the generator](/decisions/generator-changes.md) for the plan.
+* **Before 1.0, worlds may stop opening** after any change, and it needs no conversion. Decided by the maintainer on 2026-12-25.
 
 # Why a journal
 

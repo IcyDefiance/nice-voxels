@@ -8,9 +8,9 @@ use binary_greedy_meshing as bgm;
 use bytemuck::TransparentWrapper;
 use glam::IVec3;
 
-use crate::chunk::{AIR, CHUNK_SIZE, Chunk, Voxel, index};
+use crate::chunk::{AIR, CHUNK_SIZE, Chunk, Voxel};
 use crate::source::{FULL_ROW, FaceMask};
-use crate::world::{ChunkPos, FACES, World};
+use crate::world::{ChunkPos, FACES, LocalPos, World};
 
 /// Voxels along one edge of the padded buffer.
 const P: usize = CHUNK_SIZE + 2;
@@ -76,8 +76,8 @@ impl ChunkMesher {
         for ly in 0..CHUNK_SIZE {
             for lx in 0..CHUNK_SIZE {
                 let row = self.fill_row(lx + 1, ly + 1, center, lx, ly);
-                let below = nz.get(index(lx, ly, CHUNK_SIZE - 1));
-                let above = pz.get(index(lx, ly, 0));
+                let below = nz.get(LocalPos::new(lx, ly, CHUNK_SIZE - 1));
+                let above = pz.get(LocalPos::new(lx, ly, 0));
                 self.voxels[row] = below;
                 self.voxels[row + P - 1] = above;
                 let r = row / P;
