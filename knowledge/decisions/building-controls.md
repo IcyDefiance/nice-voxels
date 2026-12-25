@@ -5,7 +5,7 @@ description: "How players edit the world for now: a locked cursor, left click re
 tags: [building, controls, editing, decision]
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-24T20:58:07Z"
+  at: "2026-12-25T01:12:57Z"
 ---
 
 # Decision
@@ -31,4 +31,4 @@ Decided by the maintainer on 2026-12-21, for the first version of in-game editin
 # Open questions
 
 * Whether the reach should differ between the two modes.
-* How the palette grows into real materials and an inventory.
+* How the palette grows into real materials and an inventory. The maintainer's thinking on 2026-12-24, not decided: at first players only hold things in their hands and set them down, then make a basket, a backpack, and later carts and maybe vehicles. Keys 1 to 8 stay until something like that exists.

@@ -4364,6 +4364,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "nice-voxels-server"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "bytes",
+ "nice-voxels-multiplayer",
+ "nice-voxels-world",
+ "tempfile",
+]
+
+[[package]]
 name = "nice-voxels-world"
 version = "0.1.0"
 dependencies = [

@@ -5,7 +5,7 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace]
-members = ["crates/multiplayer", "crates/world"]
+members = ["crates/multiplayer", "crates/server", "crates/world"]
 
 [dependencies]
 nice-voxels-multiplayer = { path = "crates/multiplayer" }

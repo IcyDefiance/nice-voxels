@@ -1,7 +1,7 @@
 //! The server by itself, for running a world that players join over the network.
 //!
 //! ```sh
-//! cargo run --release -p nice-voxels-multiplayer --bin nice-voxels-server -- [flags]
+//! cargo run --release -p nice-voxels-server -- [flags]
 //! ```
 //!
 //! Stopping it with Ctrl+C, `systemctl stop` or `docker stop` saves the world.

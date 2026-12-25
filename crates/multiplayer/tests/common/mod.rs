@@ -4,6 +4,7 @@
 use std::{
     collections::VecDeque,
     net::{Ipv4Addr, SocketAddr},
+    path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -16,7 +17,7 @@ use nice_voxels_multiplayer::{
     },
     link::{LocalEnd, local_link},
     movement::PredictedPlayer,
-    save::worlds::Worlds,
+    save::{files, worlds::Worlds},
     server::{self, EditLimits, ServerConfig, ServerThread, ServerWorld},
 };
 use nice_voxels_world::{
@@ -248,7 +249,7 @@ pub fn start_thread(config: ServerConfig, local: LocalEnd) -> ServerThread {
 }
 
 /// Makes a world in `temp`, and the configuration of a server that saves to it.
-pub fn saved_config(temp: &std::path::Path) -> ServerConfig {
+pub fn saved_config(temp: &Path) -> ServerConfig {
     let folder = Worlds::new(temp).create("Test", SEED, RELIEF).unwrap();
     ServerConfig {
         saved_world: Some(folder),
@@ -256,4 +257,33 @@ pub fn saved_config(temp: &std::path::Path) -> ServerConfig {
         seed: SEED + 1,
         ..config()
     }
+}
+
+/// Edits that a player can make one after another without moving: a pillar in the air.
+pub fn place(i: i32) -> EditCommand {
+    EditCommand {
+        shape: EditShape::Voxel(pillar() + IVec3::new(i % 8, i / 64, i / 8 % 8)),
+        op: EditOp::Place(material::WOOD),
+    }
+}
+
+pub fn pillar() -> IVec3 {
+    IVec3::new(4, terrain().height(4, 4) + 12, 4)
+}
+
+/// How many of the edits by [`place`] a world has. None may be missing before the last.
+#[track_caller]
+pub fn placed(world: &EditedWorld) -> i32 {
+    let has = |i: i32| match place(i).shape {
+        EditShape::Voxel(at) => world.voxel(0, at) == material::WOOD,
+        EditShape::Block(_) => unreachable!(),
+    };
+    let count = (0..).take_while(|i| has(*i)).count() as i32;
+    assert!((count..count + 100).all(|i| !has(i)), "edits are missing");
+    count
+}
+
+#[track_caller]
+pub fn load(folder: &Path) -> EditedWorld {
+    files::open(folder).unwrap().1.world
 }
