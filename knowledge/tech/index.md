@@ -8,3 +8,4 @@
 * [Networking](networking.md) - Joining, edits, prediction, limits on untrusted input, measurements and known limits.
 * [Player movement](player-movement.md) - How walking, collision, prediction and corrections work, what the server refuses, measurements and known limits.
 * [Saving](saving.md) - How worlds are saved and loaded: files, crash safety, backups, versions, damaged files, measurements and known limits.
+* [Writing a mod](writing-a-mod.md) - How to add materials and terrain with a Bevy plugin, and what must stay the same once players have worlds with it.

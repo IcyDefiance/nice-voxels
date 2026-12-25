@@ -365,7 +365,7 @@ pub(super) mod tests {
 
     use bevy::math::IVec3;
     use nice_voxels_base::terrain::Hills;
-    use nice_voxels_modding::{ModdingPlugin, registered_by};
+    use nice_voxels_modding::{Game, ModdingPlugin, registered_by};
     use nice_voxels_world::{EditOp, EditShape, MAX_ID_BYTES, MaterialRegistry, Voxel, replay};
 
     use super::*;
@@ -376,6 +376,10 @@ pub(super) mod tests {
             registered_by(|app| {
                 app.add_plugins((
                     ModdingPlugin {
+                        game: Game {
+                            name: "Test",
+                            version: "1",
+                        },
                         default_generator: "base:hills",
                     },
                     nice_voxels_base::blocks::plugin,

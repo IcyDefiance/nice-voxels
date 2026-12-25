@@ -12,7 +12,7 @@ use std::{
 use bevy::{math::DVec3, prelude::*, state::app::StatesPlugin, time::TimeUpdateStrategy};
 use bytes::Bytes;
 use nice_voxels_base::terrain::Hills;
-use nice_voxels_modding::{ModdingPlugin, registered_by};
+use nice_voxels_modding::{Game, ModdingPlugin, registered_by};
 use nice_voxels_multiplayer::{
     client::{
         self, ConnectTo, EditRequest, MovementSystems, PlayerControl, SessionEnded, SimWorld,
@@ -35,10 +35,16 @@ pub const RELIEF: f32 = 30.0;
 /// The number of `base:wood`.
 pub const WOOD: Voxel = 5;
 
+pub const GAME: Game = Game {
+    name: "Test",
+    version: "1.2",
+};
+
 /// The mods of these servers and clients.
 pub fn mods(app: &mut App) {
     app.add_plugins((
         ModdingPlugin {
+            game: GAME,
             default_generator: "base:hills",
         },
         nice_voxels_base::blocks::plugin,
@@ -89,7 +95,11 @@ pub fn client_app_with(mods: fn(&mut App)) -> App {
 }
 
 pub fn join(address: &str) -> App {
-    let mut app = client_app();
+    join_with(address, mods)
+}
+
+pub fn join_with(address: &str, mods: fn(&mut App)) -> App {
+    let mut app = client_app_with(mods);
     client::connect(app.world_mut(), ConnectTo::Address(address.into()));
     app
 }

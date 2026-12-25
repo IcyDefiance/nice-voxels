@@ -56,16 +56,20 @@ fn receive<T: DeserializeOwned>(end: &mut LocalEnd, channel: usize) -> Vec<T> {
 }
 
 fn hello(server: &App) -> Hello {
-    Hello::new(
-        *server.world().resource::<ProtocolHash>(),
-        registry().default_generator().fingerprint(),
-    )
+    Hello::new(&GAME, *server.world().resource::<ProtocolHash>())
 }
 
 fn update(app: &mut App, times: usize) {
     for _ in 0..times {
         app.update();
     }
+}
+
+/// `base:hills` and its fingerprint.
+fn generator() -> (String, u64) {
+    let registry = registry();
+    let generator = registry.default_generator();
+    (generator.id().into(), generator.fingerprint())
 }
 
 /// Flies for some ticks. The position isn't where that leads.
@@ -96,39 +100,34 @@ fn channels_stay_where_they_are() {
 
 #[test]
 fn other_versions_are_refused() {
-    let (mut old, a) = local_link();
-    let (mut other_terrain, b) = local_link();
-    let mut server = server::build(&closed_config(), [a, b]).unwrap();
-    let right = hello(&server);
-    send(
-        &old,
-        HELLO,
-        &Hello {
-            version: right.version + 1,
-            ..right
-        },
-    );
-    send(
-        &other_terrain,
-        HELLO,
-        &Hello {
-            terrain: right.terrain ^ 1,
-            ..right
-        },
-    );
+    let changes: [(fn(&mut Hello), Goodbye); 5] = [
+        (|h| h.protocol += 1, Goodbye::DifferentVersion),
+        (|h| h.version = "1.3".into(), Goodbye::DifferentVersion),
+        (|h| h.version.clear(), Goodbye::DifferentVersion),
+        (|h| h.game = "Other".into(), Goodbye::DifferentGame),
+        (
+            |h| {
+                h.game = "Other".into();
+                h.protocol += 1;
+            },
+            Goodbye::DifferentGame,
+        ),
+    ];
+    let (mut clients, ends): (Vec<_>, Vec<_>) = changes.iter().map(|_| local_link()).unzip();
+    let mut server = server::build(&closed_config(), ends).unwrap();
+    for (client, (change, _)) in clients.iter().zip(&changes) {
+        let mut hello = hello(&server);
+        change(&mut hello);
+        send(client, HELLO, &hello);
+    }
     update(&mut server, 5);
-    assert_eq!(
-        receive::<Goodbye>(&mut old, GOODBYE),
-        [Goodbye::DifferentVersion]
-    );
-    assert_eq!(
-        receive::<Goodbye>(&mut other_terrain, GOODBYE),
-        [Goodbye::DifferentTerrain]
-    );
+    for (client, (_, goodbye)) in clients.iter_mut().zip(&changes) {
+        assert_eq!(receive::<Goodbye>(client, GOODBYE), [*goodbye]);
+    }
     let world = server.world_mut();
     assert_eq!(world.query::<&Player>().iter(world).count(), 0);
     run_until("disconnecting", &mut [&mut server], |_| {
-        old.receive().is_err() && other_terrain.receive().is_err()
+        clients.iter_mut().all(|c| c.receive().is_err())
     });
 }
 
@@ -425,10 +424,13 @@ fn record_replication() -> [Vec<Vec<u8>>; 2] {
 /// A client must survive a bad server too.
 #[test]
 fn nonsense_from_a_server_does_no_harm() {
+    let (generator, fingerprint) = generator();
     let start = WorldMessage::Start {
         player: PlayerId(0),
         seed: 1,
         relief: 30.0,
+        generator: generator.clone(),
+        fingerprint,
         materials: WorldMaterials::new(registry().materials()).ids(),
         start: PlayerPose::default(),
         flying: true,
@@ -482,6 +484,8 @@ fn nonsense_from_a_server_does_no_harm() {
         player: PlayerId(0),
         seed: 1,
         relief,
+        generator: generator.clone(),
+        fingerprint,
         materials,
         start: PlayerPose::default(),
         flying: true,
@@ -509,6 +513,35 @@ fn nonsense_from_a_server_does_no_harm() {
     }
 }
 
+/// The server's game and version are right, but its terrain isn't.
+#[test]
+fn other_terrain_ends_the_session() {
+    let (id, fingerprint) = generator();
+    for (id, fingerprint) in [
+        (id, fingerprint ^ 1),
+        ("my_mod:islands".into(), fingerprint),
+    ] {
+        let (client, end) = local_link();
+        let mut app = join_local(client);
+        let start = WorldMessage::Start {
+            player: PlayerId(0),
+            seed: 1,
+            relief: 30.0,
+            generator: id,
+            fingerprint,
+            materials: WorldMaterials::new(registry().materials()).ids(),
+            start: PlayerPose::default(),
+            flying: true,
+            chunks: 0,
+            next_edit: 0,
+        };
+        send(&end, WORLD, &start);
+        run_until("ending", &mut [&mut app], |apps| ended(apps[0]).is_some());
+        let reason = Goodbye::DifferentVersion.to_string();
+        assert_eq!(ended(&app), Some(reason));
+    }
+}
+
 /// A world with as many materials as possible, with the longest ids, can still be joined.
 #[test]
 fn the_longest_list_of_materials_fits() {
@@ -516,6 +549,8 @@ fn the_longest_list_of_materials_fits() {
         player: PlayerId(0),
         seed: u64::MAX,
         relief: 30.0,
+        generator: "x".repeat(MAX_ID_BYTES),
+        fingerprint: u64::MAX,
         materials: vec!["x".repeat(MAX_ID_BYTES); MAX_MATERIALS],
         start: PlayerPose::default(),
         flying: true,

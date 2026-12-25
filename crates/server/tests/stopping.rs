@@ -63,7 +63,8 @@ impl Drop for Program {
 /// Edits from `next` on for `time`, as fast as a server allows. Returns when each edit was
 /// confirmed by the server.
 fn build_for(time: Duration, to: &str, next: i32) -> Vec<Instant> {
-    let (mut app, mut witness) = (join(to), join(to));
+    // The same game as the program, or it would refuse them.
+    let [mut app, mut witness] = [(); 2].map(|_| join_with(to, nice_voxels_mods::plugin));
     let eye = pillar().as_vec3() * VOXEL_SIZE + Vec3::Y;
     look_from(&mut app, eye);
     run_until("joining", &mut [&mut app, &mut witness], |apps| {
