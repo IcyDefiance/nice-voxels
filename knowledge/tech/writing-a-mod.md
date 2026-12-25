@@ -6,7 +6,7 @@ tags: [modding, materials, terrain]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/modding
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-25T04:33:02Z"
+  at: "2026-12-25T21:28:13Z"
 ---
 
 # Overview
@@ -82,7 +82,7 @@ impl ChunkSource for Plains {
 #[test]
 fn the_terrain_stays_the_same() {
     let fingerprint = plains().fingerprint();
-    assert_eq!(fingerprint, 0x386E_EC23_B1C4_341B, "{fingerprint:#x}");
+    assert_eq!(fingerprint, 0x973E_5F66_AEF6_2489, "{fingerprint:#x}");
 }
 ```
 

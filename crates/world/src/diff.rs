@@ -136,6 +136,7 @@ impl std::error::Error for DiffError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chunk::position;
     use crate::material::testing::{BRICK, LOCKED, STONE, WOOD, materials};
 
     const UNKNOWN: Voxel = Voxel::from_number(LOCKED.number() + 1);
@@ -154,12 +155,12 @@ mod tests {
         let mut edited = generated.clone();
         let changed = [0, 1, 2, 500, 501, CHUNK_VOLUME - 1];
         for (i, voxel) in changed.into_iter().zip([WOOD, WOOD, BRICK, AIR, AIR, WOOD]) {
-            edited.set(i, voxel);
+            edited.set(position(i), voxel);
         }
         let diff = ChunkDiff::between(&generated, &edited);
         assert_eq!(diff.runs.len(), 4);
         let (result, indices) = diff.apply_to(&generated, &materials()).unwrap();
-        assert!((0..CHUNK_VOLUME).all(|i| result.get(i) == edited.get(i)));
+        assert!(result.voxels() == edited.voxels());
         assert_eq!(indices, changed);
         assert!(ChunkDiff::between(&edited, &edited).is_empty());
     }
@@ -177,18 +178,14 @@ mod tests {
                 DiffError::UnknownMaterial(UNKNOWN),
             ),
         ] {
-            assert_eq!(
-                ChunkDiff { runs }.apply_to(&Chunk::AIR, &materials()),
-                Err(error)
-            );
+            let result = ChunkDiff { runs }.apply_to(&Chunk::AIR, &materials());
+            assert_eq!(result.unwrap_err(), error);
         }
         // Players can't place the last material, but it exists.
         let all = ChunkDiff {
             runs: vec![run(0, volume, LOCKED)],
         };
-        assert_eq!(
-            all.apply_to(&Chunk::AIR, &materials()).unwrap().0,
-            Chunk::Uniform(LOCKED)
-        );
+        let (chunk, _) = all.apply_to(&Chunk::AIR, &materials()).unwrap();
+        assert!(chunk.is_all(LOCKED));
     }
 }

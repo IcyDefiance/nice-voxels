@@ -10,8 +10,8 @@ use std::sync::LazyLock;
 use divan::{Bencher, black_box, counter::ItemsCount};
 use glam::IVec3;
 use nice_voxels_world::{
-    AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkMesher, Dirty, Voxel, VoxelPos, World, downsample,
-    index,
+    AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkMesher, Dirty, LocalPos, Voxel, VoxelPos, World,
+    downsample, position,
 };
 use scenes::{Scene, material::STONE};
 
@@ -40,7 +40,7 @@ fn surface(world: &World, x: usize, z: usize) -> VoxelPos {
     let chunk = world.chunk(IVec3::ZERO).unwrap();
     let y = (0..CHUNK_SIZE)
         .rev()
-        .find(|&y| chunk.get(index(x, y, z)) != AIR)
+        .find(|&y| chunk.get(LocalPos::new(x, y, z)) != AIR)
         .unwrap_or(0);
     IVec3::new(x as i32, y as i32, z as i32)
 }
@@ -63,18 +63,18 @@ mod storage {
     fn get_voxel(bencher: Bencher, scene: Scene) {
         let chunk = center(scene);
         let mut seed = 7u64;
-        let indices: Vec<usize> = (0..READS)
+        let positions: Vec<LocalPos> = (0..READS)
             .map(|_| {
                 seed = seed
                     .wrapping_mul(6364136223846793005)
                     .wrapping_add(1442695040888963407);
-                (seed >> 33) as usize % CHUNK_VOLUME
+                position((seed >> 33) as usize % CHUNK_VOLUME)
             })
             .collect();
         bencher.counter(ItemsCount::new(READS)).bench_local(|| {
-            indices
+            positions
                 .iter()
-                .map(|&i| u32::from(chunk.get(black_box(i)).number()))
+                .map(|&pos| u32::from(chunk.get(black_box(pos)).number()))
                 .sum::<u32>()
         });
     }
@@ -93,12 +93,12 @@ mod storage {
     #[divan::bench(args = Scene::ALL)]
     fn set_voxel(bencher: Bencher, scene: Scene) {
         let mut chunk = center(scene).clone();
-        let i = index(31, 31, 31);
-        let values = [chunk.get(i), toggled(chunk.get(i))];
+        let pos = LocalPos::splat(31);
+        let values = [chunk.get(pos), toggled(chunk.get(pos))];
         let mut n = 0;
         bencher.bench_local(|| {
             n ^= 1;
-            chunk.set(black_box(i), values[n])
+            chunk.set(black_box(pos), values[n])
         });
     }
 
@@ -109,7 +109,7 @@ mod storage {
         bencher
             .with_inputs(|| chunk.clone())
             .bench_local_values(|mut c| {
-                c.set(index(31, 31, 31), Voxel::from_number(999));
+                c.set(LocalPos::splat(31), Voxel::from_number(999));
                 c
             });
     }

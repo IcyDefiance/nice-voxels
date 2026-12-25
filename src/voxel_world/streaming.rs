@@ -22,7 +22,8 @@ use bevy::{
 use nice_voxels_modding::Registered;
 use nice_voxels_multiplayer::client::{SimWorld, WorldChanged};
 use nice_voxels_world::{
-    Change, ChunkMesher, ChunkSource, LodSettings, LodTree, Node, affected_meshes, border_masks,
+    AIR, Change, ChunkMesher, ChunkSource, LodSettings, LodTree, Node, affected_meshes,
+    border_masks,
 };
 
 use super::{
@@ -397,7 +398,7 @@ fn load(
         static MESHER: RefCell<ChunkMesher> = RefCell::new(ChunkMesher::new());
     }
     let chunk = source.chunk(node.level, node.pos);
-    if chunk == nice_voxels_world::Chunk::AIR {
+    if chunk.is_all(AIR) {
         return None;
     }
     let borders = border_masks(source, node.level, node.pos, top_level);

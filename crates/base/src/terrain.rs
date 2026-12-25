@@ -284,7 +284,7 @@ impl ChunkSource for Hills {
 #[cfg(test)]
 mod tests {
     use nice_voxels_modding::MaterialRegistry;
-    use nice_voxels_world::chunk_face_mask;
+    use nice_voxels_world::{chunk_face_mask, position};
 
     use super::*;
 
@@ -312,7 +312,7 @@ mod tests {
     #[test]
     fn stays_the_same() {
         let fingerprint = hills().fingerprint();
-        assert_eq!(fingerprint, 0xEC20_E079_0B93_EBFB, "{fingerprint:#x}");
+        assert_eq!(fingerprint, 0x7D80_400D_FDFE_6AC4, "{fingerprint:#x}");
     }
 
     #[test]
@@ -370,15 +370,11 @@ mod tests {
         for (level, pos) in positions(&terrain) {
             let chunk = terrain.chunk(level, pos);
             for i in (0..CHUNK_VOLUME).step_by(97) {
-                let l = IVec3::new(
-                    (i / CHUNK_SIZE % CHUNK_SIZE) as i32,
-                    (i / CHUNK_AREA) as i32,
-                    (i % CHUNK_SIZE) as i32,
-                );
-                let p = pos * CHUNK_SIZE as i32 + l;
+                let l = position(i);
+                let p = pos * CHUNK_SIZE as i32 + l.as_ivec3();
                 assert_eq!(
                     terrain.voxel(level, p),
-                    chunk.get(i),
+                    chunk.get(l),
                     "level {level}, voxel {p}"
                 );
             }

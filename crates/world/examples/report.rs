@@ -18,7 +18,7 @@ use std::f64::consts::PI;
 use std::time::{Duration, Instant};
 
 use glam::IVec3;
-use nice_voxels_world::{AIR, CHUNK_SIZE, Chunk, ChunkMesher, Dirty, World, index};
+use nice_voxels_world::{AIR, CHUNK_SIZE, Chunk, ChunkMesher, Dirty, LocalPos, World};
 use rayon::prelude::*;
 use scenes::{Scene, material::STONE};
 
@@ -128,7 +128,7 @@ fn edit_us(world: &World, x: usize) -> f64 {
     let chunk = world.chunk(IVec3::ZERO).unwrap();
     let y = (0..CHUNK_SIZE)
         .rev()
-        .find(|&y| chunk.get(index(x, y, 31)) != AIR)
+        .find(|&y| chunk.get(LocalPos::new(x, y, 31)) != AIR)
         .unwrap_or(0);
     let p = IVec3::new(x as i32, y as i32, 31);
     let original = world.get_voxel(p);

@@ -6,7 +6,7 @@ tags: [saving, architecture, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/multiplayer/src/save
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-25T04:33:02Z"
+  at: "2026-12-25T15:28:55Z"
 ---
 
 # Overview
@@ -84,7 +84,7 @@ To add a version:
 A material's number depends on the plugins, so a world may have been saved with other numbers than the game has now. If the save's list of ids isn't exactly the game's, `MaterialRegistry::renumber` changes every number in the chunks and the journal:
 
 * **Materials that are still there** get their new number, and [renamed ones](/decisions/mods.md#renaming-a-material) that of their new id.
-* **Materials whose plugin is gone** become [Missing](/decisions/mods.md#missing-materials), for good. The pause menu and the log say which, and where the original is.
+* **Materials whose plugin is gone** become [Missing](/decisions/mods.md#missing-materials), for good. The log lists them, and the pause menu shows the first few and where the original is.
 
 The result is saved the same way as a conversion, before play starts, so a journal never holds a number that means something else in its save. This also happens if plugins only added materials or changed their order.
 

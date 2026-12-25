@@ -27,4 +27,6 @@ When you make a decision, or learn something a future contributor would need, re
   cargo test --locked --workspace
   ```
 
+- Put each type's `impl` blocks directly after the type. Types that only support another one come before it.
+- Doc comments say what an item does, not where it's used, as that's hard to keep up to date.
 - Run the game with `bevy run` or `cargo run`.

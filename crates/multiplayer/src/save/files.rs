@@ -186,11 +186,12 @@ pub fn open(folder: &Path, registry: &Arc<Registry>) -> Result<(WorldFiles, Load
         info!("{what}. The original is in {}.", kept.display());
         if !lost.is_empty() {
             let count: usize = save.chunks.values().map(|diff| diff.count(MISSING)).sum();
-            let lost = lost.join(", ");
-            info!("Replaced {lost}. The world has {count} voxels of missing materials now.");
+            let all = lost.join(", ");
+            info!("Replaced {all}. The world has {count} voxels of missing materials now.");
             notices.push(format!(
                 "Some of the world's materials aren't in the game any more, and were replaced: \
-                 {lost}. The original world was kept as {}.",
+                 {}. The original world was kept as {}.",
+                first_few(&lost),
                 kept.display()
             ));
         }
@@ -261,6 +262,16 @@ fn read_journal(folder: &Path) -> Result<Option<FoundJournal>, SaveError> {
         size: bytes.len(),
         path,
     }))
+}
+
+/// The first few ids, and how many more there are, as a message must fit on the screen.
+fn first_few(ids: &[String]) -> String {
+    const SHOWN: usize = 5;
+    let shown = ids[..ids.len().min(SHOWN)].join(", ");
+    match ids.len().saturating_sub(SHOWN) {
+        0 => shown,
+        more => format!("{shown} and {more} more"),
+    }
 }
 
 impl WorldFiles {

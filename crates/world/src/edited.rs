@@ -9,7 +9,7 @@ use std::sync::{Arc, RwLock, RwLockReadGuard};
 use glam::IVec3;
 use rustc_hash::FxHashMap;
 
-use crate::chunk::{AIR, CHUNK_AREA, CHUNK_SIZE, Chunk, Voxel, index};
+use crate::chunk::{AIR, CHUNK_SIZE, Chunk, Voxel, index, position};
 use crate::diff::{ChunkDiff, DiffError};
 use crate::edit::{EditCommand, chunk_in_limits};
 use crate::lod::coarse_voxel;
@@ -129,7 +129,7 @@ impl EditedWorld {
         for chunk in rebuilt {
             let (pos, chunk, indices) = chunk?;
             let origin = pos * CHUNK_SIZE as i32;
-            changed.extend(indices.into_iter().map(|i| origin + local(i)));
+            changed.extend(indices.into_iter().map(|i| origin + position(i).as_ivec3()));
             if edits.insert(Node { level: 0, pos }, chunk).is_some() {
                 return Err(DiffError::DuplicateChunk);
             }
@@ -151,11 +151,12 @@ impl EditedWorld {
                 let mut chunk = None;
                 let mut changed = Vec::new();
                 for &(_, i) in *voxels {
-                    let p = pos * CHUNK_SIZE as i32 + local(i);
+                    let l = position(i);
+                    let p = pos * CHUNK_SIZE as i32 + l.as_ivec3();
                     let voxel = world.coarse_value(&edits, level, p);
                     if voxel != world.base.voxel(level, p) {
                         let chunk = chunk.get_or_insert_with(|| world.base.chunk(level, pos));
-                        chunk.set(i, voxel);
+                        chunk.set(l, voxel);
                         changed.push(p);
                     }
                 }
@@ -253,7 +254,7 @@ impl EditedWorld {
     fn lookup(&self, edits: &Edits, level: u32, p: VoxelPos) -> Voxel {
         let (pos, l) = split(p);
         match edits.get(&Node { level, pos }) {
-            Some(chunk) => chunk.get(index(l.x, l.y, l.z)),
+            Some(chunk) => chunk.get(l),
             None => self.base.voxel(level, p),
         }
     }
@@ -299,7 +300,7 @@ impl EditedWorld {
             let chunk = edits
                 .entry(node)
                 .or_insert_with(|| Arc::new(self.base.chunk(level, pos)));
-            Arc::make_mut(chunk).set(index(l.x, l.y, l.z), voxel);
+            Arc::make_mut(chunk).set(l, voxel);
             match touched.iter_mut().find(|(n, ..)| *n == node) {
                 Some((_, lo, hi)) => {
                     *lo = lo.min(l);
@@ -348,15 +349,6 @@ pub(crate) fn in_parallel<T: Sync, R: Send>(
         });
         results.flatten().collect()
     })
-}
-
-/// The local coordinates of index `i` in a chunk: the reverse of [`index`].
-fn local(i: usize) -> IVec3 {
-    IVec3::new(
-        (i / CHUNK_SIZE % CHUNK_SIZE) as i32,
-        (i / CHUNK_AREA) as i32,
-        (i % CHUNK_SIZE) as i32,
-    )
 }
 
 /// Calls `f` for each voxel from `min` (inclusive) to `max` (exclusive).
@@ -408,12 +400,12 @@ impl ChunkSource for EditedWorld {
                 found = match edits.get(&Node { level: 0, pos }) {
                     None => self.base.any_solid(min, max),
                     Some(chunk) => {
-                        let (min, max) = ((min - origin).as_uvec3(), (max - origin).as_uvec3());
+                        let (min, max) =
+                            ((min - origin).as_usizevec3(), (max - origin).as_usizevec3());
                         let mut columns =
                             (min.y..max.y).flat_map(|y| (min.x..max.x).map(move |x| (x, y)));
                         columns.any(|(x, y)| {
-                            let row = index(x as usize, y as usize, 0);
-                            (min.z..max.z).any(|z| chunk.get(row + z as usize) != AIR)
+                            (min.z..max.z).any(|z| chunk.get(LocalPos::new(x, y, z)) != AIR)
                         })
                     }
                 };
@@ -623,7 +615,9 @@ pub(crate) mod tests {
         assert!(a.edited_count() > 20);
         assert_eq!(a.edited_count(), b.edited_count());
         for (node, chunk) in a.read().iter() {
-            assert_eq!(Some(chunk), b.read().get(node), "{node:?}");
+            let b = b.read();
+            let other = b.get(node).unwrap();
+            assert!(chunk.voxels() == other.voxels(), "{node:?}");
         }
     }
 

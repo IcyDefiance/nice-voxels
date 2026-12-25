@@ -7,8 +7,8 @@ use std::ops::Range;
 
 use glam::IVec3;
 
-use crate::chunk::{AIR, CHUNK_SIZE, Chunk, Voxel, index};
-use crate::world::{ChunkPos, FACES, VoxelPos, split};
+use crate::chunk::{AIR, CHUNK_SIZE, Chunk, Voxel};
+use crate::world::{ChunkPos, FACES, LocalPos, VoxelPos, split};
 
 /// Which voxels in one outer layer of a chunk are solid: one bit per voxel, in 62 rows.
 ///
@@ -38,7 +38,7 @@ pub trait ChunkSource: Send + Sync {
     /// The voxel at `p`, in voxels of LOD level `level`.
     fn voxel(&self, level: u32, p: VoxelPos) -> Voxel {
         let (pos, l) = split(p);
-        self.chunk(level, pos).get(index(l.x, l.y, l.z))
+        self.chunk(level, pos).get(l)
     }
 
     /// Whether any full-detail voxel from `min` (inclusive) to `max` (exclusive) is solid.
@@ -98,12 +98,12 @@ pub fn chunk_face_mask(chunk: &Chunk, face: usize) -> FaceMask {
     }
     std::array::from_fn(|row| {
         (0..CHUNK_SIZE).fold(0, |bits, bit| {
-            let i = match face / 2 {
-                0 => index(layer, row, bit),
-                1 => index(row, layer, bit),
-                _ => index(bit, row, layer),
+            let pos = match face / 2 {
+                0 => LocalPos::new(layer, row, bit),
+                1 => LocalPos::new(row, layer, bit),
+                _ => LocalPos::new(bit, row, layer),
             };
-            bits | ((chunk.get(i) != AIR) as u64) << bit
+            bits | ((chunk.get(pos) != AIR) as u64) << bit
         })
     })
 }

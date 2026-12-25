@@ -31,7 +31,7 @@ mod replay;
 mod source;
 mod world;
 
-pub use chunk::{AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, Paletted, Voxel, index};
+pub use chunk::{AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, Paletted, Voxel, index, position};
 pub use diff::{ChunkDiff, DiffError};
 pub use edit::{EditCommand, EditError, EditOp, EditShape, REACH, WORLD_LIMIT};
 pub use edited::{

@@ -5,10 +5,10 @@ use std::sync::{Arc, OnceLock};
 
 use glam::IVec3;
 
-use crate::chunk::{AIR, CHUNK_SIZE, Voxel, index};
+use crate::chunk::{AIR, CHUNK_SIZE, CHUNK_VOLUME, Voxel};
 use crate::material::{MaterialRegistry, RegisterError, is_valid_id};
 use crate::source::ChunkSource;
-use crate::world::split;
+use crate::world::{LocalPos, split};
 
 /// Seed and relief of the terrain that fingerprints are made from.
 const SAMPLE: (u64, f32) = (42, 300.0);
@@ -103,16 +103,23 @@ impl Fnv {
     }
 }
 
-/// A hash of the bytes of chunks around the ground.
+/// A hash of the voxels in chunks around the ground.
 fn hash_samples(source: &dyn ChunkSource) -> u64 {
     let size = CHUNK_SIZE as i32;
     let mut hash = Fnv::default();
+    let mut voxels = vec![AIR; CHUNK_VOLUME];
     for level in 0..SAMPLE_LEVELS {
         for (x, z) in SAMPLE_COLUMNS {
             let ground = ground(source, (x * size) << level, (z * size) << level) >> level;
             for dy in -1..=1 {
                 let pos = IVec3::new(x, ground.div_euclid(size) + dy, z);
-                hash.add(source.chunk(level, pos).to_bytes());
+                source.chunk(level, pos).unpack(&mut voxels);
+
+                // By runs, as that's much faster than each voxel by itself.
+                for run in voxels.chunk_by(|a, b| a == b) {
+                    hash.add(run[0].number().to_le_bytes());
+                    hash.add((run.len() as u32).to_le_bytes());
+                }
             }
         }
     }
@@ -126,7 +133,7 @@ fn ground(source: &dyn ChunkSource, x: i32, z: i32) -> i32 {
     let (mut pos, l) = split(IVec3::new(x, range.end, z));
     while (pos.y + 1) * CHUNK_SIZE as i32 > range.start {
         let chunk = source.chunk(0, pos);
-        let solid = |y: &usize| chunk.get(index(l.x, *y, l.z)) != AIR;
+        let solid = |y: &usize| chunk.get(LocalPos::new(l.x, *y, l.z)) != AIR;
         if let Some(y) = (0..CHUNK_SIZE).rev().find(solid) {
             return pos.y * CHUNK_SIZE as i32 + y as i32 + 1;
         }
@@ -204,7 +211,9 @@ impl fmt::Debug for Registry {
 mod tests {
     use super::*;
     use crate::bumps::Bumps;
+    use crate::chunk::Chunk;
     use crate::material::Material;
+    use crate::world::ChunkPos;
 
     const IDS: [&str; 3] = ["test:stone", "test:dirt", "test:grass"];
 
@@ -251,6 +260,33 @@ mod tests {
             Bumps::with_materials(seed, relief, [b, a, c])
         });
         assert_ne!(swapped.fingerprint(), original);
+    }
+
+    /// Terrain with the same voxels, but another palette in each chunk.
+    struct OtherPalettes(Bumps);
+
+    impl ChunkSource for OtherPalettes {
+        fn chunk(&self, level: u32, pos: ChunkPos) -> Chunk {
+            let mut chunk = self.0.chunk(level, pos);
+            let voxel = chunk.get(LocalPos::ZERO);
+            chunk.set(LocalPos::ZERO, Voxel::from_number(99));
+            chunk.set(LocalPos::ZERO, voxel);
+
+            chunk
+        }
+
+        fn surface_range(&self) -> std::ops::Range<i32> {
+            self.0.surface_range()
+        }
+    }
+
+    #[test]
+    fn fingerprints_dont_depend_on_how_chunks_are_stored() {
+        let original = bumps("test:bumps").fingerprint();
+        let other = Generator::new("test:bumps", IDS, |seed, relief, materials| {
+            OtherPalettes(Bumps::with_materials(seed, relief, materials))
+        });
+        assert_eq!(other.fingerprint(), original);
     }
 
     #[test]
