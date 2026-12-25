@@ -105,7 +105,7 @@ pub enum Change {
     Remove(Node),
 }
 
-/// Chooses the chunks to load and draw. See the [module docs](self).
+/// Chooses the chunks to load and draw. The docs at the top of `lod_tree.rs` explain how.
 pub struct LodTree {
     settings: LodSettings,
     top_level: u32,

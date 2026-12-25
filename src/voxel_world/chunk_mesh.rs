@@ -9,7 +9,7 @@ use bevy::{
     prelude::*,
 };
 use binary_greedy_meshing::Face;
-use nice_voxels_world::{Quad, Voxel, terrain::material};
+use nice_voxels_world::{Quad, Voxel, material};
 
 /// A mesh ready to spawn. Positions are in voxels from the chunk's lowest corner.
 pub struct ChunkMesh {

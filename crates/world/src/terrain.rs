@@ -11,12 +11,9 @@ use fastnoise_lite::{FastNoiseLite, NoiseType};
 use rustc_hash::FxHashMap;
 
 use crate::chunk::{AIR, CHUNK_AREA, CHUNK_SIZE, CHUNK_VOLUME, Chunk, Voxel, index};
+use crate::material::*;
 use crate::source::{ChunkSource, FaceMask};
 use crate::world::{ChunkPos, VoxelPos};
-
-/// Materials the terrain is made of, among others.
-pub use crate::material;
-use material::*;
 
 /// A hash of sample terrain, which changes whenever the generator does. A client can only join a
 /// server with the same fingerprint, because both generate the terrain themselves.
