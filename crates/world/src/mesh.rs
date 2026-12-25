@@ -1,16 +1,15 @@
 //! Meshing a chunk with `binary-greedy-meshing`.
 //!
-//! The mesher takes a 64³ buffer: the chunk's 62³ voxels plus a one-voxel border copied from
-//! the six face neighbours. Edge and corner border voxels are never read for face culling, so
-//! they stay air. Every non-air voxel counts as opaque; there is no transparency yet.
+//! The mesher takes a 64³ buffer: the chunk's 62³ voxels plus a one-voxel border. Only whether the
+//! border is solid matters, which comes as a mask for each of the six neighbours. Edge and corner
+//! border voxels are never read, so they stay air. Every non-air voxel counts as opaque; there is
+//! no transparency yet.
 
 use binary_greedy_meshing as bgm;
 use bytemuck::TransparentWrapper;
-use glam::IVec3;
 
 use crate::chunk::{AIR, CHUNK_SIZE, Chunk, Voxel};
 use crate::source::{FULL_ROW, FaceMask};
-use crate::world::{ChunkPos, FACES, LocalPos, World};
 
 /// Voxels along one edge of the padded buffer.
 const P: usize = CHUNK_SIZE + 2;
@@ -55,45 +54,8 @@ impl ChunkMesher {
         self.mesher.quads.iter().map(Vec::len).sum()
     }
 
-    /// Meshes the chunk at `pos`, skipping chunks that can have no faces. Returns the quad count.
-    pub fn mesh_chunk(&mut self, world: &World, pos: ChunkPos) -> usize {
-        if has_no_faces(world, pos) {
-            for q in &mut self.mesher.quads {
-                q.clear();
-            }
-            return 0;
-        }
-        self.gather(world, pos);
-        self.mesh();
-        self.quad_count()
-    }
-
-    /// Fills the padded buffer and opaque mask from the chunk at `pos` and its neighbours.
-    pub fn gather(&mut self, world: &World, pos: ChunkPos) {
-        let get = |d: IVec3| world.chunk(pos + d).unwrap_or(&Chunk::AIR);
-        let center = get(IVec3::ZERO);
-        let [nx, px, ny, py, nz, pz] = FACES.map(get);
-        for ly in 0..CHUNK_SIZE {
-            for lx in 0..CHUNK_SIZE {
-                let row = self.fill_row(lx + 1, ly + 1, center, lx, ly);
-                let below = nz.get(LocalPos::new(lx, ly, CHUNK_SIZE - 1));
-                let above = pz.get(LocalPos::new(lx, ly, 0));
-                self.voxels[row] = below;
-                self.voxels[row + P - 1] = above;
-                let r = row / P;
-                self.opaque[r] |= (below != AIR) as u64 | ((above != AIR) as u64) << (P - 1);
-            }
-        }
-        for l in 0..CHUNK_SIZE {
-            self.fill_row(0, l + 1, nx, CHUNK_SIZE - 1, l);
-            self.fill_row(P - 1, l + 1, px, 0, l);
-            self.fill_row(l + 1, 0, ny, l, CHUNK_SIZE - 1);
-            self.fill_row(l + 1, P - 1, py, l, 0);
-        }
-    }
-
     /// Meshes `chunk`, culling its border faces against `borders`: the solid voxels around it, one
-    /// mask for each of [`FACES`]. See [`border_masks`](crate::source::border_masks). Returns the
+    /// mask for each of [`FACES`](crate::FACES). See [`border_masks`](crate::source::border_masks). Returns the
     /// quad count.
     pub fn mesh_with_borders(&mut self, chunk: &Chunk, borders: &[FaceMask; 6]) -> usize {
         let buried = || borders.iter().flatten().all(|&row| row == FULL_ROW);
@@ -134,7 +96,7 @@ impl ChunkMesher {
         row
     }
 
-    /// Meshes the gathered buffer.
+    /// Meshes what the buffers hold.
     pub fn mesh(&mut self) {
         self.mesher.clear();
         let numbers = Voxel::peel_slice(&self.voxels);
@@ -143,86 +105,75 @@ impl ChunkMesher {
     }
 }
 
-/// Whether the chunk at `pos` can't have any faces: it's air, or solid and walled in by solid
-/// uniform neighbours.
-fn has_no_faces(world: &World, pos: ChunkPos) -> bool {
-    match world.chunk(pos) {
-        None | Some(Chunk::Uniform(AIR)) => true,
-        Some(Chunk::Uniform(_)) => FACES
-            .iter()
-            .all(|&d| matches!(world.chunk(pos + d), Some(Chunk::Uniform(v)) if *v != AIR)),
-        Some(Chunk::Paletted(_)) => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::material::testing::STONE;
-    use crate::world::Dirty;
+    use crate::positions::{FACES, LocalPos};
+    use crate::source::chunk_face_mask;
+
+    /// Borders with air all around.
+    const OPEN: [FaceMask; 6] = [[0; CHUNK_SIZE]; 6];
+
+    fn cube(pos: LocalPos) -> Chunk {
+        let mut chunk = Chunk::AIR;
+        chunk.set(pos, STONE);
+
+        chunk
+    }
 
     #[test]
     fn single_cube_has_six_quads() {
-        let mut world = World::new();
-        world.set_voxel(IVec3::new(10, 20, 30), STONE, &mut Dirty::default());
-        let mut mesher = ChunkMesher::new();
-        assert_eq!(mesher.mesh_chunk(&world, IVec3::ZERO), 6);
+        let chunk = cube(LocalPos::new(10, 20, 30));
+        assert_eq!(ChunkMesher::new().mesh_with_borders(&chunk, &OPEN), 6);
     }
 
     #[test]
     fn faces_between_chunks_are_culled() {
-        let mut world = World::new();
-        let mut dirty = Dirty::default();
-        // Two cubes touching across the border at x = 62.
-        world.set_voxel(IVec3::new(61, 5, 5), STONE, &mut dirty);
-        world.set_voxel(IVec3::new(62, 5, 5), STONE, &mut dirty);
         let mut mesher = ChunkMesher::new();
-        assert_eq!(mesher.mesh_chunk(&world, IVec3::ZERO), 5);
-        assert_eq!(mesher.mesh_chunk(&world, IVec3::X), 5);
-    }
+        for face in 0..FACES.len() {
+            // A cube at the border, and one in the neighbour that may touch it.
+            let (axis, last) = (face / 2, CHUNK_SIZE - 1);
+            let (mut near, mut far) = (LocalPos::new(5, 9, 17), LocalPos::new(5, 9, 17));
+            (near[axis], far[axis]) = if face % 2 == 0 { (0, last) } else { (last, 0) };
+            let mut quads = |far| {
+                let mut borders = OPEN;
+                borders[face] = chunk_face_mask(&cube(far), face ^ 1);
+                mesher.mesh_with_borders(&cube(near), &borders)
+            };
 
-    #[test]
-    fn border_masks_match_real_neighbours() {
-        use crate::source::chunk_face_mask;
-        use crate::{ChunkSource, bumps::Bumps};
-        let terrain = Bumps::new(5, 30.0);
-        let mut world = World::new();
-        for d in FACES.into_iter().chain([IVec3::ZERO]) {
-            world.insert(d, terrain.chunk(0, d));
+            assert_eq!(quads(far), 5, "face {face}");
+            for other in (0..3).filter(|&other| other != axis) {
+                let mut beside = far;
+                beside[other] += 1;
+                assert_eq!(quads(beside), 6, "face {face}");
+            }
         }
-        let borders =
-            std::array::from_fn(|f| chunk_face_mask(world.chunk(FACES[f]).unwrap(), f ^ 1));
-        let (mut a, mut b) = (ChunkMesher::new(), ChunkMesher::new());
-        a.mesh_chunk(&world, IVec3::ZERO);
-        assert!(b.mesh_with_borders(world.chunk(IVec3::ZERO).unwrap(), &borders) > 0);
-        assert_eq!(a.quads(), b.quads());
     }
 
     #[test]
     fn flat_slab_merges_into_few_quads() {
-        let mut world = World::new();
-        world.fill_box(
-            IVec3::ZERO,
-            IVec3::new(62, 4, 62),
-            STONE,
-            &mut Dirty::default(),
-        );
-        let mut mesher = ChunkMesher::new();
-        // Top, bottom and four sides, each merged into one quad.
-        assert_eq!(mesher.mesh_chunk(&world, IVec3::ZERO), 6);
-    }
-
-    #[test]
-    fn buried_chunk_is_skipped() {
-        let mut world = World::new();
-        for x in -1..=1 {
-            for y in -1..=1 {
-                for z in -1..=1 {
-                    world.insert(IVec3::new(x, y, z), Chunk::Uniform(STONE));
+        let mut chunk = Chunk::AIR;
+        for x in 0..CHUNK_SIZE {
+            for y in 0..4 {
+                for z in 0..CHUNK_SIZE {
+                    chunk.set(LocalPos::new(x, y, z), STONE);
                 }
             }
         }
-        assert!(has_no_faces(&world, IVec3::ZERO));
-        assert!(!has_no_faces(&world, IVec3::X));
+        // Top, bottom and four sides, each merged into one quad.
+        assert_eq!(ChunkMesher::new().mesh_with_borders(&chunk, &OPEN), 6);
+    }
+
+    #[test]
+    fn buried_chunks_have_no_faces() {
+        let mut mesher = ChunkMesher::new();
+        let chunk = Chunk::Uniform(STONE);
+        let mut borders = [[FULL_ROW; CHUNK_SIZE]; 6];
+        assert_eq!(mesher.mesh_with_borders(&chunk, &borders), 0);
+
+        // One voxel of air next to it.
+        borders[3][20] ^= 1 << 40;
+        assert_eq!(mesher.mesh_with_borders(&chunk, &borders), 1);
     }
 }

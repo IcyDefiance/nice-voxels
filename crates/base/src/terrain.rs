@@ -300,7 +300,7 @@ mod tests {
                 let size = CHUNK_SIZE as i32;
                 let y = terrain.height((x * size) << level, (z * size) << level) >> level;
                 for dy in -1..=1 {
-                    out.push((level, IVec3::new(x, y.div_euclid(size) + dy, z)));
+                    out.push((level, ChunkPos::new(x, y.div_euclid(size) + dy, z)));
                 }
             }
         }
@@ -358,7 +358,7 @@ mod tests {
                 assert_eq!(
                     terrain.face_mask(level, pos, face),
                     chunk_face_mask(&chunk, face),
-                    "level {level}, chunk {pos}, face {face}"
+                    "level {level}, chunk {pos:?}, face {face}"
                 );
             }
         }
@@ -371,7 +371,7 @@ mod tests {
             let chunk = terrain.chunk(level, pos);
             for i in (0..CHUNK_VOLUME).step_by(97) {
                 let l = position(i);
-                let p = pos * CHUNK_SIZE as i32 + l.as_ivec3();
+                let p = pos.origin() + l.as_ivec3();
                 assert_eq!(
                     terrain.voxel(level, p),
                     chunk.get(l),

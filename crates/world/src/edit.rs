@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::chunk::{AIR, CHUNK_SIZE, Voxel};
 use crate::material::MaterialRegistry;
-use crate::world::{BLOCK, ChunkPos, VoxelPos};
+use crate::positions::{BLOCK, ChunkPos, VoxelPos};
 
 /// How far a player can reach, in voxels from their eye: 4.5 m.
 pub const REACH: f32 = 18.0;

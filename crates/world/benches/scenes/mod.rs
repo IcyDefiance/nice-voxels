@@ -8,7 +8,10 @@ use std::fmt;
 use fastnoise_lite::{FastNoiseLite, FractalType, NoiseType};
 use glam::IVec3;
 
-use nice_voxels_world::{AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkPos, Voxel, World, index};
+use nice_voxels_world::{
+    AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkMesher, ChunkPos, FACES, FaceMask, Voxel,
+    chunk_face_mask, index,
+};
 
 /// Materials used by the scenes.
 pub mod material {
@@ -85,18 +88,17 @@ impl Scene {
         Chunk::from_dense(&dense)
     }
 
-    /// Generates the chunks within `radius` chunks of the origin, at LOD level `level`.
-    pub fn region(self, level: u32, radius: i32) -> World {
-        let mut world = World::new();
-        for x in -radius..=radius {
-            for y in -radius..=radius {
-                for z in -radius..=radius {
-                    let pos = IVec3::new(x, y, z);
-                    world.insert(pos, self.chunk(level, pos));
-                }
-            }
+    /// Generates the chunk at the origin of LOD level `level`, and what surrounds it.
+    pub fn centre(self, level: u32) -> Centre {
+        let border = |face: usize| {
+            let neighbour = self.chunk(level, ChunkPos(FACES[face]));
+            chunk_face_mask(&neighbour, face ^ 1)
+        };
+
+        Centre {
+            chunk: self.chunk(level, ChunkPos::ZERO),
+            borders: std::array::from_fn(border),
         }
-        world
     }
 }
 
@@ -110,7 +112,7 @@ impl fmt::Display for Scene {
 fn world_pos(level: u32, pos: ChunkPos, local: [usize; 3]) -> IVec3 {
     let half = (1 << level) >> 1;
     let local = IVec3::from(local.map(|c| c as i32));
-    ((pos * CHUNK_SIZE as i32 + local) << level) + half
+    ((pos.origin() + local) << level) + half
 }
 
 fn terrain_chunk(level: u32, pos: ChunkPos) -> Chunk {
@@ -268,5 +270,19 @@ fn noise(p: IVec3) -> Voxel {
         AIR
     } else {
         Voxel::from_number(1 + ((h >> 1) % 4) as u16)
+    }
+}
+
+/// A chunk with real neighbours.
+pub struct Centre {
+    pub chunk: Chunk,
+    /// The solid voxels around it, one mask for each of [`FACES`].
+    borders: [FaceMask; 6],
+}
+
+impl Centre {
+    /// Returns the number of quads.
+    pub fn mesh(&self, mesher: &mut ChunkMesher) -> usize {
+        mesher.mesh_with_borders(&self.chunk, &self.borders)
     }
 }

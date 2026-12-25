@@ -8,11 +8,11 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 
 ## World crate: storage
 
-- [x] crates/world/src/lib.rs @ 38beaa5b7e3e
-- [x] crates/world/src/material.rs @ e6de802f21d1
+- [x] crates/world/src/lib.rs @ feb08c090281
+- [x] crates/world/src/material.rs @ f88712fcb36a
 - [x] crates/world/src/packed.rs @ 495ed4400c2b
-- [x] crates/world/src/chunk.rs @ 799f5415d521
-- [ ] crates/world/src/world.rs
+- [x] crates/world/src/chunk.rs @ 8944c7fb5ada
+- [x] crates/world/src/positions.rs @ 4b51d96a7814
 
 ## World crate: generators and meshing
 

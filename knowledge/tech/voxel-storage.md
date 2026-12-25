@@ -1,13 +1,13 @@
 ---
 type: Technology
 title: "Voxel storage and meshing"
-description: "62³ paletted chunks in a sparse map, meshed with binary-greedy-meshing, with LOD by halving resolution; benchmark results show a 2 km view fits comfortably on the CPU side."
+description: "62³ paletted chunks, meshed with binary-greedy-meshing, with LOD by halving resolution; benchmark results show a 2 km view fits comfortably on the CPU side."
 tags: [voxels, storage, meshing, lod, performance]
 status: draft
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/world
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-25T02:14:47Z"
+  at: "2026-12-25T22:10:25Z"
 ---
 
 # Summary
@@ -21,12 +21,12 @@ The page is a draft because the LOD scheme is a recommendation, not a decision.
 * **Size: 62³ voxels (15.5 m). Decided.** `binary-greedy-meshing` stores each column as a `u64` bitmask: 62 voxels plus one neighbour voxel at each end. 64³ chunks would need `u128` columns or a separate border pass, either slower or more complex. 60³ would align with the 1 m grid but needs a custom mesher; it remains an option if 1 m blocks crossing chunk borders turn out costly.
 * **Uniform chunks** (all air, all stone) are a single `u16`: 16 bytes in all.
 * **Other chunks** store a palette of materials and packed indices at 1, 2, 4, 8 or 16 bits per voxel. Each 62-voxel row takes a whole number of `u64` words (about 3% spare bits), so rows unpack without straddling words. A chunk that drops back to one material collapses to uniform.
-* **The world** is a hash map from chunk position to chunk. A missing chunk is air.
-* **Positions** are `IVec3` from `glam`, the maths crate Bevy re-exports, so the crate needs no Bevy dependency. Its `glam` version must stay in step with Bevy's, or the two `IVec3`s are different types.
+* **The world** is generated terrain plus the chunks that edits touched; see [Editing](#editing).
+* **Positions** are, or hold, an `IVec3` from `glam`, the maths crate Bevy re-exports, so the crate needs no Bevy dependency. Its `glam` version must stay in step with Bevy's, or the two `IVec3`s are different types.
 
 # Meshing
 
-* For each chunk, the 62³ voxels plus a one-voxel border from the six face neighbours are copied into a 64³ buffer, with a solid-voxel mask per column. Then `fast_mesh` runs. Edge and corner border voxels are unused because there's no ambient occlusion yet.
+* For each chunk, the 62³ voxels are copied into a 64³ buffer, with a solid-voxel mask per column. The one-voxel border around them is only filled in the masks, from the outer layers of the six face neighbours. Then `fast_mesh` runs. Edge and corner border voxels are unused because there's no ambient occlusion yet.
 * Output is 8-byte quads, grouped by face direction.
 * All-air chunks, and solid chunks walled in by solid uniform neighbours, are skipped without meshing.
 * Every non-air voxel is opaque; transparency isn't wired up yet.
@@ -58,6 +58,7 @@ cargo run -p nice-voxels-world --release --example report
 | Same house, carved at 0.25 m | 123,152 | 1,748 | 454 | 157 µs |
 | 50% random noise (worst case) | 123,152 | 120,253 | 319,044 | 2.3 ms |
 
+* **Measured again 2026-12-25** through `mesh_with_borders`, as the game meshes: about 137 µs for a terrain chunk, against 151 µs with whole neighbours. The quads are the same.
 * **Meshing time is mostly copying, not meshing.** `fast_mesh` takes about 36 µs; building the padded buffer takes about 115 µs, mostly unpacking palette indices. Keeping per-chunk column masks up to date on edit, or deriving them from packed indices, could cut this further.
 * **Carving costs quads, not memory.** The carved house has 6.5× the quads of the plain one but the same storage size.
 * **On 32 threads**, meshing runs at about 10 µs per terrain chunk, 14.7× one thread.
@@ -74,7 +75,7 @@ cargo run -p nice-voxels-world --release --example report
 | Adding a material that widens the palette (terrain, 2 → 4 bits) | ~350 µs |
 | Downsampling 8 edited chunks into 1 LOD chunk | ~2 ms |
 
-These first measurements used a plain chunk map with every neighbour stored, before the game could edit. [Editing](#editing) has the numbers for the way the game edits now.
+These first measurements used a plain chunk map with every neighbour stored, before the game could edit. That map was removed on 2026-12-25, and its edit benchmarks with it. [Editing](#editing) has the numbers for the way the game edits now.
 
 The 8-chunk corner case is the main cost of 62³ chunks not aligning with the 1 m grid. Edits are rare enough that this is fine, but bulk tools (fill, paste) should batch remeshing.
 

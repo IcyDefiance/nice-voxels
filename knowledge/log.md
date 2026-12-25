@@ -3,6 +3,8 @@
 ## 2026-12-25
 
 * **Voxels**: `Voxel` is a type of its own instead of another name for `u16`, so material numbers can't be mixed up with others; see [materials](/decisions/mods.md#materials). Saves, messages and speed stay the same.
+* **Voxels**: `ChunkPos` is a type of its own instead of another name for `IVec3`, so chunk and voxel positions can't be mixed up. `VoxelPos` stays a plain vector, as it's mostly used for vector maths.
+* **Voxels**: Removed `World`, a plain map of chunks that only tests and benchmarks used, and its own way of meshing. The [benchmarks](/tech/voxel-storage.md#results) now mesh as the game does.
 * **Saving**: Until 1.0, changes may [stop existing worlds from opening](/decisions/saving.md). The first one: a generator's [fingerprint](/decisions/mods.md#generators) is now a hash of voxels instead of stored chunks, so storage can change freely. Worlds saved in format 2 before this are refused.
 
 ## 2026-12-24

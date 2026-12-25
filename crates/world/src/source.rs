@@ -8,7 +8,7 @@ use std::ops::Range;
 use glam::IVec3;
 
 use crate::chunk::{AIR, CHUNK_SIZE, Chunk, Voxel};
-use crate::world::{ChunkPos, FACES, LocalPos, VoxelPos, split};
+use crate::positions::{ChunkPos, FACES, LocalPos, VoxelPos, split};
 
 /// Which voxels in one outer layer of a chunk are solid: one bit per voxel, in 62 rows.
 ///
@@ -127,12 +127,12 @@ pub fn border_masks(
         // The neighbour's layer that touches this chunk.
         let touching = face ^ 1;
         let mut mask = source.face_mask(level, neighbour, touching);
-        let two = IVec3::splat(2);
         // If both chunks share a parent, the neighbour can't be drawn at the coarser level.
-        let parent = neighbour.div_euclid(two);
-        if level < top_level && parent != pos.div_euclid(two) {
+        let parent = neighbour.parent();
+        if level < top_level && parent != pos.parent() {
             let coarse = source.face_mask(level + 1, parent, touching);
-            and_coarser(&mut mask, &coarse, row_bit(face, neighbour.rem_euclid(two)));
+            let half = neighbour.rem_euclid(IVec3::splat(2));
+            and_coarser(&mut mask, &coarse, row_bit(face, half));
         }
         if level > 0 {
             for quadrant in 0..4 {
@@ -143,7 +143,7 @@ pub fn border_masks(
                     1 => IVec3::new(row, layer, bit),
                     _ => IVec3::new(bit, row, layer),
                 };
-                let fine = source.face_mask(level - 1, neighbour * 2 + child, touching);
+                let fine = source.face_mask(level - 1, neighbour.child(child), touching);
                 and_finer(&mut mask, &fine, (row as usize, bit as usize));
             }
         }
@@ -251,7 +251,7 @@ mod tests {
         coarser: u32,
     ) -> u32 {
         let near = pos + FACES[face];
-        let far = near.div_euclid(IVec3::splat(1 << coarser));
+        let far = ChunkPos(near.div_euclid(IVec3::splat(1 << coarser)));
         let a = source.face_mask(level, pos, face);
         let b = source.face_mask(level + coarser, far, face ^ 1);
         let a_faces = drawn_faces(source, level, pos, face);
@@ -264,8 +264,8 @@ mod tests {
                 let (fr, fc) = (row * CHUNK_SIZE + r, bit * CHUNK_SIZE + c);
                 let coarse = |m: &FaceMask| m[fr >> coarser] >> (fc >> coarser) & 1 == 1;
                 match (fine(&a), coarse(&b)) {
-                    (true, false) => assert!(fine(&a_faces), "gap in {level} {pos} {face}"),
-                    (false, true) => assert!(coarse(&b_faces), "gap in {level} {pos} {face}"),
+                    (true, false) => assert!(fine(&a_faces), "gap in {level} {pos:?} {face}"),
+                    (false, true) => assert!(coarse(&b_faces), "gap in {level} {pos:?} {face}"),
                     _ => continue,
                 }
                 steps += 1;
@@ -286,12 +286,10 @@ mod tests {
                 );
                 let y = (y >> level).div_euclid(CHUNK_SIZE as i32);
                 for dy in -1..=1 {
-                    let pos = IVec3::new(x, y + dy, z);
+                    let pos = ChunkPos::new(x, y + dy, z);
                     for (face, d) in FACES.into_iter().enumerate() {
                         steps[0] += check_border(&source, level, pos, face, 0);
-                        let near = pos + d;
-                        let two = IVec3::splat(2);
-                        if near.div_euclid(two) != pos.div_euclid(two) {
+                        if (pos + d).parent() != pos.parent() {
                             steps[1] += check_border(&source, level, pos, face, 1);
                         }
                     }
@@ -337,15 +335,14 @@ mod tests {
         }
         let mut steps = 0;
         for level in 0..3 {
-            let around = corner.div_euclid(IVec3::splat(size << level));
+            let around = ChunkPos(corner.div_euclid(IVec3::splat(size << level)));
             for x in -1..=0 {
                 for y in -1..=0 {
                     for z in -1..=0 {
                         let pos = around + IVec3::new(x, y, z);
                         for (face, d) in FACES.into_iter().enumerate() {
                             steps += check_border(&world, level, pos, face, 0);
-                            let two = IVec3::splat(2);
-                            if (pos + d).div_euclid(two) != pos.div_euclid(two) {
+                            if (pos + d).parent() != pos.parent() {
                                 steps += check_border(&world, level, pos, face, 1);
                             }
                         }

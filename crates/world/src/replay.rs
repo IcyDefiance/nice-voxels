@@ -12,10 +12,10 @@ use rustc_hash::FxHashMap;
 use crate::chunk::CHUNK_SIZE;
 use crate::diff::{ChunkDiff, DiffError};
 use crate::edit::EditCommand;
-use crate::edited::{for_each_voxel, in_parallel};
+use crate::edited::{for_each_chunk, for_each_voxel, in_parallel};
 use crate::material::MaterialRegistry;
+use crate::positions::ChunkPos;
 use crate::source::ChunkSource;
-use crate::world::{ChunkPos, split};
 
 /// What edits changed in each full-detail chunk. With the generated terrain, it's the whole world.
 pub type ChunkDiffs = FxHashMap<ChunkPos, ChunkDiff>;
@@ -34,8 +34,7 @@ pub fn replay(
     let mut by_chunk: FxHashMap<ChunkPos, Vec<&EditCommand>> = FxHashMap::default();
     for command in commands {
         let (min, max) = command.shape.bounds();
-        let (first, last) = (split(min).0, split(max - 1).0);
-        for_each_voxel(first, last + 1, |pos| {
+        for_each_chunk(min, max, |pos| {
             by_chunk.entry(pos).or_default().push(command);
         });
     }
@@ -46,7 +45,7 @@ pub fn replay(
             Some(diff) => diff.apply_to(&generated, materials)?.0,
             None => generated.clone(),
         };
-        let origin = pos * CHUNK_SIZE as i32;
+        let origin = pos.origin();
         for command in commands {
             let (min, max) = command.shape.bounds();
             let min = (min - origin).max(IVec3::ZERO);

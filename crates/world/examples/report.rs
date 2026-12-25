@@ -17,10 +17,9 @@ use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::time::{Duration, Instant};
 
-use glam::IVec3;
-use nice_voxels_world::{AIR, CHUNK_SIZE, Chunk, ChunkMesher, Dirty, LocalPos, World};
+use nice_voxels_world::{CHUNK_SIZE, Chunk, ChunkMesher};
 use rayon::prelude::*;
-use scenes::{Scene, material::STONE};
+use scenes::{Centre, Scene};
 
 const LEVELS: u32 = 4;
 const CHUNK_M: f64 = CHUNK_SIZE as f64 * 0.25;
@@ -105,12 +104,12 @@ struct Stats {
     mesh_us: f64,
 }
 
-fn measure(world: &World) -> Stats {
-    let chunk = world.chunk(IVec3::ZERO).unwrap();
+fn measure(centre: &Centre) -> Stats {
+    let chunk = &centre.chunk;
     let mut mesher = ChunkMesher::new();
-    let quads = mesher.mesh_chunk(world, IVec3::ZERO);
+    let quads = centre.mesh(&mut mesher);
     let mesh = median(51, || {
-        mesher.mesh_chunk(world, IVec3::ZERO);
+        centre.mesh(&mut mesher);
     });
     Stats {
         bytes: size_of::<Chunk>() + chunk.heap_bytes(),
@@ -122,30 +121,6 @@ fn measure(world: &World) -> Stats {
     }
 }
 
-/// Median time to toggle one voxel at local `(x, surface, 31)` of the centre chunk and remesh.
-fn edit_us(world: &World, x: usize) -> f64 {
-    let mut world = world.clone();
-    let chunk = world.chunk(IVec3::ZERO).unwrap();
-    let y = (0..CHUNK_SIZE)
-        .rev()
-        .find(|&y| chunk.get(LocalPos::new(x, y, 31)) != AIR)
-        .unwrap_or(0);
-    let p = IVec3::new(x as i32, y as i32, 31);
-    let original = world.get_voxel(p);
-    let values = [original, if original == AIR { STONE } else { AIR }];
-    let mut mesher = ChunkMesher::new();
-    let mut dirty = Dirty::default();
-    let mut n = 0;
-    us(median(201, || {
-        n ^= 1;
-        dirty.0.clear();
-        world.set_voxel(p, values[n], &mut dirty);
-        for &pos in &dirty.0 {
-            mesher.mesh_chunk(&world, pos);
-        }
-    }))
-}
-
 fn mib(bytes: f64) -> String {
     format!("{:.1} MiB", bytes / (1024.0 * 1024.0))
 }
@@ -154,17 +129,12 @@ fn main() {
     let args = parse_args();
     let threads = rayon::current_num_threads();
 
-    println!("# Per-scene results, centre chunk of a 3×3×3 block\n");
+    println!("# Per-scene results, one chunk with real neighbours\n");
     println!("Chunks are {CHUNK_SIZE}³ voxels ({CHUNK_M} m). Quads are 8 bytes each.\n");
     let mut stats: HashMap<(Scene, u32), Stats> = HashMap::new();
-    let mut worlds: HashMap<Scene, World> = HashMap::new();
     for scene in Scene::ALL {
         for level in 0..LEVELS {
-            let world = scene.region(level, 1);
-            stats.insert((scene, level), measure(&world));
-            if level == 0 {
-                worlds.insert(scene, world);
-            }
+            stats.insert((scene, level), measure(&scene.centre(level)));
         }
     }
 
@@ -200,25 +170,13 @@ fn main() {
         println!("| {scene} | {} |", cells.join(" | "));
     }
 
-    println!("\n## Edit to new mesh (median µs)\n");
-    println!("| Scene | Inside chunk | On -x face (2 chunks) |");
-    println!("|---|---:|---:|");
-    for scene in Scene::ALL {
-        let world = &worlds[&scene];
-        println!(
-            "| {scene} | {:.1} | {:.1} |",
-            edit_us(world, 31),
-            edit_us(world, 0)
-        );
-    }
-
     // Parallel meshing throughput, to turn single-thread times into load times.
-    let terrain = &worlds[&Scene::Terrain];
+    let terrain = Scene::Terrain.centre(0);
     let jobs = threads * 200;
     let start = Instant::now();
     let total_quads: usize = (0..jobs)
         .into_par_iter()
-        .map_init(ChunkMesher::new, |m, _| m.mesh_chunk(terrain, IVec3::ZERO))
+        .map_init(ChunkMesher::new, |mesher, _| terrain.mesh(mesher))
         .sum();
     let parallel_us = us(start.elapsed()) / jobs as f64;
     std::hint::black_box(total_quads);
@@ -290,7 +248,6 @@ fn main() {
     let gpu = all_quads * 8.0;
     let load_s = all_mesh_us / 1e6 / speedup;
     let typical = stats[&(Scene::Terrain, 0)];
-    let carved_edit = edit_us(&worlds[&Scene::HouseCarved], 0);
 
     println!("| Budget | Target | Result | |");
     println!("|---|---|---|---|");
@@ -305,12 +262,6 @@ fn main() {
         "< 200 µs",
         format!("{:.1} µs", typical.mesh_us),
         typical.mesh_us < 200.0,
-    );
-    row(
-        "Edit to mesh, carved house, on a border",
-        "< 1 ms",
-        format!("{carved_edit:.1} µs"),
-        carved_edit < 1000.0,
     );
     let uniform = size_of::<Chunk>();
     row(
