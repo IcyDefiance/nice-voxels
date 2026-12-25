@@ -25,8 +25,8 @@ use nice_voxels_multiplayer::{
     server::{self, EditLimits, ServerConfig},
 };
 use nice_voxels_world::{
-    CHUNK_VOLUME, Chunk, ChunkDiff, ChunkSource, EditCommand, EditOp, EditShape, MAX_MATERIALS,
-    Voxel,
+    CHUNK_VOLUME, Chunk, ChunkDiff, ChunkPos, ChunkSource, EditCommand, EditOp, EditShape,
+    MAX_MATERIALS, Voxel,
     player::{PlayerInput, PlayerState},
 };
 use serde::{Serialize, de::DeserializeOwned};
@@ -547,7 +547,7 @@ fn any_chunk_fits_in_a_message() {
         .map(|i| Voxel::from_number(high - (i % 2) as u16))
         .collect();
     let diff = ChunkDiff::between(&Chunk::AIR, &Chunk::from_dense(&voxels));
-    let message = WorldMessage::Chunks(vec![(IVec3::MIN, diff)]);
+    let message = WorldMessage::Chunks(vec![(ChunkPos(IVec3::MIN), diff)]);
     let bytes = postcard::to_stdvec(&message).unwrap().len();
     assert!(bytes + 1024 < MAX_SERVER_MESSAGE, "{bytes}");
 }

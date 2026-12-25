@@ -2,7 +2,7 @@
 
 use glam::{IVec3, Vec3};
 
-use crate::world::VoxelPos;
+use crate::positions::VoxelPos;
 
 /// Where a ray hit.
 #[derive(Clone, Copy, Debug, PartialEq)]

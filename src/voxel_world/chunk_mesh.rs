@@ -144,7 +144,7 @@ mod tests {
     use bevy::mesh::VertexAttributeValues;
     use nice_voxels_base::terrain::Hills;
     use nice_voxels_modding::registered_by;
-    use nice_voxels_world::{CHUNK_SIZE, Chunk, ChunkMesher, ChunkSource, border_masks};
+    use nice_voxels_world::{CHUNK_SIZE, Chunk, ChunkMesher, ChunkPos, ChunkSource, border_masks};
 
     use super::*;
 
@@ -202,7 +202,7 @@ mod tests {
     #[test]
     fn terrain_mesh_fits_its_chunk() {
         let terrain = Hills::new(1, 30.0, [2, 3, 4, 5].map(Voxel::from_number));
-        let pos = IVec3::new(0, terrain.height(0, 0).div_euclid(CHUNK_SIZE as i32), 0);
+        let pos = ChunkPos::new(0, terrain.height(0, 0).div_euclid(CHUNK_SIZE as i32), 0);
         let borders = border_masks(&terrain, 0, pos, 2);
         let mesh = mesh(&terrain.chunk(0, pos), &borders).unwrap();
         assert!(Vec3::from(mesh.aabb.min()).min_element() >= 0.0);
@@ -218,7 +218,7 @@ mod tests {
 
         let materials = materials();
         let terrain = Hills::new(1, 30.0, [2, 3, 4, 5].map(Voxel::from_number));
-        let pos = IVec3::new(0, terrain.height(0, 0).div_euclid(CHUNK_SIZE as i32), 0);
+        let pos = ChunkPos::new(0, terrain.height(0, 0).div_euclid(CHUNK_SIZE as i32), 0);
         let mut mesher = ChunkMesher::new();
         let chunk = terrain.chunk(0, pos);
         mesher.mesh_with_borders(&chunk, &border_masks(&terrain, 0, pos, 2));

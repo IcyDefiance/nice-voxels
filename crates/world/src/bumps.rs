@@ -5,8 +5,8 @@ use std::ops::Range;
 use glam::{IVec3, Vec2};
 
 use crate::chunk::{AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, Voxel, index};
+use crate::positions::{ChunkPos, VoxelPos};
 use crate::source::ChunkSource;
-use crate::world::{ChunkPos, VoxelPos};
 
 /// Depth of dirt over stone, in voxels.
 const DIRT_DEPTH: i32 = 12;
@@ -71,7 +71,7 @@ fn centre(level: u32, p: VoxelPos) -> VoxelPos {
 impl ChunkSource for Bumps {
     fn chunk(&self, level: u32, pos: ChunkPos) -> Chunk {
         let (size, step) = (CHUNK_SIZE as i32, 1 << level);
-        let origin = pos * size;
+        let origin = pos.origin();
         let column = |i: i32| centre(level, origin + IVec3::new(i / size, 0, i % size));
         let columns = (0..size * size).map(column);
         let heights: Vec<i32> = columns.map(|p| self.height(p.x, p.z)).collect();

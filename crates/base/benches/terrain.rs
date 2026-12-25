@@ -5,7 +5,7 @@
 use bevy::math::IVec3;
 use divan::Bencher;
 use nice_voxels_base::terrain::Hills;
-use nice_voxels_world::{CHUNK_SIZE, ChunkMesher, ChunkSource, Voxel};
+use nice_voxels_world::{CHUNK_SIZE, ChunkMesher, ChunkPos, ChunkSource, Voxel};
 
 const STONE: Voxel = Voxel::from_number(1);
 
@@ -129,7 +129,7 @@ mod terrain {
     fn generate_surface_chunk(bencher: Bencher) {
         let terrain = hills();
         let y = terrain.height(31, 31).div_euclid(CHUNK_SIZE as i32);
-        bencher.bench_local(|| terrain.chunk(0, IVec3::new(0, y, 0)));
+        bencher.bench_local(|| terrain.chunk(0, ChunkPos::new(0, y, 0)));
     }
 
     /// Happens once when the game or a server starts using worlds.

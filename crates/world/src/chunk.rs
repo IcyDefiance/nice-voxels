@@ -13,8 +13,8 @@ use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::packed::PackedIndices;
+use crate::positions::LocalPos;
 use crate::source::FULL_ROW;
-use crate::world::LocalPos;
 
 /// What a voxel is made of: air, or the number of a material in the
 /// [`MaterialRegistry`](crate::MaterialRegistry).

@@ -15,8 +15,8 @@ use crate::edit::{EditCommand, chunk_in_limits};
 use crate::lod::coarse_voxel;
 use crate::lod_tree::Node;
 use crate::material::MaterialRegistry;
+use crate::positions::{ChunkPos, FACES, LocalPos, VoxelPos, split};
 use crate::source::{ChunkSource, FaceMask, chunk_face_mask};
-use crate::world::{ChunkPos, FACES, LocalPos, VoxelPos, split};
 
 /// The coarsest LOD level edits are carried up to. The game's 16.4 km view needs level 7.
 pub const MAX_LEVEL: u32 = 12;
@@ -128,7 +128,7 @@ impl EditedWorld {
         let mut changed: Vec<VoxelPos> = Vec::new();
         for chunk in rebuilt {
             let (pos, chunk, indices) = chunk?;
-            let origin = pos * CHUNK_SIZE as i32;
+            let origin = pos.origin();
             changed.extend(indices.into_iter().map(|i| origin + position(i).as_ivec3()));
             if edits.insert(Node { level: 0, pos }, chunk).is_some() {
                 return Err(DiffError::DuplicateChunk);
@@ -152,7 +152,7 @@ impl EditedWorld {
                 let mut changed = Vec::new();
                 for &(_, i) in *voxels {
                     let l = position(i);
-                    let p = pos * CHUNK_SIZE as i32 + l.as_ivec3();
+                    let p = pos.origin() + l.as_ivec3();
                     let voxel = world.coarse_value(&edits, level, p);
                     if voxel != world.base.voxel(level, p) {
                         let chunk = chunk.get_or_insert_with(|| world.base.chunk(level, pos));
@@ -362,15 +362,21 @@ pub(crate) fn for_each_voxel(min: VoxelPos, max: VoxelPos, mut f: impl FnMut(Vox
     }
 }
 
+/// Calls `f` for each chunk with voxels from `min` (inclusive) to `max` (exclusive).
+pub(crate) fn for_each_chunk(min: VoxelPos, max: VoxelPos, mut f: impl FnMut(ChunkPos)) {
+    let (first, last) = (split(min).0, split(max - 1).0);
+    for_each_voxel(*first, *last + 1, |pos| f(ChunkPos(pos)));
+}
+
 impl ChunkSource for EditedWorld {
-    fn chunk(&self, level: u32, pos: IVec3) -> Chunk {
+    fn chunk(&self, level: u32, pos: ChunkPos) -> Chunk {
         match self.edited(Node { level, pos }) {
             Some(chunk) => (*chunk).clone(),
             None => self.base.chunk(level, pos),
         }
     }
 
-    fn face_mask(&self, level: u32, pos: IVec3, face: usize) -> FaceMask {
+    fn face_mask(&self, level: u32, pos: ChunkPos, face: usize) -> FaceMask {
         match self.edited(Node { level, pos }) {
             Some(chunk) => chunk_face_mask(&chunk, face),
             None => self.base.face_mask(level, pos, face),
@@ -388,29 +394,24 @@ impl ChunkSource for EditedWorld {
         let size = IVec3::splat(CHUNK_SIZE as i32);
         let edits = self.read();
         let mut found = false;
-        for_each_voxel(
-            min.div_euclid(size),
-            (max - 1).div_euclid(size) + 1,
-            |pos| {
-                if found {
-                    return;
+        for_each_chunk(min, max, |pos| {
+            if found {
+                return;
+            }
+            let origin = pos.origin();
+            let (min, max) = (min.max(origin), max.min(origin + size));
+            found = match edits.get(&Node { level: 0, pos }) {
+                None => self.base.any_solid(min, max),
+                Some(chunk) => {
+                    let (min, max) = ((min - origin).as_usizevec3(), (max - origin).as_usizevec3());
+                    let mut columns =
+                        (min.y..max.y).flat_map(|y| (min.x..max.x).map(move |x| (x, y)));
+                    columns.any(|(x, y)| {
+                        (min.z..max.z).any(|z| chunk.get(LocalPos::new(x, y, z)) != AIR)
+                    })
                 }
-                let origin = pos * size;
-                let (min, max) = (min.max(origin), max.min(origin + size));
-                found = match edits.get(&Node { level: 0, pos }) {
-                    None => self.base.any_solid(min, max),
-                    Some(chunk) => {
-                        let (min, max) =
-                            ((min - origin).as_usizevec3(), (max - origin).as_usizevec3());
-                        let mut columns =
-                            (min.y..max.y).flat_map(|y| (min.x..max.x).map(move |x| (x, y)));
-                        columns.any(|(x, y)| {
-                            (min.z..max.z).any(|z| chunk.get(LocalPos::new(x, y, z)) != AIR)
-                        })
-                    }
-                };
-            },
-        );
+            };
+        });
         found
     }
 
@@ -447,7 +448,7 @@ pub fn affected_meshes(changed: &[ChangedChunk]) -> Vec<Node> {
             }
             if node.level > 0 {
                 for child in next.children() {
-                    if (child.pos - d).div_euclid(IVec3::splat(2)) == node.pos {
+                    if (child.pos - d).parent() == node.pos {
                         push(child);
                     }
                 }
@@ -471,10 +472,10 @@ pub(crate) mod tests {
     pub(crate) struct Flat(pub i32);
 
     impl ChunkSource for Flat {
-        fn chunk(&self, level: u32, pos: IVec3) -> Chunk {
+        fn chunk(&self, level: u32, pos: ChunkPos) -> Chunk {
             let mut dense = vec![AIR; CHUNK_VOLUME];
             for y in 0..CHUNK_SIZE {
-                let p = IVec3::new(0, pos.y * CHUNK_SIZE as i32 + y as i32, 0);
+                let p = IVec3::new(0, pos.origin().y + y as i32, 0);
                 dense[index(0, y, 0)..][..CHUNK_SIZE * CHUNK_SIZE].fill(self.voxel(level, p));
             }
             Chunk::from_dense(&dense)
@@ -504,7 +505,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn level0(result: &EditResult) -> Vec<IVec3> {
+    fn level0(result: &EditResult) -> Vec<ChunkPos> {
         let nodes = result.changed.iter().map(|c| c.node);
         nodes.filter(|n| n.level == 0).map(|n| n.pos).collect()
     }
@@ -628,8 +629,8 @@ pub(crate) mod tests {
         let result = world.apply(&place(EditShape::Block(IVec3::splat(15)), WOOD));
         let mut chunks = level0(&result);
         chunks.sort_unstable_by_key(|p| p.to_array());
-        let expected: Vec<IVec3> = (0..8)
-            .map(|i| IVec3::new(i >> 2 & 1, i >> 1 & 1, i & 1))
+        let expected: Vec<ChunkPos> = (0..8)
+            .map(|i| ChunkPos::new(i >> 2 & 1, i >> 1 & 1, i & 1))
             .collect();
         assert_eq!(chunks, expected);
         // Each chunk touches its neighbours on the three faces towards the corner.
@@ -644,12 +645,12 @@ pub(crate) mod tests {
     fn a_voxel_on_a_face_marks_the_neighbour() {
         let world = EditedWorld::new(Flat(0));
         let result = world.apply(&place(EditShape::Voxel(IVec3::new(61, 5, 30)), WOOD));
-        assert_eq!(level0(&result), [IVec3::ZERO]);
+        assert_eq!(level0(&result), [ChunkPos::ZERO]);
         assert_eq!(result.changed[0].faces, 1 << 1);
         let affected = affected_meshes(&result.changed);
         assert!(affected.contains(&Node {
             level: 0,
-            pos: IVec3::X
+            pos: ChunkPos(IVec3::X)
         }));
     }
 
@@ -866,13 +867,13 @@ pub(crate) mod tests {
             let diffs = diffs.into_iter().map(|pos| (pos, ChunkDiff::default()));
             EditedWorld::from_diffs(Flat(0), diffs, &materials()).err()
         };
-        assert_eq!(from(vec![IVec3::ZERO]), None);
+        assert_eq!(from(vec![ChunkPos::ZERO]), None);
         assert_eq!(
-            from(vec![IVec3::ZERO, IVec3::ZERO]),
+            from(vec![ChunkPos::ZERO, ChunkPos::ZERO]),
             Some(DiffError::DuplicateChunk)
         );
         for far in [IVec3::MAX, IVec3::MIN, IVec3::X * i32::MAX] {
-            assert_eq!(from(vec![far]), Some(DiffError::OutsideWorld));
+            assert_eq!(from(vec![ChunkPos(far)]), Some(DiffError::OutsideWorld));
         }
     }
 
@@ -901,7 +902,7 @@ pub(crate) mod tests {
     fn meshes(
         world: &EditedWorld,
         level: u32,
-        around: IVec3,
+        around: ChunkPos,
         top_level: u32,
     ) -> Vec<(Node, Vec<Vec<crate::Quad>>)> {
         let mut mesher = ChunkMesher::new();

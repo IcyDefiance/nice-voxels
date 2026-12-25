@@ -19,7 +19,7 @@ use glam::{DVec3, IVec3};
 use rustc_hash::FxHashSet;
 
 use crate::chunk::CHUNK_SIZE;
-use crate::world::{ChunkPos, FACES};
+use crate::positions::{ChunkPos, FACES, VoxelPos};
 
 /// A chunk at some LOD level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -37,15 +37,15 @@ impl Node {
     }
 
     /// The lowest corner, in full-detail voxels.
-    pub fn origin(self) -> IVec3 {
-        self.pos * self.size()
+    pub fn origin(self) -> VoxelPos {
+        self.pos.origin() << self.level
     }
 
     /// The chunk one level coarser that contains this one.
     pub fn parent(self) -> Node {
         Node {
             level: self.level + 1,
-            pos: self.pos.div_euclid(IVec3::splat(2)),
+            pos: self.pos.parent(),
         }
     }
 
@@ -53,7 +53,9 @@ impl Node {
     pub fn children(self) -> [Node; 8] {
         std::array::from_fn(|i| Node {
             level: self.level - 1,
-            pos: self.pos * 2 + IVec3::from([i & 1, i >> 1 & 1, i >> 2].map(|c| c as i32)),
+            pos: self
+                .pos
+                .child(IVec3::from([i & 1, i >> 1 & 1, i >> 2].map(|c| c as i32))),
         })
     }
 
@@ -207,7 +209,7 @@ impl LodTree {
                 for z in lo.z..=hi.z {
                     let root = Node {
                         level: self.top_level,
-                        pos: IVec3::new(x, y, z),
+                        pos: ChunkPos::new(x, y, z),
                     };
                     let radius = self.settings.view_radius * margin(old.contains(&root));
                     if self.has_surface(root) && root.distance(camera) < radius {
@@ -416,7 +418,7 @@ impl LodTree {
                 ..node
             };
             // Only the children on the side facing `node`.
-            let facing = |c: &Node| (c.pos - d).div_euclid(IVec3::splat(2)) == node.pos;
+            let facing = |c: &Node| (c.pos - d).parent() == node.pos;
             next.children()
                 .iter()
                 .any(|c| facing(c) && self.split.contains(c))
@@ -605,7 +607,7 @@ mod tests {
         // Chunk y = 3 starts at 186 voxels, well above the surface.
         let high = Node {
             level: 0,
-            pos: IVec3::new(0, 3, 0),
+            pos: ChunkPos::new(0, 3, 0),
         };
         assert!(!tree.shown.contains(&high));
         assert!(tree.add_content(high.pos));

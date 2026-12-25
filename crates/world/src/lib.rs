@@ -26,10 +26,10 @@ mod material;
 mod mesh;
 mod packed;
 pub mod player;
+mod positions;
 mod raycast;
 mod replay;
 mod source;
-mod world;
 
 pub use chunk::{AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, Paletted, Voxel, index, position};
 pub use diff::{ChunkDiff, DiffError};
@@ -44,7 +44,7 @@ pub use material::{
     MAX_ID_BYTES, MAX_MATERIALS, MISSING, Material, MaterialRegistry, RegisterError, is_valid_id,
 };
 pub use mesh::{ChunkMesher, Quad};
+pub use positions::{ChunkPos, FACES, LocalPos, VoxelPos, split};
 pub use raycast::{Hit, raycast};
 pub use replay::{ChunkDiffs, replay};
 pub use source::{ChunkSource, FaceMask, border_masks, chunk_face_mask};
-pub use world::{ChunkPos, Dirty, FACES, LocalPos, VoxelPos, World, split};

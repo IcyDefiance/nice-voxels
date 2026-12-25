@@ -7,8 +7,8 @@ use glam::IVec3;
 
 use crate::chunk::{AIR, CHUNK_SIZE, CHUNK_VOLUME, Voxel};
 use crate::material::{MaterialRegistry, RegisterError, is_valid_id};
+use crate::positions::{ChunkPos, LocalPos, split};
 use crate::source::ChunkSource;
-use crate::world::{LocalPos, split};
 
 /// Seed and relief of the terrain that fingerprints are made from.
 const SAMPLE: (u64, f32) = (42, 300.0);
@@ -112,7 +112,7 @@ fn hash_samples(source: &dyn ChunkSource) -> u64 {
         for (x, z) in SAMPLE_COLUMNS {
             let ground = ground(source, (x * size) << level, (z * size) << level) >> level;
             for dy in -1..=1 {
-                let pos = IVec3::new(x, ground.div_euclid(size) + dy, z);
+                let pos = ChunkPos::new(x, ground.div_euclid(size) + dy, z);
                 source.chunk(level, pos).unpack(&mut voxels);
 
                 // By runs, as that's much faster than each voxel by itself.
@@ -135,9 +135,9 @@ fn ground(source: &dyn ChunkSource, x: i32, z: i32) -> i32 {
         let chunk = source.chunk(0, pos);
         let solid = |y: &usize| chunk.get(LocalPos::new(l.x, *y, l.z)) != AIR;
         if let Some(y) = (0..CHUNK_SIZE).rev().find(solid) {
-            return pos.y * CHUNK_SIZE as i32 + y as i32 + 1;
+            return pos.origin().y + y as i32 + 1;
         }
-        pos.y -= 1;
+        pos = pos - IVec3::Y;
     }
     range.start
 }
@@ -213,7 +213,6 @@ mod tests {
     use crate::bumps::Bumps;
     use crate::chunk::Chunk;
     use crate::material::Material;
-    use crate::world::ChunkPos;
 
     const IDS: [&str; 3] = ["test:stone", "test:dirt", "test:grass"];
 

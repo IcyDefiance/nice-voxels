@@ -377,7 +377,7 @@ mod tests {
     use glam::IVec3;
 
     use super::{testing::*, *};
-    use crate::{Chunk, EditShape, Generator, Registry, bumps::Bumps, position};
+    use crate::{Chunk, ChunkPos, EditShape, Generator, Registry, bumps::Bumps, position};
 
     fn register(ids: &[&str]) -> Result<MaterialRegistry, RegisterError> {
         let mut registry = MaterialRegistry::default();
@@ -534,14 +534,16 @@ mod tests {
             chunk.set(position(i), voxel);
         }
         let diff = ChunkDiff::between(&Chunk::AIR, &chunk);
-        let mut diffs = ChunkDiffs::from_iter([(IVec3::ZERO, diff)]);
+        let mut diffs = ChunkDiffs::from_iter([(ChunkPos::ZERO, diff)]);
         let place = |&voxel: &Voxel| EditCommand {
             shape: EditShape::Voxel(IVec3::ZERO),
             op: EditOp::Place(voxel),
         };
         let mut edits: Vec<_> = used.iter().map(place).collect();
         let lost = registry.renumber(&ids, &mut diffs, &mut edits)?;
-        let (chunk, _) = diffs[&IVec3::ZERO].apply_to(&Chunk::AIR, registry).unwrap();
+        let (chunk, _) = diffs[&ChunkPos::ZERO]
+            .apply_to(&Chunk::AIR, registry)
+            .unwrap();
         let after: Vec<Voxel> = (0..used.len()).map(|i| chunk.get(position(i))).collect();
         // Edits change in the same way.
         assert_eq!(edits, after.iter().map(place).collect::<Vec<_>>());

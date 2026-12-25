@@ -68,11 +68,9 @@ pub(crate) fn coarse_voxel(cell: [Voxel; 8]) -> Voxel {
 
 #[cfg(test)]
 mod tests {
-    use glam::IVec3;
-
     use super::*;
     use crate::material::testing::{STONE, WOOD};
-    use crate::world::{Dirty, LocalPos, World};
+    use crate::positions::LocalPos;
 
     #[test]
     fn uniform_children_stay_uniform() {
@@ -81,19 +79,15 @@ mod tests {
 
     #[test]
     fn half_solid_is_solid() {
-        let mut world = World::new();
         // A floor 2 voxels thick across the bottom four children.
-        world.fill_box(
-            IVec3::ZERO,
-            IVec3::new(124, 2, 124),
-            WOOD,
-            &mut Dirty::default(),
-        );
-        let children: [&Chunk; 8] = std::array::from_fn(|i| {
-            world
-                .chunk(IVec3::from([i & 1, (i >> 1) & 1, i >> 2].map(|c| c as i32)))
-                .unwrap_or(&Chunk::AIR)
-        });
+        let mut floor = Chunk::AIR;
+        for x in 0..CHUNK_SIZE {
+            for z in 0..CHUNK_SIZE {
+                floor.set(LocalPos::new(x, 0, z), WOOD);
+                floor.set(LocalPos::new(x, 1, z), WOOD);
+            }
+        }
+        let children = std::array::from_fn(|i| if i >> 1 & 1 == 0 { &floor } else { &Chunk::AIR });
         let coarse = downsample(children);
         assert_eq!(coarse.get(LocalPos::new(0, 0, 0)), WOOD);
         assert_eq!(coarse.get(LocalPos::new(61, 0, 61)), WOOD);
