@@ -468,12 +468,12 @@ pub fn affected_meshes(changed: &[ChangedChunk]) -> Vec<Node> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::bumps::Bumps;
     use crate::chunk::{AIR, CHUNK_VOLUME};
     use crate::edit::{EditOp, EditShape};
     use crate::material::testing::{self, STONE, WHITE, WOOD, materials};
     use crate::mesh::ChunkMesher;
     use crate::source::border_masks;
-    use crate::terrain::Terrain;
 
     /// Flat ground: stone below `height` full-detail voxels, air above.
     pub(crate) struct Flat(pub i32);
@@ -562,8 +562,8 @@ pub(crate) mod tests {
 
     #[test]
     fn only_touched_chunks_are_stored() {
-        let world = EditedWorld::new(Terrain::new(4, 30.0));
-        let h = Terrain::new(4, 30.0).height(20, 20);
+        let world = EditedWorld::new(Bumps::new(4, 30.0));
+        let h = Bumps::new(4, 30.0).height(20, 20);
         let result = world.apply(&place(EditShape::Voxel(IVec3::new(20, h, 20)), WOOD));
         let edited = world.edited_full_detail();
         assert_eq!(edited.len(), 1);
@@ -608,7 +608,7 @@ pub(crate) mod tests {
     fn replaying_commands_gives_the_same_world() {
         let commands = random_commands(11, 400);
         let worlds = [0, 1].map(|_| {
-            let world = EditedWorld::new(Terrain::new(8, 30.0));
+            let world = EditedWorld::new(Bumps::new(8, 30.0));
             for c in &commands {
                 world.apply(c);
             }
@@ -656,8 +656,8 @@ pub(crate) mod tests {
 
     #[test]
     fn coarse_levels_show_large_edits_and_keep_terrain_elsewhere() {
-        let world = EditedWorld::new(Terrain::new(2, 30.0));
-        let terrain = Terrain::new(2, 30.0);
+        let world = EditedWorld::new(Bumps::new(2, 30.0));
+        let terrain = Bumps::new(2, 30.0);
         let top = terrain.surface_range().end + 40;
         // An 8 × 8 m plate of 1 m blocks floating above the highest ground.
         for x in 0..8 {
@@ -696,8 +696,8 @@ pub(crate) mod tests {
 
     #[test]
     fn coarse_ground_beside_edits_stays_as_generated() {
-        let terrain = Terrain::new(5, 30.0);
-        let world = EditedWorld::new(Terrain::new(5, 30.0));
+        let terrain = Bumps::new(5, 30.0);
+        let world = EditedWorld::new(Bumps::new(5, 30.0));
         // 1 m blocks on the ground, all of one material, along a line across hills.
         let shapes: Vec<EditShape> = (0..48)
             .map(|i| {
@@ -753,7 +753,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn blocks_on_the_ground(terrain: &Terrain) -> Vec<EditShape> {
+    fn blocks_on_the_ground(terrain: &Bumps) -> Vec<EditShape> {
         (0..40)
             .map(|i| {
                 let (x, z) = (i * 7 - 100, i * 5 - 60);
@@ -764,8 +764,8 @@ pub(crate) mod tests {
 
     #[test]
     fn removing_what_was_placed_restores_the_terrain() {
-        let terrain = Terrain::new(9, 30.0);
-        let world = EditedWorld::new(Terrain::new(9, 30.0));
+        let terrain = Bumps::new(9, 30.0);
+        let world = EditedWorld::new(Bumps::new(9, 30.0));
         let shapes = blocks_on_the_ground(&terrain);
         // Place on the ground, then dig out what's there and fill it back.
         for &shape in &shapes {
@@ -796,7 +796,7 @@ pub(crate) mod tests {
 
     #[test]
     fn coarse_levels_dont_depend_on_the_order_of_edits() {
-        let terrain = Terrain::new(3, 30.0);
+        let terrain = Bumps::new(3, 30.0);
         let shapes = blocks_on_the_ground(&terrain);
         let materials = [WOOD, WHITE, STONE];
         let commands: Vec<EditCommand> = shapes
@@ -804,13 +804,13 @@ pub(crate) mod tests {
             .enumerate()
             .map(|(i, &s)| place(s, materials[i % 3]))
             .collect();
-        let forwards = EditedWorld::new(Terrain::new(3, 30.0));
+        let forwards = EditedWorld::new(Bumps::new(3, 30.0));
         for c in &commands {
             forwards.apply(c);
         }
         // Build and remove a block in the air above every other one first, then apply the rest
         // backwards. The full-detail voxels end up the same.
-        let shuffled = EditedWorld::new(Terrain::new(3, 30.0));
+        let shuffled = EditedWorld::new(Bumps::new(3, 30.0));
         for c in commands.iter().step_by(2) {
             let EditShape::Block(cell) = c.shape else {
                 unreachable!()
@@ -839,7 +839,7 @@ pub(crate) mod tests {
 
     #[test]
     fn diffs_rebuild_every_level() {
-        let terrain = || Terrain::new(8, 30.0);
+        let terrain = || Bumps::new(8, 30.0);
         for seed in [11, 12] {
             let world = EditedWorld::new(terrain());
             for c in random_commands(seed, 600) {
@@ -881,7 +881,7 @@ pub(crate) mod tests {
     fn restoring_undoes_edits() {
         let commands = random_commands(5, 300);
         let [world, before] = [(); 2].map(|_| {
-            let world = EditedWorld::new(Terrain::new(8, 30.0));
+            let world = EditedWorld::new(Bumps::new(8, 30.0));
             for c in &commands[..150] {
                 world.apply(c);
             }
@@ -976,7 +976,7 @@ pub(crate) mod tests {
 
     #[test]
     fn affected_meshes_cover_edits_on_real_terrain() {
-        let terrain = Terrain::new(6, 30.0);
+        let terrain = Bumps::new(6, 30.0);
         let mut commands = Vec::new();
         for (x, z) in [(61, 61), (62, 123), (124, 62), (-1, -1)] {
             let h = terrain.height(x, z);

@@ -181,8 +181,8 @@ mod tests {
     #[test]
     fn border_masks_match_real_neighbours() {
         use crate::source::chunk_face_mask;
-        use crate::{ChunkSource, Terrain};
-        let terrain = Terrain::new(5, 30.0);
+        use crate::{ChunkSource, bumps::Bumps};
+        let terrain = Bumps::new(5, 30.0);
         let mut world = World::new();
         for d in FACES.into_iter().chain([IVec3::ZERO]) {
             world.insert(d, terrain.chunk(0, d));

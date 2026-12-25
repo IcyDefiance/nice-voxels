@@ -34,11 +34,12 @@ use bevy::{
         view::screenshot::{Screenshot, save_to_disk},
     },
 };
+use nice_voxels_base::terrain::Hills;
 use nice_voxels_multiplayer::{
     client::{EditRequest, SimMaterials, WorldSettings},
     server::{EditLimits, ServerConfig},
 };
-use nice_voxels_world::{EditCommand, EditOp, EditShape, Terrain};
+use nice_voxels_world::{EditCommand, EditOp, EditShape, Voxel};
 
 use super::streaming::EditTiming;
 use super::{
@@ -179,8 +180,14 @@ fn start(
     println!("{} at {}x{}", adapter.name, size.x, size.y);
 }
 
+/// The untouched ground, only to know how high it is.
+fn hills(world: &WorldSettings) -> Hills {
+    const ANY: Voxel = 1;
+    Hills::new(world.seed, world.relief, [ANY; 4])
+}
+
 fn place_camera(mut camera: Single<&mut Transform, With<Camera3d>>, world: Res<WorldSettings>) {
-    let ground = Terrain::new(world.seed, world.relief).height(0, 0) as f32 * VOXEL_SIZE;
+    let ground = hills(&world).height(0, 0) as f32 * VOXEL_SIZE;
     **camera = Transform::from_xyz(0.0, ground + START_HEIGHT, 0.0)
         .looking_to(Vec3::new(1.0, -0.15, 1.0), Vec3::Y);
 }
@@ -199,7 +206,7 @@ fn run(
     mut camera: Single<&mut Transform, With<Camera3d>>,
     diagnostics: Res<DiagnosticsStore>,
     mut exit: MessageWriter<AppExit>,
-    mut terrain: Local<Option<Terrain>>,
+    mut terrain: Local<Option<Hills>>,
     mut edits: MessageWriter<EditRequest>,
     mut edit_frame: Local<u32>,
 ) {
@@ -239,7 +246,7 @@ fn run(
                 // Follow the ground from a steady height, and look along the path.
                 let step = Vec3::new(1.0, 0.0, 0.3).normalize() * speed * frame.as_secs_f32();
                 camera.translation += step;
-                let terrain = terrain.get_or_insert_with(|| Terrain::new(world.seed, world.relief));
+                let terrain = terrain.get_or_insert_with(|| hills(&world));
                 let voxel = (camera.translation / VOXEL_SIZE).as_ivec3();
                 let target = terrain.height(voxel.x, voxel.z) as f32 * VOXEL_SIZE + 40.0;
                 let blend = (frame.as_secs_f32() * 2.0).min(1.0);
@@ -250,7 +257,7 @@ fn run(
             }
         }
         Phase::Edit(case) => {
-            let terrain = terrain.get_or_insert_with(|| Terrain::new(world.seed, world.relief));
+            let terrain = terrain.get_or_insert_with(|| hills(&world));
             if edit_frame.is_multiple_of(EDIT_EVERY) {
                 let n = *edit_frame / EDIT_EVERY;
                 if n < EDITS {
@@ -374,7 +381,7 @@ const EDITS: u32 = 40;
 const EDIT_EVERY: u32 = 3;
 
 /// Where an edit phase edits, just above the ground near the starting point.
-fn edit_shape(case: usize, terrain: &Terrain) -> EditShape {
+fn edit_shape(case: usize, terrain: &Hills) -> EditShape {
     let size = nice_voxels_world::CHUNK_SIZE as i32;
     let above = |x, z| IVec3::new(x, terrain.height(x, z) + 1, z);
     match case {

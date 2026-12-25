@@ -96,7 +96,7 @@ fn build_for(time: Duration, to: &str, next: i32) -> Vec<Instant> {
 #[test]
 fn a_killed_server_loses_about_a_second() {
     let temp = tempfile::tempdir().unwrap();
-    let folder = Worlds::new(temp.path())
+    let folder = Worlds::new(temp.path(), registry())
         .create("Test", SEED, RELIEF)
         .unwrap();
     let mut saved = 0;
@@ -126,7 +126,7 @@ fn a_killed_server_loses_about_a_second() {
 #[test]
 fn a_terminated_server_saves_everything() {
     let temp = tempfile::tempdir().unwrap();
-    let folder = Worlds::new(temp.path())
+    let folder = Worlds::new(temp.path(), registry())
         .create("Test", SEED, RELIEF)
         .unwrap();
     for ignored in ["", "trap '' INT HUP;"] {

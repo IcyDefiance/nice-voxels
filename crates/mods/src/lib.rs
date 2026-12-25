@@ -5,5 +5,11 @@ use nice_voxels_modding::ModdingPlugin;
 
 /// Every mod. The game and the server both add it, so that they always have the same ones.
 pub fn plugin(app: &mut App) {
-    app.add_plugins((ModdingPlugin, nice_voxels_base::blocks::plugin));
+    app.add_plugins((
+        ModdingPlugin {
+            default_generator: "base:hills",
+        },
+        nice_voxels_base::blocks::plugin,
+        nice_voxels_base::terrain::plugin,
+    ));
 }

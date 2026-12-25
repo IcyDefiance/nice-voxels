@@ -28,7 +28,7 @@ const UPDATES: u32 = 600;
 fn main() {
     let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
     let temp = tempfile::tempdir_in(target).unwrap();
-    let worlds = Worlds::new(temp.path());
+    let worlds = Worlds::new(temp.path(), registry());
     println!("Files (random single voxels and 1 m blocks, near the ground):");
     let mut large = None;
     // Edits, and the width in voxels of the square they're spread over.

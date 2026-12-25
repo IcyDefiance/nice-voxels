@@ -9,12 +9,12 @@ publish = false
 binary-greedy-meshing = "0.6.4"
 # Keep in step with the version Bevy uses, so our `IVec3` is the same type as Bevy's.
 glam = { version = "0.33", features = ["serde"] }
-fastnoise-lite = "1.1.1"
 rustc-hash = "2"
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 divan = "0.1.21"
+fastnoise-lite = "1.1.1"
 lz4_flex = "0.14.2"
 postcard = { version = "1.1", features = ["use-std"] }
 rayon = "1"

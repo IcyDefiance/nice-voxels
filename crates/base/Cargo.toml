@@ -1,16 +1,24 @@
 [package]
 name = "nice-voxels-base"
-description = "The materials that basically every game has."
+description = "The materials and terrain that basically every game has."
 version = "0.1.0"
 edition = "2024"
 publish = false
 
 [dependencies]
 nice-voxels-modding = { path = "../modding" }
+nice-voxels-world = { path = "../world" }
 bevy = { version = "0.20.1", default-features = false, features = ["std"] }
+fastnoise-lite = "1.1.1"
+rustc-hash = "2"
 
 [dev-dependencies]
-nice-voxels-world = { path = "../world" }
+divan = "0.1.21"
+rayon = "1"
+
+[[bench]]
+name = "terrain"
+harness = false
 
 [lints.clippy]
 too_many_arguments = "allow"

@@ -9,6 +9,7 @@
 use std::{net::IpAddr, path::PathBuf, process::ExitCode, str::FromStr, time::Duration};
 
 use bevy::{app::TerminalCtrlCHandlerPlugin, log::LogPlugin, prelude::*};
+use nice_voxels_modding::registered_by;
 use nice_voxels_multiplayer::{
     protocol::MAX_RELIEF,
     save::worlds::Worlds,
@@ -82,7 +83,7 @@ fn parse(args: Vec<String>) -> Result<ServerConfig, String> {
         let listen = config.listen.as_mut().expect("the server is open");
         match flag.as_str() {
             "--world" => world = parsed(&flag, value)?,
-            "--worlds" => worlds = Some(Worlds::new(parsed::<PathBuf>(&flag, value)?)),
+            "--worlds" => worlds = Some(parsed::<PathBuf>(&flag, value)?),
             "--port" => listen.set_port(parsed(&flag, value)?),
             "--bind" => listen.set_ip(parsed::<IpAddr>(&flag, value)?),
             "--max-players" => config.max_players = parsed(&flag, value)?,
@@ -100,6 +101,7 @@ fn parse(args: Vec<String>) -> Result<ServerConfig, String> {
     let worlds = worlds
         .or_else(Worlds::default_root)
         .ok_or("this computer has no data folder, so --worlds is needed")?;
+    let worlds = Worlds::new(worlds, registered_by(config.mods));
     let folder = worlds.find_or_create(&world, seed, relief)?;
     info!("Loading \"{world}\" from {}", folder.display());
     config.saved_world = Some(folder);

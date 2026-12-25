@@ -140,16 +140,14 @@ fn linear([r, g, b]: [u8; 3]) -> [u8; 4] {
 #[cfg(test)]
 mod tests {
     use bevy::mesh::VertexAttributeValues;
-    use nice_voxels_modding::RegisteredMaterials;
-    use nice_voxels_world::{CHUNK_SIZE, Chunk, ChunkMesher, ChunkSource, Terrain, border_masks};
+    use nice_voxels_base::terrain::Hills;
+    use nice_voxels_modding::registered_by;
+    use nice_voxels_world::{CHUNK_SIZE, Chunk, ChunkMesher, ChunkSource, border_masks};
 
     use super::*;
 
     fn materials() -> WorldMaterials {
-        let mut app = App::new();
-        app.add_plugins(nice_voxels_mods::plugin);
-        app.finish();
-        WorldMaterials::new(&app.world().resource::<RegisteredMaterials>().0)
+        WorldMaterials::new(registered_by(nice_voxels_mods::plugin).materials())
     }
 
     fn mesh(chunk: &Chunk, borders: &[[u64; CHUNK_SIZE]; 6]) -> Option<ChunkMesh> {
@@ -184,7 +182,7 @@ mod tests {
 
     #[test]
     fn terrain_mesh_fits_its_chunk() {
-        let terrain = Terrain::new(1, 30.0);
+        let terrain = Hills::new(1, 30.0, [1, 2, 3, 4]);
         let pos = IVec3::new(0, terrain.height(0, 0).div_euclid(CHUNK_SIZE as i32), 0);
         let borders = border_masks(&terrain, 0, pos, 2);
         let mesh = mesh(&terrain.chunk(0, pos), &borders).unwrap();
@@ -200,7 +198,7 @@ mod tests {
         use bevy::mesh::AttributeQuantization;
 
         let materials = materials();
-        let terrain = Terrain::new(1, 30.0);
+        let terrain = Hills::new(1, 30.0, [1, 2, 3, 4]);
         let pos = IVec3::new(0, terrain.height(0, 0).div_euclid(CHUNK_SIZE as i32), 0);
         let mut mesher = ChunkMesher::new();
         let chunk = terrain.chunk(0, pos);

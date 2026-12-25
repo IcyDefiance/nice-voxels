@@ -54,6 +54,30 @@ pub trait ChunkSource: Send + Sync {
     fn surface_range(&self) -> Range<i32>;
 }
 
+/// So that generators, which are chosen while running, fit where any other source does. Passes on
+/// every method, as the trait's own versions of them are slower.
+impl ChunkSource for Box<dyn ChunkSource> {
+    fn chunk(&self, level: u32, pos: ChunkPos) -> Chunk {
+        (**self).chunk(level, pos)
+    }
+
+    fn face_mask(&self, level: u32, pos: ChunkPos, face: usize) -> FaceMask {
+        (**self).face_mask(level, pos, face)
+    }
+
+    fn voxel(&self, level: u32, p: VoxelPos) -> Voxel {
+        (**self).voxel(level, p)
+    }
+
+    fn any_solid(&self, min: VoxelPos, max: VoxelPos) -> bool {
+        (**self).any_solid(min, max)
+    }
+
+    fn surface_range(&self) -> Range<i32> {
+        (**self).surface_range()
+    }
+}
+
 /// The solid voxels in the layer of `chunk` facing `FACES[face]`.
 pub fn chunk_face_mask(chunk: &Chunk, face: usize) -> FaceMask {
     if let Chunk::Uniform(v) = chunk {
@@ -179,8 +203,8 @@ fn compact_bits(mut v: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bumps::Bumps;
     use crate::mesh::ChunkMesher;
-    use crate::terrain::Terrain;
 
     #[test]
     fn bits_round_trip() {
@@ -252,7 +276,7 @@ mod tests {
 
     #[test]
     fn no_gaps_between_levels() {
-        let source = Terrain::new(7, 300.0);
+        let source = Bumps::new(7, 300.0);
         let mut steps = [0; 2];
         for level in 0..5 {
             for (x, z) in [(0, 0), (-1, 5), (13, -8)] {
@@ -284,7 +308,7 @@ mod tests {
         use crate::edited::EditedWorld;
         use crate::material::testing::WOOD;
 
-        let terrain = Terrain::new(7, 30.0);
+        let terrain = Bumps::new(7, 30.0);
         // The corner where eight chunks meet, in the chunk layer holding the ground there.
         let size = CHUNK_SIZE as i32;
         let h = terrain.height(size, size);

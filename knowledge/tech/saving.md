@@ -6,7 +6,7 @@ tags: [saving, architecture, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/multiplayer/src/save
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-24T20:58:07Z"
+  at: "2026-12-25T02:14:47Z"
 ---
 
 # Overview
@@ -27,7 +27,7 @@ Worlds are in `nice-voxels/worlds` in the user's data folder: `~/.local/share` o
 
 | File | Contents |
 | --- | --- |
-| `world.save` | The whole world at one moment: name, seed, relief, generator fingerprint, the edited full-detail chunks as `ChunkDiff`s, and the owner's position. Never changed, only replaced. |
+| `world.save` | The whole world at one moment: name, seed, relief, [generator fingerprint](/decisions/mods.md#generators), the edited full-detail chunks as `ChunkDiff`s, and the owner's position. Never changed, only replaced. |
 | `world.journal` | What happened since: `EditCommand`s in order, and the owner's position. |
 | `backups/<UTC time>.save` | Earlier versions of `world.save`. |
 | `lock` | Locked while a program has the world open, so a second one can't open it. The system releases it after a crash. |

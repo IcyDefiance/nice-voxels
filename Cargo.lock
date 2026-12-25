@@ -4337,6 +4337,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "binary-greedy-meshing",
+ "nice-voxels-base",
  "nice-voxels-modding",
  "nice-voxels-mods",
  "nice-voxels-multiplayer",
@@ -4350,8 +4351,12 @@ name = "nice-voxels-base"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "divan",
+ "fastnoise-lite",
  "nice-voxels-modding",
  "nice-voxels-world",
+ "rayon",
+ "rustc-hash 2.1.3",
 ]
 
 [[package]]

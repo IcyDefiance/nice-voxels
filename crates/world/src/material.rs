@@ -48,12 +48,17 @@ pub struct MaterialRegistry {
 }
 
 impl MaterialRegistry {
+    /// Whether there's a material with this id.
+    pub fn contains(&self, id: &str) -> bool {
+        self.materials.iter().any(|m| m.id == id)
+    }
+
     /// Adds a material. Its id must be well formed and new.
     pub fn register(&mut self, material: Material) -> Result<(), RegisterError> {
         if !is_valid_id(&material.id) {
             return Err(RegisterError::BadId(material.id));
         }
-        if self.materials.iter().any(|m| m.id == material.id) {
+        if self.contains(&material.id) {
             return Err(RegisterError::Duplicate(material.id));
         }
         if self.materials.len() == MAX_MATERIALS {
@@ -65,7 +70,7 @@ impl MaterialRegistry {
 }
 
 /// Whether `id` is `mod:name`, with lower-case letters, digits and `_` in both parts.
-fn is_valid_id(id: &str) -> bool {
+pub(crate) fn is_valid_id(id: &str) -> bool {
     let valid = |part: &str| {
         let mut bytes = part.bytes();
         !part.is_empty() && bytes.all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_'))
@@ -76,13 +81,20 @@ fn is_valid_id(id: &str) -> bool {
             .is_some_and(|(owner, name)| valid(owner) && valid(name))
 }
 
-/// Why a material can't be registered. Holds its id.
+/// Why something can't be registered. Holds its id.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RegisterError {
     BadId(String),
     Duplicate(String),
     /// There are [`MAX_MATERIALS`] already.
     TooMany(String),
+    /// A generator uses a material that isn't registered.
+    UnknownMaterial {
+        generator: String,
+        material: String,
+    },
+    /// The default generator isn't registered.
+    UnknownGenerator(String),
 }
 
 impl fmt::Display for RegisterError {
@@ -90,12 +102,22 @@ impl fmt::Display for RegisterError {
         match self {
             RegisterError::BadId(id) => write!(
                 f,
-                "\"{id}\" isn't a valid id: it needs the form my_mod:my_material, with only \
+                "\"{id}\" isn't a valid id: it needs the form my_mod:my_name, with only \
                  lower-case letters, digits and _, and at most {MAX_ID_BYTES} bytes"
             ),
             RegisterError::Duplicate(id) => write!(f, "\"{id}\" is registered twice"),
             RegisterError::TooMany(id) => {
                 write!(f, "\"{id}\" is one more than the {MAX_MATERIALS} allowed")
+            }
+            RegisterError::UnknownMaterial {
+                generator,
+                material,
+            } => write!(
+                f,
+                "the generator \"{generator}\" uses \"{material}\", which isn't registered"
+            ),
+            RegisterError::UnknownGenerator(id) => {
+                write!(f, "the default generator \"{id}\" isn't registered")
             }
         }
     }

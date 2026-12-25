@@ -6,7 +6,7 @@ use bevy::{math::DVec3, prelude::*};
 use bevy_replicon::prelude::*;
 use bevy_replicon::shared::protocol::ProtocolHash;
 use nice_voxels_world::{
-    ChunkDiff, ChunkPos, EditCommand, TERRAIN_FINGERPRINT,
+    ChunkDiff, ChunkPos, EditCommand,
     player::{Body, PlayerInput, PlayerState, eye_height},
 };
 use serde::{Deserialize, Serialize};
@@ -50,18 +50,19 @@ pub(crate) fn register(app: &mut App) {
 pub struct Hello {
     /// [`PROTOCOL_VERSION`].
     pub version: u32,
-    /// [`TERRAIN_FINGERPRINT`].
+    /// The [`fingerprint`](nice_voxels_world::Generator::fingerprint) of the generator, as both
+    /// sides generate the terrain themselves.
     pub terrain: u64,
     /// Covers the types registered with replicon, and their order.
     pub replicon: ProtocolHash,
 }
 
 impl Hello {
-    /// This program's own.
-    pub fn new(replicon: ProtocolHash) -> Self {
+    /// This program's own, given its generator's fingerprint.
+    pub fn new(replicon: ProtocolHash, terrain: u64) -> Self {
         Self {
             version: PROTOCOL_VERSION,
-            terrain: TERRAIN_FINGERPRINT,
+            terrain,
             replicon,
         }
     }

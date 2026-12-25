@@ -56,7 +56,10 @@ fn receive<T: DeserializeOwned>(end: &mut LocalEnd, channel: usize) -> Vec<T> {
 }
 
 fn hello(server: &App) -> Hello {
-    Hello::new(*server.world().resource::<ProtocolHash>())
+    Hello::new(
+        *server.world().resource::<ProtocolHash>(),
+        registry().default_generator().fingerprint(),
+    )
 }
 
 fn update(app: &mut App, times: usize) {

@@ -6,7 +6,7 @@ tags: [multiplayer, networking, architecture, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/multiplayer
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-25T01:48:31Z"
+  at: "2026-12-25T02:14:47Z"
 ---
 
 # Overview
@@ -40,7 +40,7 @@ The server program is a small crate of its own, `nice-voxels-server` (`crates/se
 
 # Joining
 
-1. The client says hello with the protocol version, the fingerprint of the terrain generator (`TERRAIN_FINGERPRINT`) and a hash of replicon's protocol. If one differs, the server says which and disconnects, and the title screen shows it.
+1. The client says hello with the protocol version, the [fingerprint](/decisions/mods.md#generators) of the terrain generator and a hash of replicon's protocol. If one differs, the server says which and disconnects, and the title screen shows it.
 2. The server sends the seed, the relief, and every edited full-detail chunk as the voxels that differ from the generated terrain (`ChunkDiff`). It also says where the player starts: the owner, in the server's own process, at their last position, and everyone else near the origin. At most 4 MiB is on its way at once; the client confirms what it got.
 3. Edits made meanwhile are sent straight away, on the same ordered channel. The client keeps them until the chunks are complete.
 4. The client rebuilds the coarse chunks on all threads, applies the kept edits, and starts playing.

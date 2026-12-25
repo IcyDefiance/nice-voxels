@@ -15,6 +15,8 @@ members = [
 ]
 
 [dependencies]
+# Only for the benchmark, which follows the ground.
+nice-voxels-base = { path = "crates/base", optional = true }
 nice-voxels-modding = { path = "crates/modding" }
 nice-voxels-mods = { path = "crates/mods" }
 nice-voxels-multiplayer = { path = "crates/multiplayer" }
@@ -32,6 +34,7 @@ tracing = { version = "0.1", features = [
 ] }
 
 [dev-dependencies]
+nice-voxels-base = { path = "crates/base" }
 tempfile = "3"
 
 [features]
@@ -55,7 +58,7 @@ dev_native = [
 
 
 # Adds a `--benchmark` flag that measures drawing the voxel world; see `src/voxel_world/benchmark.rs`.
-benchmark = []
+benchmark = ["dep:nice-voxels-base"]
 
 [package.metadata.bevy_cli.release]
 # Disable dev features for release builds.

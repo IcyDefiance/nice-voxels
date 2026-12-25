@@ -6,7 +6,7 @@ status: draft
 tags: [saving, terrain, world-generation]
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-24T15:53:27Z"
+  at: "2026-12-25T02:14:47Z"
 ---
 
 # Problem
@@ -28,4 +28,4 @@ Stone put back exactly where stone was dug counts as untouched, as nothing diffe
 
 # Until then
 
-A save records `TERRAIN_FINGERPRINT`, a hash of the generator's output. If it differs, the world is refused with a message, and its files stay as they are.
+A save records the generator's [fingerprint](/decisions/mods.md#generators), a hash of sample terrain. If it differs, the world is refused with a message, and its files stay as they are.
