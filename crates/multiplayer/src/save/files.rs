@@ -123,8 +123,8 @@ pub(super) fn rename(from: impl AsRef<Path>, to: &Path) -> std::io::Result<()> {
 
 /// Opens a world to play in, for a program with these plugins. Uses all of the computer's threads.
 ///
-/// A world from an older version of the game is converted, and materials that plugins have added since
-/// are added to the world's. Either is saved before this returns, and the original goes into the
+/// A world from an older version of the game is converted, and materials that plugins have renamed or
+/// added since are renamed in the world or added to it. All of this is saved before this returns, and the original goes into the
 /// backups. So a journal never holds a number that the save next to it doesn't explain.
 ///
 /// Changes nothing on the disk if it fails.
@@ -140,6 +140,7 @@ pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), 
     let mut save = format::read_save(&bytes, registry)?;
     let mut materials = WorldMaterials::from_ids(registry.materials(), &save.materials)
         .ok_or_else(|| SaveError::Damaged("impossible list of materials".into()))?;
+    let renamed = materials.rename(registry);
     let added = materials.add_registered(registry.materials());
     let added = added.map_err(|_| SaveError::TooManyMaterials)?;
     save.materials = materials.ids();
@@ -153,17 +154,16 @@ pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), 
     let materials = Arc::new(materials);
     let generator = registry.generator(&save.header.generator);
     let generator = generator.expect("reading the save checked it");
-    let journal = read_journal(folder)?;
+    let mut journal = read_journal(folder)?;
 
     let number = save.header.number;
     let continues = |found: &FoundJournal| found.contents.number == number;
-    let edits = match &journal {
-        Some(found) if continues(found) => {
-            found.contents.check_edits(&materials)?;
-            &found.contents.edits[..]
-        }
-        _ => &[],
+    let edits = match &mut journal {
+        Some(found) if continues(found) => &mut found.contents.edits[..],
+        _ => &mut [],
     };
+    renamed.update(&mut save.chunks, edits);
+    format::check_edits(edits, &materials)?;
     let (seed, relief) = (save.header.seed, save.header.relief);
     let generate = || generator.build(seed, relief, &materials);
     let terrain = generate();
@@ -189,9 +189,9 @@ pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), 
                 format::VERSION
             ),
         )),
-        None if added > 0 => Some((
+        None if added + renamed.count > 0 => Some((
             "materials".into(),
-            format!("Adding {added} new materials to the world"),
+            format!("Materials changed: {added} new, {} renamed", renamed.count),
         )),
         None => None,
     };

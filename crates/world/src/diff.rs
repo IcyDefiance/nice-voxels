@@ -51,6 +51,11 @@ impl ChunkDiff {
         Self { runs }
     }
 
+    /// The material of each run.
+    pub(crate) fn voxels_mut(&mut self) -> impl Iterator<Item = &mut Voxel> {
+        self.runs.iter_mut().map(|run| &mut run.voxel)
+    }
+
     /// Whether nothing differs.
     pub fn is_empty(&self) -> bool {
         self.runs.is_empty()

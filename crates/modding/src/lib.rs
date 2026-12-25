@@ -25,8 +25,8 @@ pub use nice_voxels_world::{Generator, Material, MaterialRegistry, Registry};
 ///
 /// # Panics
 ///
-/// In `finish`, if the default generator isn't registered, or a generator has a malformed or
-/// repeated id or uses a material that isn't registered.
+/// In `finish`, if the default generator isn't registered, a generator has a malformed or repeated
+/// id or uses a material that isn't registered, or a rename doesn't lead to a registered material.
 pub struct ModdingPlugin {
     /// The id of the generator that worlds use.
     pub default_generator: &'static str,
@@ -45,7 +45,7 @@ impl Plugin for ModdingPlugin {
         } = registering.unwrap_or_default();
         match Registry::new(materials, generators, self.default_generator) {
             Ok(registry) => app.insert_resource(Registered(Arc::new(registry))),
-            Err(error) => panic!("can't use the registered generators: {error}"),
+            Err(error) => panic!("can't use what the mods registered: {error}"),
         };
     }
 }
@@ -81,6 +81,26 @@ pub trait RegisterExt {
     /// If the id is malformed or taken, or the app is finished already.
     fn register_material(&mut self, material: Material) -> &mut Self;
 
+    /// Says that a material's id was `old` before it became `new`. Call it in a plugin's `build`, and
+    /// keep it for as long as players may have worlds with the old id: it does nothing in others.
+    ///
+    /// Worlds then keep the material. Without this, `old` becomes a placeholder and `new` is another
+    /// material. It also works for a world that already has both.
+    ///
+    /// ```
+    /// # use bevy::prelude::*;
+    /// # use nice_voxels_modding::{Material, RegisterExt};
+    /// # let mut app = App::new();
+    /// app.register_material(Material::new("my_mod:raw_copper", "Raw copper", [184, 115, 51]))
+    ///     .rename_material("my_mod:copper_ore", "my_mod:raw_copper");
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// If an id is malformed, `old` was renamed before, or the app is finished already. The
+    /// [`ModdingPlugin`] checks the rest once every plugin is built.
+    fn rename_material(&mut self, old: &str, new: &str) -> &mut Self;
+
     /// Adds a terrain generator. Call it in a plugin's `build`. The [`ModdingPlugin`] checks it once
     /// every plugin is built, so the materials it uses may come later.
     ///
@@ -95,6 +115,14 @@ impl RegisterExt for App {
     fn register_material(&mut self, material: Material) -> &mut Self {
         if let Err(error) = registering(self, &material.id).materials.register(material) {
             panic!("can't register a material: {error}");
+        }
+        self
+    }
+
+    #[track_caller]
+    fn rename_material(&mut self, old: &str, new: &str) -> &mut Self {
+        if let Err(error) = registering(self, old).materials.rename(old, new) {
+            panic!("can't rename a material: {error}");
         }
         self
     }
@@ -186,6 +214,19 @@ mod tests {
         app.register_generator(solid("test:dirt"));
         app.finish();
         app.register_material(stone());
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "\"test:old\" is renamed to \"test:nothing\", which isn't registered"
+    )]
+    fn renames_need_a_material() {
+        registered_by(|app| {
+            app.add_plugins(MODDING);
+            app.register_generator(solid("test:dirt"));
+            app.register_material(dirt());
+            app.rename_material("test:old", "test:nothing");
+        });
     }
 
     #[test]
