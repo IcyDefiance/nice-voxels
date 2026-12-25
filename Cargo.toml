@@ -113,12 +113,40 @@ codegen-units = 1
 # Slows compile times, marginal improvements.
 lto = "thin"
 
-# Optimize for build time in CI.
+# For CI. The tests calculate a lot, so our own code and the dependencies listed below are optimized
+# a little. Without that the tests take almost five times as long.
 [profile.ci]
 inherits = "dev"
-opt-level = 0
+opt-level = 1
 debug = "line-tables-only"
 codegen-units = 4
 
+# Most dependencies aren't, which makes building them all about three times as fast.
 [profile.ci.package."*"]
 opt-level = 0
+
+# These are, as the tests spend much of their time in them.
+[profile.ci.package.bevy_app]
+opt-level = 1
+[profile.ci.package.bevy_ecs]
+opt-level = 1
+[profile.ci.package.bevy_replicon]
+opt-level = 1
+[profile.ci.package.bevy_tasks]
+opt-level = 1
+[profile.ci.package.binary-greedy-meshing]
+opt-level = 1
+[profile.ci.package.crc]
+opt-level = 1
+[profile.ci.package.fastnoise-lite]
+opt-level = 1
+[profile.ci.package.glam]
+opt-level = 1
+[profile.ci.package.hashbrown]
+opt-level = 1
+[profile.ci.package.postcard]
+opt-level = 1
+[profile.ci.package.rustc-hash]
+opt-level = 1
+[profile.ci.package.serde_core]
+opt-level = 1
