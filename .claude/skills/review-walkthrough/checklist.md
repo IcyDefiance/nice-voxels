@@ -1,0 +1,126 @@
+# Review checklist
+
+Every Rust file, in review order: what a file builds on mostly comes before it. See [SKILL.md](SKILL.md) for how to use this list, and run `status.sh` for progress.
+
+- `- [ ] path`: not reviewed
+- ``- [~] path, next: `item` ``: in progress
+- `- [x] path @ hash`: reviewed, with the start of the `git hash-object` of the reviewed contents
+
+## World crate: storage
+
+- [x] crates/world/src/lib.rs @ 0e9d1ed6af2e
+- [~] crates/world/src/material.rs, next: `STONE`
+- [ ] crates/world/src/packed.rs
+- [ ] crates/world/src/chunk.rs
+- [ ] crates/world/src/world.rs
+
+## World crate: terrain and meshing
+
+- [ ] crates/world/src/source.rs
+- [ ] crates/world/src/terrain.rs
+- [ ] crates/world/src/mesh.rs
+- [ ] crates/world/src/lod.rs
+- [ ] crates/world/src/lod_tree.rs
+
+## World crate: editing
+
+- [ ] crates/world/src/edit.rs
+- [ ] crates/world/src/diff.rs
+- [ ] crates/world/src/edited.rs
+- [ ] crates/world/src/replay.rs
+- [ ] crates/world/src/raycast.rs
+
+## World crate: player movement
+
+- [ ] crates/world/src/player/mod.rs
+- [ ] crates/world/src/player/feel.rs
+- [ ] crates/world/src/player/collision.rs
+- [ ] crates/world/src/player/walk.rs
+- [ ] crates/world/src/player/place.rs
+- [ ] crates/world/src/player/tests.rs
+
+## World crate: benchmarks
+
+- [ ] crates/world/benches/scenes/mod.rs
+- [ ] crates/world/benches/world.rs
+- [ ] crates/world/examples/report.rs
+
+## Multiplayer crate: messages and connections
+
+- [ ] crates/multiplayer/src/lib.rs
+- [ ] crates/multiplayer/src/protocol.rs
+- [ ] crates/multiplayer/src/replication.rs
+- [ ] crates/multiplayer/src/link.rs
+- [ ] crates/multiplayer/src/signals.rs
+
+## Multiplayer crate: saving
+
+- [ ] crates/multiplayer/src/save/mod.rs
+- [ ] crates/multiplayer/src/save/format.rs
+- [ ] crates/multiplayer/src/save/backups.rs
+- [ ] crates/multiplayer/src/save/files.rs
+- [ ] crates/multiplayer/src/save/files/tests.rs
+- [ ] crates/multiplayer/src/save/saver.rs
+- [ ] crates/multiplayer/src/save/worlds.rs
+
+## Multiplayer crate: server and client
+
+- [ ] crates/multiplayer/src/movement.rs
+- [ ] crates/multiplayer/src/prediction.rs
+- [ ] crates/multiplayer/src/server.rs
+- [ ] crates/multiplayer/src/client.rs
+- [ ] crates/multiplayer/src/bin/nice-voxels-server.rs
+
+## Multiplayer crate: integration tests and measurements
+
+- [ ] crates/multiplayer/tests/common/mod.rs
+- [ ] crates/multiplayer/tests/movement.rs
+- [ ] crates/multiplayer/tests/saving.rs
+- [ ] crates/multiplayer/tests/untrusted.rs
+- [ ] crates/multiplayer/tests/worlds.rs
+- [ ] crates/multiplayer/examples/measure.rs
+- [ ] crates/multiplayer/examples/measure_movement.rs
+- [ ] crates/multiplayer/examples/measure_saving.rs
+
+## Game: app and shared parts
+
+- [ ] src/main.rs
+- [ ] src/asset_tracking.rs
+- [ ] src/audio.rs
+- [ ] src/dev_tools.rs
+- [ ] src/theme/mod.rs
+- [ ] src/theme/palette.rs
+- [ ] src/theme/interaction.rs
+- [ ] src/theme/widget.rs
+
+## Game: world and players
+
+- [ ] src/session.rs
+- [ ] src/voxel_world/mod.rs
+- [ ] src/voxel_world/chunk_mesh.rs
+- [ ] src/voxel_world/streaming.rs
+- [ ] src/voxel_world/environment.rs
+- [ ] src/voxel_world/benchmark.rs
+- [ ] src/player/mod.rs
+- [ ] src/player/controls.rs
+- [ ] src/player/camera.rs
+- [ ] src/players.rs
+- [ ] src/editing/mod.rs
+
+## Game: screens and menus
+
+- [ ] src/screens/mod.rs
+- [ ] src/screens/title.rs
+- [ ] src/screens/loading.rs
+- [ ] src/screens/gameplay.rs
+- [ ] src/menus/mod.rs
+- [ ] src/menus/main.rs
+- [ ] src/menus/worlds.rs
+- [ ] src/menus/join.rs
+- [ ] src/menus/pause.rs
+- [ ] src/menus/settings.rs
+- [ ] src/menus/credits.rs
+
+## Ideas for later
+
+None yet.
