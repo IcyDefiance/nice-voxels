@@ -5,8 +5,9 @@
 //! the server.
 
 use bevy::prelude::*;
+use nice_voxels_modding::Registered;
 use nice_voxels_multiplayer::{
-    client::{self, EditRequest, LocalPlayer, SimMaterials, SimWorld},
+    client::{self, EditRequest, LocalPlayer, SimWorld},
     movement::PredictedPlayer,
     protocol::{Player, PlayerPose},
 };
@@ -49,8 +50,8 @@ pub struct SelectedMaterial(pub usize);
 
 impl SelectedMaterial {
     /// Its number and name. `None` if there are no materials to place.
-    pub fn get(self, materials: &SimMaterials) -> Option<(Voxel, &str)> {
-        let (voxel, material) = materials.0.placeable().nth(self.0)?;
+    pub fn get(self, registered: &Registered) -> Option<(Voxel, &str)> {
+        let (voxel, material) = registered.0.materials().placeable().nth(self.0)?;
         Some((voxel, &material.name))
     }
 }
@@ -92,12 +93,12 @@ fn switch_mode(keys: Res<ButtonInput<KeyCode>>, mut mode: ResMut<BuildMode>) {
 
 fn pick_material(
     keys: Res<ButtonInput<KeyCode>>,
-    materials: Res<SimMaterials>,
+    registered: Res<Registered>,
     mut selected: ResMut<SelectedMaterial>,
 ) {
     let pressed = MATERIAL_KEYS.iter().position(|&k| keys.just_pressed(k));
     let picked = pressed.map(SelectedMaterial);
-    if let Some(picked) = picked.filter(|p| p.get(&materials).is_some()) {
+    if let Some(picked) = picked.filter(|p| p.get(&registered).is_some()) {
         *selected = picked;
     }
 }
@@ -106,7 +107,7 @@ fn pick_material(
 /// body, so what it hits must also be within reach of the body, which is what the server checks.
 fn find_target(
     world: Res<SimWorld>,
-    materials: Res<SimMaterials>,
+    registered: Res<Registered>,
     mode: Res<BuildMode>,
     selected: Res<SelectedMaterial>,
     camera: Single<&Transform, With<Camera3d>>,
@@ -130,7 +131,7 @@ fn find_target(
         if !own.state().can_reach(remove) {
             return None;
         }
-        let material = selected.get(&materials).map(|(voxel, _)| voxel);
+        let material = selected.get(&registered).map(|(voxel, _)| voxel);
         let place = place
             .filter(|&shape| own.state().can_reach(shape))
             .zip(material)
@@ -229,7 +230,7 @@ fn spawn_hud() -> impl Scene {
 fn update_label(
     mode: Res<BuildMode>,
     selected: Res<SelectedMaterial>,
-    materials: Res<SimMaterials>,
+    registered: Res<Registered>,
     player: Res<PredictedPlayer>,
     mut label: Single<&mut Text, With<BuildLabel>>,
 ) {
@@ -244,7 +245,9 @@ fn update_label(
     };
     let text = format!(
         "{mode} (Tab)  ·  {} ({})  ·  Left click removes, right click places{fly}",
-        selected.get(&materials).map_or("Nothing", |(_, name)| name),
+        selected
+            .get(&registered)
+            .map_or("Nothing", |(_, name)| name),
         selected.0 + 1,
     );
     if label.0 != text {
@@ -287,7 +290,7 @@ mod tests {
     /// The height of the untouched ground.
     fn ground(app: &App, x: i32, z: i32) -> i32 {
         let settings = app.world().resource::<WorldSettings>();
-        Hills::new(settings.seed, settings.relief, [1, 2, 3, 4]).height(x, z)
+        Hills::new(settings.seed, settings.relief, [2, 3, 4, 5]).height(x, z)
     }
 
     /// Presses a key or button for one update.
@@ -306,8 +309,8 @@ mod tests {
         let mut app = app();
         let ground = ground(&app, 10, 10);
         let world = app.world().resource::<SimWorld>().0.clone();
-        let materials = app.world().resource::<SimMaterials>().0.clone();
-        let id = |at| &*materials.get(world.voxel(0, at)).unwrap().id;
+        let registry = app.world().resource::<Registered>().0.clone();
+        let id = |at| &*registry.materials().get(world.voxel(0, at)).unwrap().id;
         // 2 m above the ground, looking straight down.
         let eye = Vec3::new(10.5, ground as f32 + 8.5, 10.5) * VOXEL_SIZE;
         app.world_mut().spawn((

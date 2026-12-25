@@ -19,7 +19,7 @@ use bevy::{
 use bevy_replicon::{prelude::*, shared::protocol::ProtocolHash};
 use nice_voxels_modding::{Game, Generator, Registered};
 use nice_voxels_world::{
-    ChunkDiff, ChunkPos, DiffError, EditCommand, EditResult, EditedWorld, Registry, WorldMaterials,
+    ChunkDiff, ChunkPos, DiffError, EditCommand, EditResult, EditedWorld, Registry,
     player::{PlayerInput, feel::TICK_RATE},
 };
 
@@ -86,13 +86,10 @@ pub struct MovementSystems;
 
 /// The world as the player sees it. Exists only while playing.
 ///
-/// Others may read it, for example to draw it or aim at it, but only this module changes it.
+/// Others may read it, for example to draw it or aim at it, but only this module changes it. The
+/// numbers of its materials are those in [`Registered`].
 #[derive(Resource, Clone)]
 pub struct SimWorld(pub Arc<EditedWorld>);
-
-/// What the numbers in [`SimWorld`] mean. Exists only while playing.
-#[derive(Resource, Clone)]
-pub struct SimMaterials(pub Arc<WorldMaterials>);
 
 /// What the world was generated from. Exists only while playing.
 #[derive(Resource, Clone, Copy, Debug)]
@@ -160,8 +157,6 @@ struct Session {
     /// The number of the next edit the server should send.
     next_edit: u64,
     player: PlayerId,
-    /// The world's. Empty until the server has sent them.
-    materials: Arc<WorldMaterials>,
     registry: Arc<Registry>,
 }
 
@@ -207,7 +202,6 @@ pub fn connect(world: &mut World, to: ConnectTo) {
         goodbye: None,
         next_edit: 0,
         player: PlayerId(0),
-        materials: default(),
         registry,
     });
 }
@@ -216,7 +210,6 @@ pub fn connect(world: &mut World, to: ConnectTo) {
 pub fn disconnect(world: &mut World) {
     world.remove_resource::<Session>();
     world.remove_resource::<SimWorld>();
-    world.remove_resource::<SimMaterials>();
     world.remove_resource::<WorldSettings>();
     world.remove_resource::<LocalPlayer>();
     world.remove_resource::<PredictedPlayer>();
@@ -347,7 +340,7 @@ impl Session {
             }
             self.next_edit += 1;
             command
-                .validate(&self.materials)
+                .validate(self.registry.materials())
                 .map_err(|_| "the server sent an impossible edit")?;
         }
         match (&mut self.stage, message) {
@@ -369,17 +362,14 @@ impl Session {
                 let generator = self.registry.generator(&generator);
                 let generator = generator
                     .filter(|generator| generator.fingerprint() == fingerprint)
+                    .filter(|_| self.registry.materials().fingerprint() == materials)
                     .ok_or(Problem::DifferentVersion)?;
-                let materials = WorldMaterials::from_ids(self.registry.materials(), &materials)
-                    .filter(|materials| generator.can_build(materials));
-                let Some(materials) = materials.filter(|_| {
-                    (0.0..=MAX_RELIEF).contains(&relief)
-                        && chunks <= MAX_JOIN_CHUNKS
-                        && start.is_valid()
-                }) else {
+                if !(0.0..=MAX_RELIEF).contains(&relief)
+                    || chunks > MAX_JOIN_CHUNKS
+                    || !start.is_valid()
+                {
                     return Err("the server's world isn't valid".into());
-                };
-                self.materials = Arc::new(materials);
+                }
                 self.player = player;
                 self.next_edit = next_edit;
                 self.stage = Stage::Joining(Join {
@@ -451,7 +441,7 @@ fn apply(changes: &mut MessageWriter<WorldChanged>, change: impl FnOnce() -> Edi
 /// Rebuilds the world once all of its chunks have arrived, then starts playing.
 fn finish_join(mut commands: Commands, mut session: ResMut<Session>) {
     let session = &mut *session;
-    let (player, materials) = (session.player, session.materials.clone());
+    let player = session.player;
     let Stage::Joining(join) = &mut session.stage else {
         return;
     };
@@ -460,9 +450,10 @@ fn finish_join(mut commands: Commands, mut session: ResMut<Session>) {
             let chunks = std::mem::take(&mut join.chunks);
             let (seed, relief) = (join.settings.seed, join.settings.relief);
             let generator = join.generator.clone();
+            let registry = session.registry.clone();
             join.task = Some(AsyncComputeTaskPool::get().spawn(async move {
-                let terrain = generator.build(seed, relief, &materials);
-                EditedWorld::from_diffs(terrain, chunks, &materials)
+                let terrain = generator.build(seed, relief, registry.materials());
+                EditedWorld::from_diffs(terrain, chunks, registry.materials())
             }));
         }
         return;
@@ -482,7 +473,6 @@ fn finish_join(mut commands: Commands, mut session: ResMut<Session>) {
                 ..default()
             });
             commands.insert_resource(SimWorld(world.world().clone()));
-            commands.insert_resource(SimMaterials(materials));
             commands.insert_resource(LocalPlayer(player));
             session.stage = Stage::Playing(world);
         }
@@ -550,7 +540,7 @@ fn predict_edits(
         return;
     };
     for &EditRequest(command) in requests.read() {
-        if let Err(error) = command.validate_request(&session.materials) {
+        if let Err(error) = command.validate_request(session.registry.materials()) {
             warn!("Refused {command:?}: {error}");
             continue;
         }

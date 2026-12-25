@@ -12,7 +12,7 @@ use std::{
 use bevy::log::{info, warn};
 use jiff::{SignedDuration, Timestamp};
 use nice_voxels_world::{
-    ChunkSource, EditCommand, EditedWorld, Registry, WorldMaterials, all_threads, replay,
+    ChunkSource, EditCommand, EditedWorld, MISSING, Registry, all_threads, replay,
 };
 
 use super::{
@@ -33,7 +33,7 @@ pub struct WorldFiles {
     /// Keeps other programs out for as long as it exists.
     _lock: File,
     terrain: Box<dyn ChunkSource>,
-    materials: Arc<WorldMaterials>,
+    registry: Arc<Registry>,
     /// The world as last merged, with the owner's latest position.
     save: Save,
     /// Edits in the journal that aren't in `save` yet.
@@ -48,8 +48,6 @@ pub struct WorldFiles {
 /// A world read from its files.
 pub struct Loaded {
     pub world: EditedWorld,
-    /// What the numbers in `world` mean.
-    pub materials: Arc<WorldMaterials>,
     pub seed: u64,
     pub relief: f32,
     /// The id and fingerprint of the generator that made the terrain.
@@ -124,12 +122,13 @@ pub(super) fn rename(from: impl AsRef<Path>, to: &Path) -> std::io::Result<()> {
 
 /// Opens a world to play in, for a program with these plugins. Uses all of the computer's threads.
 ///
-/// A world from an older version of the game is converted, and materials that plugins have renamed or
-/// added since are renamed in the world or added to it. All of this is saved before this returns, and the original goes into the
-/// backups. So a journal never holds a number that the save next to it doesn't explain.
+/// A world from an older version of the game is converted, and one from other plugins gets the numbers
+/// that materials have now. Materials that are gone are replaced for good. All of this is saved before
+/// this returns, and the original is kept with the backups. So a journal never holds a number that
+/// means something else in the save next to it.
 ///
 /// Changes nothing on the disk if it fails.
-pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), SaveError> {
+pub fn open(folder: &Path, registry: &Arc<Registry>) -> Result<(WorldFiles, Loaded), SaveError> {
     let path = folder.join(SAVE);
     // First, so that a mistyped folder doesn't get a lock file.
     if !path.exists() {
@@ -139,20 +138,7 @@ pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), 
     let lock = lock(folder)?;
     let bytes = fs::read(&path).map_err(SaveError::io("Reading", &path))?;
     let mut save = format::read_save(&bytes, registry)?;
-    let mut materials = WorldMaterials::from_ids(registry.materials(), &save.materials)
-        .ok_or_else(|| SaveError::Damaged("impossible list of materials".into()))?;
-    let renamed = materials.rename(registry);
-    let added = materials.add_registered(registry.materials());
-    let added = added.map_err(|_| SaveError::TooManyMaterials)?;
-    save.materials = materials.ids();
-    let missing: Vec<_> = materials.missing(registry.materials()).collect();
-    if !missing.is_empty() {
-        warn!(
-            "Using placeholders for missing materials: {}",
-            missing.join(", ")
-        );
-    }
-    let materials = Arc::new(materials);
+    let materials = registry.materials();
     let generator = registry.generator(&save.header.generator);
     let generator = generator.expect("reading the save checked it");
     let mut journal = read_journal(folder)?;
@@ -163,22 +149,20 @@ pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), 
         Some(found) if continues(found) => &mut found.contents.edits[..],
         _ => &mut [],
     };
-    renamed.update(&mut save.chunks, edits);
-    format::check_edits(edits, &materials)?;
+    let lost = materials
+        .renumber(&save.materials, &mut save.chunks, edits)
+        .ok_or_else(|| SaveError::Damaged("its materials make no sense".into()))?;
+    format::check_edits(edits, materials)?;
+    let ids = materials.ids();
+    let renumbered = save.materials != ids;
+    save.materials = ids;
     let (seed, relief) = (save.header.seed, save.header.relief);
-    let generate = || generator.build(seed, relief, &materials);
+    let generate = || generator.build(seed, relief, materials);
     let terrain = generate();
     let damaged = |error| SaveError::Damaged(format!("{error}"));
-    replay(
-        &*terrain,
-        &mut save.chunks,
-        edits,
-        &materials,
-        all_threads(),
-    )
-    .map_err(damaged)?;
+    replay(&*terrain, &mut save.chunks, edits, materials, all_threads()).map_err(damaged)?;
     let world =
-        EditedWorld::from_diffs(generate(), save.chunks.clone(), &materials).map_err(damaged)?;
+        EditedWorld::from_diffs(generate(), save.chunks.clone(), materials).map_err(damaged)?;
 
     // Everything is fine, so files may change from here on.
     let old_version = format::version(&bytes).filter(|version| *version != format::VERSION);
@@ -190,37 +174,47 @@ pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), 
                 format::VERSION
             ),
         )),
-        None if added + renamed.count > 0 => Some((
+        None if renumbered => Some((
             "materials".into(),
-            format!("Materials changed: {added} new, {} renamed", renamed.count),
+            "The game's materials have changed since the world was saved".into(),
         )),
         None => None,
     };
+    let mut notices = Vec::new();
     if let Some((label, what)) = &change {
         let kept = backups::keep_original(folder, &[SAVE, JOURNAL], label, Timestamp::now())?;
         info!("{what}. The original is in {}.", kept.display());
+        if !lost.is_empty() {
+            let count: usize = save.chunks.values().map(|diff| diff.count(MISSING)).sum();
+            let lost = lost.join(", ");
+            info!("Replaced {lost}. The world has {count} voxels of missing materials now.");
+            notices.push(format!(
+                "Some of the world's materials aren't in the game any more, and were replaced: \
+                 {lost}. The original world was kept as {}.",
+                kept.display()
+            ));
+        }
     }
     let mut files = WorldFiles {
         folder: folder.into(),
         _lock: lock,
         terrain,
-        materials: materials.clone(),
+        registry: registry.clone(),
         save,
         journaled: Vec::new(),
         unmerged: false,
         journal: None,
         merge_interval: MERGE_INTERVAL,
     };
-    let mut notice = None;
     match journal {
         Some(found) if continues(&found) => {
-            notice = files.continue_journal(found)?;
+            notices.extend(files.continue_journal(found)?);
         }
         // Someone put an older save back. Its edits don't fit that save, but may be missed.
         Some(found) if found.contents.number > number => {
             let kept = files.set_aside_as("newer")?;
             fs::rename(&found.path, &kept).map_err(SaveError::io("Renaming", &found.path))?;
-            notice = Some(format!(
+            notices.push(format!(
                 "The world's journal belongs to a newer save, so it wasn't used. It was kept as {}.",
                 kept.display()
             ));
@@ -233,18 +227,17 @@ pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), 
         files.write_save(Timestamp::now())?;
         files.start_journal()?;
     }
-    if let Some(notice) = &notice {
+    for notice in &notices {
         warn!("{notice}");
     }
     let loaded = Loaded {
         world,
-        materials,
         seed,
         relief,
         generator: files.save.header.generator.clone(),
         fingerprint: files.save.header.fingerprint,
         owner: files.save.owner,
-        notice,
+        notice: (!notices.is_empty()).then(|| notices.join(" ")),
     };
     Ok((files, loaded))
 }
@@ -355,7 +348,7 @@ impl WorldFiles {
             &*self.terrain,
             &mut self.save.chunks,
             &self.journaled,
-            &self.materials,
+            self.registry.materials(),
             threads,
         )
         .map_err(|e| SaveError::Damaged(e.to_string()))?;

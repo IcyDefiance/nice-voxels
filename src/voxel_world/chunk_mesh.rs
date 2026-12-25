@@ -9,7 +9,7 @@ use bevy::{
     prelude::*,
 };
 use binary_greedy_meshing::Face;
-use nice_voxels_world::{Quad, Voxel, WorldMaterials};
+use nice_voxels_world::{MISSING, MaterialRegistry, Quad, Voxel};
 
 /// A mesh ready to spawn. Positions are in voxels from the chunk's lowest corner.
 pub struct ChunkMesh {
@@ -114,26 +114,20 @@ fn face_normals() -> [[i16; 2]; 6] {
     })
 }
 
-/// An unmissable colour for numbers that mean nothing, which would be a bug.
-const MISSING: [u8; 4] = [255, 0, 255, 255];
-
-/// The colour of each of a world's materials, as linear RGBA bytes. Converting them is slow, so it's
-/// done once.
+/// The colour of each material, as linear RGBA bytes. Converting them is slow, so it's done once.
 pub struct MaterialColors(Vec<[u8; 4]>);
 
 impl MaterialColors {
-    pub fn new(materials: &WorldMaterials) -> Self {
-        let mut colors = Vec::new();
-        for (number, material) in materials.iter() {
-            // Air and numbers that aren't used any more have no colour of their own.
-            colors.resize(usize::from(number), MISSING);
-            colors.push(linear(material.color));
-        }
-        Self(colors)
+    pub fn new(materials: &MaterialRegistry) -> Self {
+        // Air has no colour, but numbers start with it.
+        let colors = materials.iter().map(|(_, material)| linear(material.color));
+        Self([[0; 4]].into_iter().chain(colors).collect())
     }
 
     fn get(&self, voxel: Voxel) -> [u8; 4] {
-        self.0.get(usize::from(voxel)).copied().unwrap_or(MISSING)
+        // A number without a material would be a bug, so it should stand out.
+        let missing = self.0[usize::from(MISSING)];
+        self.0.get(usize::from(voxel)).copied().unwrap_or(missing)
     }
 }
 
@@ -151,22 +145,18 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn colors_are_at_their_numbers() {
-        let registry = registered_by(nice_voxels_mods::plugin);
-        let ids = ["", "base:snow", "", "base:wood"].map(String::from);
-        let materials = WorldMaterials::from_ids(registry.materials(), &ids).unwrap();
-        let colors = MaterialColors::new(&materials);
-        for (number, id) in [(2, "base:snow"), (4, "base:wood")] {
-            let material = materials.get(number).unwrap();
-            assert_eq!(material.id, id);
-            assert_eq!(colors.get(number), linear(material.color));
-        }
-        assert_eq!(colors.get(3), MISSING);
+    fn materials() -> MaterialRegistry {
+        registered_by(nice_voxels_mods::plugin).materials().clone()
     }
 
-    fn materials() -> WorldMaterials {
-        WorldMaterials::new(registered_by(nice_voxels_mods::plugin).materials())
+    #[test]
+    fn colors_are_at_their_numbers() {
+        let materials = materials();
+        let colors = MaterialColors::new(&materials);
+        for (number, material) in materials.iter() {
+            assert_eq!(colors.get(number), linear(material.color));
+        }
+        assert_eq!(colors.get(Voxel::MAX), colors.get(MISSING));
     }
 
     fn mesh(chunk: &Chunk, borders: &[[u64; CHUNK_SIZE]; 6]) -> Option<ChunkMesh> {
@@ -201,7 +191,7 @@ mod tests {
 
     #[test]
     fn terrain_mesh_fits_its_chunk() {
-        let terrain = Hills::new(1, 30.0, [1, 2, 3, 4]);
+        let terrain = Hills::new(1, 30.0, [2, 3, 4, 5]);
         let pos = IVec3::new(0, terrain.height(0, 0).div_euclid(CHUNK_SIZE as i32), 0);
         let borders = border_masks(&terrain, 0, pos, 2);
         let mesh = mesh(&terrain.chunk(0, pos), &borders).unwrap();
@@ -217,7 +207,7 @@ mod tests {
         use bevy::mesh::AttributeQuantization;
 
         let materials = materials();
-        let terrain = Hills::new(1, 30.0, [1, 2, 3, 4]);
+        let terrain = Hills::new(1, 30.0, [2, 3, 4, 5]);
         let pos = IVec3::new(0, terrain.height(0, 0).div_euclid(CHUNK_SIZE as i32), 0);
         let mut mesher = ChunkMesher::new();
         let chunk = terrain.chunk(0, pos);

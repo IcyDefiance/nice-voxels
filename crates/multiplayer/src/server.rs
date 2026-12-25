@@ -21,8 +21,7 @@ use bevy::{
 use bevy_replicon::{prelude::*, shared::protocol::ProtocolHash};
 use nice_voxels_modding::{Game, Registered};
 use nice_voxels_world::{
-    Chunk, ChunkDiff, ChunkPos, EditCommand, EditedWorld, Registry, WorldMaterials,
-    player::spawn_point,
+    Chunk, ChunkDiff, ChunkPos, EditCommand, EditedWorld, Registry, player::spawn_point,
 };
 
 use crate::{
@@ -188,7 +187,7 @@ pub fn build(
     let world = app.world_mut();
     // The mods have registered everything by now.
     let registry = world.resource::<Registered>().0.clone();
-    world.insert_resource(ServerWorld::open(config, &registry)?);
+    world.insert_resource(ServerWorld::open(config, registry)?);
     world
         .resource_mut::<NextState<ServerState>>()
         .set(ServerState::Running);
@@ -392,8 +391,8 @@ fn cant_load(folder: &Path, error: &SaveError) -> String {
 pub struct ServerWorld {
     /// For reading. [`apply`](Self::apply) changes it, as only that saves the change.
     pub world: Arc<EditedWorld>,
-    /// What the numbers in `world` mean.
-    pub materials: Arc<WorldMaterials>,
+    /// Has the materials that the numbers in `world` stand for.
+    pub registry: Arc<Registry>,
     seed: u64,
     relief: f32,
     /// The id and fingerprint of the generator that made the terrain.
@@ -412,20 +411,18 @@ pub struct ServerWorld {
 
 impl ServerWorld {
     /// Loads the world, or makes a new one if it isn't to be saved.
-    fn open(config: &ServerConfig, registry: &Registry) -> Result<Self, String> {
+    fn open(config: &ServerConfig, registry: Arc<Registry>) -> Result<Self, String> {
         let (saver, loaded) = match &config.saved_world {
             Some(folder) => {
                 let (saver, loaded) =
-                    Saver::open(folder, registry).map_err(|e| cant_load(folder, &e))?;
+                    Saver::open(folder, &registry).map_err(|e| cant_load(folder, &e))?;
                 (Some(saver), loaded)
             }
             None => {
                 let (seed, relief) = (config.seed, config.relief);
-                let materials = Arc::new(WorldMaterials::new(registry.materials()));
                 let generator = registry.default_generator();
                 let loaded = Loaded {
-                    world: EditedWorld::new(generator.build(seed, relief, &materials)),
-                    materials,
+                    world: EditedWorld::new(generator.build(seed, relief, registry.materials())),
                     seed,
                     relief,
                     generator: generator.id().into(),
@@ -438,7 +435,7 @@ impl ServerWorld {
         };
         Ok(Self {
             world: Arc::new(loaded.world),
-            materials: loaded.materials,
+            registry,
             seed: loaded.seed,
             relief: loaded.relief,
             generator: loaded.generator,
@@ -609,7 +606,7 @@ fn accept_hellos(
                 relief: server.relief,
                 generator: server.generator.clone(),
                 fingerprint: server.fingerprint,
-                materials: server.materials.ids(),
+                materials: server.registry.materials().fingerprint(),
                 start,
                 flying: flying.0,
                 chunks: snapshot.len() as u32,
@@ -747,7 +744,9 @@ fn play(
         while let Some((id, command)) = joined.body.play(&*world, flying.0) {
             everyone[i].1 = joined.body.pose();
             let allowed = joined.may_edit(&limits)
-                && command.validate_request(&server.materials).is_ok()
+                && command
+                    .validate_request(server.registry.materials())
+                    .is_ok()
                 && (!limits.reach || joined.body.state().can_reach(command.shape))
                 && !(limits.keep_clear && fills_anyone(&everyone, &command));
             let number = if allowed {

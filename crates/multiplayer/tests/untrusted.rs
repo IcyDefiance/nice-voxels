@@ -1,4 +1,4 @@
-//! Clients that are out of date, cheat, send nonsense or disappear.
+//!    let bad_start = |relief, chunks| Clients that are out of date, cheat, send nonsense or disappear.
 
 mod common;
 
@@ -25,7 +25,8 @@ use nice_voxels_multiplayer::{
     server::{self, EditLimits, ServerConfig},
 };
 use nice_voxels_world::{
-    ChunkSource, EditCommand, EditOp, EditShape, MAX_ID_BYTES, MAX_MATERIALS, WorldMaterials,
+    CHUNK_VOLUME, Chunk, ChunkDiff, ChunkSource, EditCommand, EditOp, EditShape, MAX_MATERIALS,
+    Voxel,
     player::{PlayerInput, PlayerState},
 };
 use serde::{Serialize, de::DeserializeOwned};
@@ -431,7 +432,7 @@ fn nonsense_from_a_server_does_no_harm() {
         relief: 30.0,
         generator: generator.clone(),
         fingerprint,
-        materials: WorldMaterials::new(registry().materials()).ids(),
+        materials: registry().materials().fingerprint(),
         start: PlayerPose::default(),
         flying: true,
         chunks: 1,
@@ -476,11 +477,8 @@ fn nonsense_from_a_server_does_no_harm() {
         }
     }
     // Worlds that make no sense, and gaps in the edits, end the session.
-    let materials = WorldMaterials::new(registry().materials()).ids();
-    let no_stone = materials[1..].to_vec();
-    let twice = [&materials[..], &materials[..1]].concat();
-    let bad_id = [&materials[..], &["\u{1b}[2J".into()]].concat();
-    let start_with = |materials, relief, chunks| WorldMessage::Start {
+    let materials = registry().materials().fingerprint();
+    let bad_start = |relief, chunks| WorldMessage::Start {
         player: PlayerId(0),
         seed: 1,
         relief,
@@ -492,11 +490,7 @@ fn nonsense_from_a_server_does_no_harm() {
         chunks,
         next_edit: 1,
     };
-    let bad_start = |relief, chunks| start_with(materials.clone(), relief, chunks);
     for messages in [
-        vec![start_with(no_stone, 30.0, 0)],
-        vec![start_with(twice, 30.0, 0)],
-        vec![start_with(bad_id, 30.0, 0)],
         vec![bad_start(f32::NAN, 0)],
         vec![bad_start(-1.0, 0)],
         vec![bad_start(30.0, u32::MAX)],
@@ -513,13 +507,15 @@ fn nonsense_from_a_server_does_no_harm() {
     }
 }
 
-/// The server's game and version are right, but its terrain isn't.
+/// The server's game and version are right, but its terrain or materials aren't.
 #[test]
-fn other_terrain_ends_the_session() {
+fn other_terrain_or_materials_end_the_session() {
     let (id, fingerprint) = generator();
-    for (id, fingerprint) in [
-        (id, fingerprint ^ 1),
-        ("my_mod:islands".into(), fingerprint),
+    let materials = registry().materials().fingerprint();
+    for (id, fingerprint, materials) in [
+        (id.clone(), fingerprint ^ 1, materials),
+        ("my_mod:islands".into(), fingerprint, materials),
+        (id, fingerprint, materials ^ 1),
     ] {
         let (client, end) = local_link();
         let mut app = join_local(client);
@@ -529,7 +525,7 @@ fn other_terrain_ends_the_session() {
             relief: 30.0,
             generator: id,
             fingerprint,
-            materials: WorldMaterials::new(registry().materials()).ids(),
+            materials,
             start: PlayerPose::default(),
             flying: true,
             chunks: 0,
@@ -542,22 +538,15 @@ fn other_terrain_ends_the_session() {
     }
 }
 
-/// A world with as many materials as possible, with the longest ids, can still be joined.
+/// The chunk with the most to send still fits: every voxel is different from its neighbour, with the
+/// highest numbers.
 #[test]
-fn the_longest_list_of_materials_fits() {
-    let start = WorldMessage::Start {
-        player: PlayerId(0),
-        seed: u64::MAX,
-        relief: 30.0,
-        generator: "x".repeat(MAX_ID_BYTES),
-        fingerprint: u64::MAX,
-        materials: vec!["x".repeat(MAX_ID_BYTES); MAX_MATERIALS],
-        start: PlayerPose::default(),
-        flying: true,
-        chunks: u32::MAX,
-        next_edit: u64::MAX,
-    };
-    let bytes = postcard::to_stdvec(&start).unwrap().len();
+fn any_chunk_fits_in_a_message() {
+    let high = MAX_MATERIALS as Voxel;
+    let voxels: Vec<Voxel> = (0..CHUNK_VOLUME).map(|i| high - (i % 2) as Voxel).collect();
+    let diff = ChunkDiff::between(&Chunk::AIR, &Chunk::from_dense(&voxels));
+    let message = WorldMessage::Chunks(vec![(IVec3::MIN, diff)]);
+    let bytes = postcard::to_stdvec(&message).unwrap().len();
     assert!(bytes + 1024 < MAX_SERVER_MESSAGE, "{bytes}");
 }
 

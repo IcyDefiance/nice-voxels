@@ -19,7 +19,8 @@ use bevy::{
     prelude::*,
     tasks::{AsyncComputeTaskPool, ComputeTaskPool, Task, futures::check_ready},
 };
-use nice_voxels_multiplayer::client::{SimMaterials, SimWorld, WorldChanged};
+use nice_voxels_modding::Registered;
+use nice_voxels_multiplayer::client::{SimWorld, WorldChanged};
 use nice_voxels_world::{
     Change, ChunkMesher, ChunkSource, LodSettings, LodTree, Node, affected_meshes, border_masks,
 };
@@ -136,7 +137,7 @@ impl ChunkStreamer {
 fn start(
     mut commands: Commands,
     world: Res<SimWorld>,
-    voxel_materials: Res<SimMaterials>,
+    registered: Res<Registered>,
     view: Res<VoxelViewSettings>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -154,7 +155,7 @@ fn start(
     commands.insert_resource(ChunkStreamer {
         tree,
         source,
-        colors: Arc::new(MaterialColors::new(&voxel_materials.0)),
+        colors: Arc::new(MaterialColors::new(registered.0.materials())),
         // Mesh colours multiply the material's white.
         material: materials.add(StandardMaterial {
             perceptual_roughness: 1.0,

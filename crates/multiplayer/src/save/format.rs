@@ -12,7 +12,7 @@
 use bevy::math::{DVec3, Vec3};
 use crc::{CRC_32_ISO_HDLC, Crc, Table};
 use nice_voxels_world::{
-    ChunkDiff, ChunkDiffs, ChunkPos, EditCommand, Registry, WORLD_LIMIT, WorldMaterials,
+    ChunkDiff, ChunkDiffs, ChunkPos, EditCommand, MaterialRegistry, Registry, WORLD_LIMIT,
     is_valid_id, player::feel::EYE_HEIGHT,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -105,7 +105,8 @@ impl SavedPose {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Save {
     pub header: Header,
-    /// The ids of the world's materials. The first has number 1. Unused numbers have an empty id.
+    /// The ids of the materials when it was saved. The first had number 1. Unused numbers have an
+    /// empty id.
     pub materials: Vec<String>,
     pub chunks: ChunkDiffs,
     /// Where the player who runs the world was.
@@ -254,7 +255,7 @@ fn start_of_save<'a>(
 }
 
 /// Reads a save of any version, as today's. Doesn't check the list of materials, which
-/// `WorldMaterials` does, or the chunks' contents, which `ChunkDiff` does when it's applied.
+/// `MaterialRegistry::renumber` does, or the chunks' contents, which `ChunkDiff` does when it's applied.
 pub fn read_save(bytes: &[u8], registry: &Registry) -> Result<Save, SaveError> {
     let (version, header, mut rest) = start_of_save(bytes, registry)?;
     let materials = match version {
@@ -318,9 +319,9 @@ fn complete_batch(bytes: &[u8]) -> Option<&[u8]> {
     (u32_at(bytes, 8)? == CRC.checksum(contents)).then_some(contents)
 }
 
-/// Checks a journal's edits against the materials of the world they belong to. They may have any of
-/// them, not only those that players can place now.
-pub fn check_edits(edits: &[EditCommand], materials: &WorldMaterials) -> Result<(), SaveError> {
+/// Checks a journal's edits, with the numbers materials have now. They may have any of them, not only
+/// those that players can place.
+pub fn check_edits(edits: &[EditCommand], materials: &MaterialRegistry) -> Result<(), SaveError> {
     match edits.iter().all(|edit| edit.validate(materials).is_ok()) {
         true => Ok(()),
         false => Err(damaged("the journal has an impossible edit")),
@@ -391,11 +392,7 @@ pub(super) mod tests {
     }
 
     pub fn terrain(seed: u64, relief: f32) -> Hills {
-        Hills::new(seed, relief, [1, 2, 3, 4])
-    }
-
-    fn materials() -> WorldMaterials {
-        WorldMaterials::new(registry().materials())
+        Hills::new(seed, relief, [2, 3, 4, 5])
     }
 
     pub fn pose(x: f32) -> SavedPose {
@@ -423,7 +420,14 @@ pub(super) mod tests {
     pub fn save() -> Save {
         let mut chunks = ChunkDiffs::default();
         let edits: Vec<_> = (0..40).map(edit).collect();
-        replay(&terrain(3, 30.0), &mut chunks, &edits, &materials(), 1).unwrap();
+        replay(
+            &terrain(3, 30.0),
+            &mut chunks,
+            &edits,
+            registry().materials(),
+            1,
+        )
+        .unwrap();
         assert!(chunks.len() > 2);
         Save {
             header: Header {
@@ -435,7 +439,8 @@ pub(super) mod tests {
                 number: 4,
                 saved_at: 1_766_500_000,
             },
-            materials: materials().ids(),
+            // As in saves from before there was `MISSING`.
+            materials: registry().materials().ids()[1..].to_vec(),
             chunks,
             owner: Some(pose(1.0)),
         }
@@ -598,7 +603,7 @@ pub(super) mod tests {
         };
         let bytes = [start_journal(1), write_batch(&batch)].concat();
         assert!(matches!(
-            check_edits(&read_journal(&bytes).unwrap().edits, &materials()),
+            check_edits(&read_journal(&bytes).unwrap().edits, registry().materials()),
             Err(SaveError::Damaged(_))
         ));
     }
@@ -614,8 +619,8 @@ pub(super) mod tests {
         let bytes = [start_journal(1), write_batch(&batch(0..8))].concat();
         let read = read_journal(&bytes).unwrap();
         assert_eq!(read.edits.len(), 8);
-        check_edits(&read.edits, &WorldMaterials::new(&registry)).unwrap();
-        let unknown = WorldMaterials::new(&MaterialRegistry::default());
+        check_edits(&read.edits, &registry).unwrap();
+        let unknown = MaterialRegistry::default();
         assert!(matches!(
             check_edits(&read.edits, &unknown),
             Err(SaveError::Damaged(_))

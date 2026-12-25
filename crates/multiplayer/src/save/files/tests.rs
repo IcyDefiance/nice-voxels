@@ -1,7 +1,7 @@
 use bevy::{app::App, math::IVec3};
 use nice_voxels_modding::{Game, Material, ModdingPlugin, RegisterExt, registered_by};
 use nice_voxels_world::{
-    AIR, CHUNK_VOLUME, ChunkSource, EditOp, EditShape, MAX_MATERIALS, Voxel, split,
+    AIR, CHUNK_VOLUME, ChunkSource, EditOp, EditShape, MAX_MATERIALS, MISSING, Voxel,
 };
 use tempfile::TempDir;
 
@@ -14,7 +14,7 @@ use crate::save::{
 const SEED: u64 = 7;
 const RELIEF: f32 = 30.0;
 /// The number of `base:wood`.
-const WOOD: Voxel = 5;
+const WOOD: Voxel = 6;
 
 /// [`super::open`] with the base blocks.
 fn open(folder: &Path) -> Result<(WorldFiles, Loaded), SaveError> {
@@ -51,7 +51,7 @@ fn edits(seed: u64, count: usize, spread: i32) -> Vec<EditCommand> {
             },
             op: match next(3) {
                 0 => EditOp::Remove,
-                _ => EditOp::Place(1 + next(8) as Voxel),
+                _ => EditOp::Place(2 + next(8) as Voxel),
             },
         }
     };
@@ -413,37 +413,21 @@ fn converting_can_stop_at_every_step() {
 }
 
 #[test]
-fn a_worlds_materials_must_fit() {
+fn a_worlds_materials_must_make_sense() {
     let (_temp, folder) = create();
     let good = open(&folder).unwrap().0.save;
-    let open_with = |change: fn(&mut Vec<String>)| {
-        let mut save = good.clone();
-        change(&mut save.materials);
-        fs::write(folder.join(SAVE), format::write_save(&save)).unwrap();
-        let before = contents(&folder);
-        let result = open(&folder).map(|(_, loaded)| loaded);
-        assert_eq!(contents(&folder), before);
-        result
-    };
-    // The world decides the numbers, not the order in which plugins register.
-    let loaded = open_with(|m| m.reverse()).unwrap();
-    assert_eq!(loaded.materials.number("base:stone"), Some(8));
-    let deep = loaded.world.voxel(0, IVec3::new(0, -1000, 0));
-    assert_eq!(loaded.materials.get(deep).unwrap().id, "base:stone");
-
     for change in [
         |m: &mut Vec<String>| m.push("base:wood".into()),
         |m: &mut Vec<String>| m.push("Not an id".into()),
         |m: &mut Vec<String>| m.extend((0..MAX_MATERIALS).map(|i| format!("a:m{i}"))),
     ] {
-        assert!(matches!(open_with(change), Err(SaveError::Damaged(_))));
+        let mut save = good.clone();
+        change(&mut save.materials);
+        fs::write(folder.join(SAVE), format::write_save(&save)).unwrap();
+        let before = contents(&folder);
+        assert!(matches!(open(&folder), Err(SaveError::Damaged(_))));
+        assert_eq!(contents(&folder), before);
     }
-    // One place is left, and a material of the terrain is new.
-    let error = open_with(|m| {
-        m.truncate(3);
-        m.extend((4..MAX_MATERIALS).map(|i| format!("a:m{i}")));
-    });
-    assert!(matches!(error, Err(SaveError::TooManyMaterials)));
 }
 
 fn base(app: &mut App) {
@@ -460,10 +444,18 @@ fn base(app: &mut App) {
     ));
 }
 
-/// The base blocks, and a mod that comes before them.
+fn ore() -> Material {
+    Material::new("my_mod:ore", "Ore", [1, 2, 3])
+}
+
+fn copper() -> Material {
+    Material::new("my_mod:copper", "Copper", [4, 5, 6])
+}
+
+/// The base blocks, and a mod that comes before them, so all of their numbers are different.
 fn with_ore() -> Arc<Registry> {
     registered_by(|app| {
-        app.register_material(Material::new("my_mod:ore", "Ore", [1, 2, 3]));
+        app.register_material(ore());
         base(app);
     })
 }
@@ -471,6 +463,24 @@ fn with_ore() -> Arc<Registry> {
 fn materials_on_disk(folder: &Path) -> Vec<String> {
     let bytes = fs::read(folder.join(SAVE)).unwrap();
     format::read_save(&bytes, &registry()).unwrap().materials
+}
+
+/// Every edited voxel is of the same material in both worlds, whatever its number.
+#[track_caller]
+fn assert_same_materials(a: (&EditedWorld, &Registry), b: (&EditedWorld, &Registry)) {
+    let chunks = a.0.edited_full_detail();
+    assert_eq!(chunks.len(), b.0.edited_full_detail().len());
+    for (node, chunk) in chunks {
+        let [mut x, mut y] = [(); 2].map(|_| vec![0; CHUNK_VOLUME]);
+        chunk.unpack(&mut x);
+        b.0.chunk(0, node.pos).unpack(&mut y);
+        let mut pairs: Vec<_> = x.into_iter().zip(y).collect();
+        pairs.sort_unstable();
+        pairs.dedup();
+        for (x, y) in pairs {
+            assert_eq!(a.1.materials().get(x), b.1.materials().get(y));
+        }
+    }
 }
 
 #[test]
@@ -482,13 +492,13 @@ fn mods_can_come_and_go() {
     drop(files);
     let before = contents(&folder);
 
-    // The mod is added. That's on the disk before anything is played.
+    // The mod is added. The new numbers are on the disk before anything is played.
     let with_ore = with_ore();
+    let ore = with_ore.materials().number("my_mod:ore").unwrap();
     let (mut files, loaded) = super::open(&folder, &with_ore).unwrap();
-    const ORE: Voxel = 9;
-    assert_eq!(loaded.materials.number("my_mod:ore"), Some(ORE));
-    assert_same(&loaded.world, &played(&edits));
-    assert_eq!(materials_on_disk(&folder).last().unwrap(), "my_mod:ore");
+    assert_eq!(loaded.notice, None);
+    assert_same_materials((&loaded.world, &with_ore), (&played(&edits), &registry()));
+    assert_eq!(materials_on_disk(&folder), with_ore.materials().ids());
     let [kept] = &originals(&folder)[..] else {
         panic!("the original is kept once");
     };
@@ -498,53 +508,39 @@ fn mods_can_come_and_go() {
         shape: EditShape::Block(IVec3::new(3, y, 3)),
         op,
     };
-    let ores = [60, 61].map(|y| block(y, EditOp::Place(ORE)));
-    write(&mut files, &ores);
+    write(&mut files, &[60, 61].map(|y| block(y, EditOp::Place(ore))));
     drop(files);
 
-    // The mod is gone, with its ore in the journal and then in the save.
+    // The mod is gone. The player hears of it once.
     let at = |y| IVec3::new(3, y, 3) * 4;
-    for _ in 0..2 {
+    for first in [true, false] {
         let (mut files, loaded) = open(&folder).unwrap();
-        assert_eq!(loaded.notice, None);
-        assert_eq!(loaded.world.voxel(0, at(60)), ORE);
         assert_eq!(
-            loaded.materials.get(ORE).unwrap().name,
-            "Missing: my_mod:ore"
+            loaded.notice.is_some_and(|n| n.contains("my_mod:ore")),
+            first
         );
-        let [place, remove] = [ores[0], block(60, EditOp::Remove)];
-        assert!(place.validate_request(&loaded.materials).is_err());
-        assert!(remove.validate_request(&loaded.materials).is_ok());
+        assert_eq!([60, 61].map(|y| loaded.world.voxel(0, at(y))), [MISSING; 2]);
+        assert_eq!(originals(&folder).len(), 2);
         files.merge(time(1)).unwrap();
     }
     let (mut files, _) = open(&folder).unwrap();
     write(&mut files, &[block(60, EditOp::Remove)]);
     drop(files);
 
-    // The mod is back. What was removed stays gone, and nothing had to be added.
+    // The mod is back, but the ore isn't. The rest is as it was.
     let (_files, loaded) = super::open(&folder, &with_ore).unwrap();
-    assert_eq!(loaded.world.voxel(0, at(60)), AIR);
-    let ore = loaded.world.voxel(0, at(61));
-    assert_eq!(loaded.materials.get(ore).unwrap().name, "Ore");
-    assert_eq!(originals(&folder).len(), 1);
-}
-
-/// The registry of [`with_ore`], after the ore was renamed twice.
-fn with_renamed_ore() -> Arc<Registry> {
-    registered_by(|app| {
-        app.rename_material("my_mod:ore", "my_mod:raw_ore");
-        app.rename_material("my_mod:raw_ore", "my_mod:copper");
-        app.register_material(Material::new("my_mod:copper", "Copper", [1, 2, 3]));
-        base(app);
-    })
-}
-
-/// The same, but its author forgot to say that it was renamed.
-fn with_new_copper() -> Arc<Registry> {
-    registered_by(|app| {
-        app.register_material(Material::new("my_mod:copper", "Copper", [1, 2, 3]));
-        base(app);
-    })
+    assert_eq!(
+        [60, 61].map(|y| loaded.world.voxel(0, at(y))),
+        [AIR, MISSING]
+    );
+    assert_eq!(loaded.notice, None);
+    let mut all = edits;
+    all.push(block(61, EditOp::Place(MISSING)));
+    let expected = played(&all);
+    // The empty block's chunk was edited too.
+    expected.apply(&block(60, EditOp::Place(MISSING)));
+    expected.apply(&block(60, EditOp::Remove));
+    assert_same_materials((&loaded.world, &with_ore), (&expected, &registry()));
 }
 
 /// Voxels in the air: of `material` in the save and in the journal, at the returned places.
@@ -560,61 +556,42 @@ fn place_in_both(files: &mut WorldFiles, material: Voxel, x: i32) -> [IVec3; 2] 
     places
 }
 
+/// The ore was renamed twice. One world has only the ore, and another has the copper too.
 #[test]
-fn a_renamed_material_stays() {
-    let (_temp, folder) = create();
-    let (mut files, loaded) = super::open(&folder, &with_ore()).unwrap();
-    let ore = loaded.materials.number("my_mod:ore").unwrap();
-    let places = place_in_both(&mut files, ore, 0);
-    drop(files);
-    let kept = originals(&folder).len();
-    for _ in 0..2 {
-        let (_files, loaded) = super::open(&folder, &with_renamed_ore()).unwrap();
-        assert_eq!(loaded.materials.number("my_mod:copper"), Some(ore));
-        assert_eq!(places.map(|at| loaded.world.voxel(0, at)), [ore; 2]);
-        assert_eq!(materials_on_disk(&folder)[8..], ["my_mod:copper"]);
-        assert_eq!(originals(&folder).len(), kept + 1);
+fn renamed_materials_stay() {
+    let with_both = registered_by(|app| {
+        app.register_material(ore());
+        app.register_material(copper());
+        base(app);
+    });
+    let renamed = registered_by(|app| {
+        base(app);
+        app.rename_material("my_mod:ore", "my_mod:raw_ore");
+        app.rename_material("my_mod:raw_ore", "my_mod:copper");
+        app.register_material(copper());
+    });
+    let number = renamed.materials().number("my_mod:copper").unwrap();
+    for (before, ids) in [
+        (with_ore(), &["my_mod:ore"][..]),
+        (with_both, &["my_mod:ore", "my_mod:copper"]),
+    ] {
+        let (_temp, folder) = create();
+        let mut places = Vec::new();
+        for (x, id) in (0..).zip(ids) {
+            let (mut files, _) = super::open(&folder, &before).unwrap();
+            let old = before.materials().number(id).unwrap();
+            assert_ne!(old, number);
+            places.extend(place_in_both(&mut files, old, x));
+        }
+        let kept = originals(&folder).len();
+        for _ in 0..2 {
+            let (_files, loaded) = super::open(&folder, &renamed).unwrap();
+            assert_eq!(loaded.notice, None);
+            assert!(places.iter().all(|at| loaded.world.voxel(0, *at) == number));
+            assert_eq!(materials_on_disk(&folder), renamed.materials().ids());
+            assert_eq!(originals(&folder).len(), kept + 1);
+        }
     }
-}
-
-#[test]
-fn a_rename_declared_too_late_joins_both_materials() {
-    let (_temp, folder) = create();
-    let (mut files, _) = super::open(&folder, &with_ore()).unwrap();
-    let old = place_in_both(&mut files, 9, 0);
-    drop(files);
-    let (mut files, loaded) = super::open(&folder, &with_new_copper()).unwrap();
-    assert_eq!(loaded.materials.number("my_mod:copper"), Some(10));
-    assert_eq!(loaded.world.voxel(0, old[0]), 9);
-    let new = place_in_both(&mut files, 10, 5);
-    // The last of the old ore is only in the journal.
-    write(
-        &mut files,
-        &[EditCommand {
-            shape: EditShape::Voxel(IVec3::new(9, 200, 0)),
-            op: EditOp::Place(9),
-        }],
-    );
-    drop(files);
-
-    let places = [&old[..], &new, &[IVec3::new(9, 200, 0)]].concat();
-    for _ in 0..2 {
-        let (_files, loaded) = super::open(&folder, &with_renamed_ore()).unwrap();
-        assert!(places.iter().all(|at| loaded.world.voxel(0, *at) == 10));
-        assert_eq!(
-            loaded.world.edited_full_detail().len(),
-            chunk_count(&places)
-        );
-        assert_eq!(materials_on_disk(&folder)[8..], ["", "my_mod:copper"]);
-    }
-}
-
-/// How many chunks these voxels are in.
-fn chunk_count(places: &[IVec3]) -> usize {
-    let mut chunks: Vec<_> = places.iter().map(|at| split(*at).0.to_array()).collect();
-    chunks.sort_unstable();
-    chunks.dedup();
-    chunks.len()
 }
 
 /// The journal set aside has a material that the older save doesn't know.
@@ -627,7 +604,7 @@ fn a_backup_from_before_a_mod_can_be_restored() {
         &mut files,
         &[EditCommand {
             shape: EditShape::Voxel(IVec3::new(0, 200, 0)),
-            op: EditOp::Place(9),
+            op: EditOp::Place(WOOD),
         }],
     );
     drop(files);

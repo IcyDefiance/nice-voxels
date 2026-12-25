@@ -45,7 +45,11 @@ fn joins() {
         let rebuilt = EditedWorld::from_diffs(
             terrain(),
             diffs,
-            &server.world().resource::<ServerWorld>().materials,
+            server
+                .world()
+                .resource::<ServerWorld>()
+                .registry
+                .materials(),
         )
         .unwrap();
         let rebuild = started.elapsed();

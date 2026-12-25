@@ -6,7 +6,7 @@ tags: [saving, architecture, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/multiplayer/src/save
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-25T03:36:27Z"
+  at: "2026-12-25T04:33:02Z"
 ---
 
 # Overview
@@ -28,11 +28,11 @@ Worlds are in `nice-voxels/worlds` in the user's data folder: `~/.local/share` o
 
 | File | Contents |
 | --- | --- |
-| `world.save` | The whole world at one moment: name, seed, relief, [the generator's id and fingerprint](/decisions/mods.md#generators), the ids of [its materials](/decisions/mods.md#materials) in the order of their numbers, the edited full-detail chunks as `ChunkDiff`s, and the owner's position. Never changed, only replaced. |
+| `world.save` | The whole world at one moment: name, seed, relief, [the generator's id and fingerprint](/decisions/mods.md#generators), the ids of [the materials](/decisions/mods.md#materials) in the order of the numbers they had, the edited full-detail chunks as `ChunkDiff`s, and the owner's position. Never changed, only replaced. |
 | `world.journal` | What happened since: `EditCommand`s in order, and the owner's position. |
 | `backups/<UTC time>.save` | Earlier versions of `world.save`. |
 | `backups/format-<version>-<UTC time>-1/` | The save and journal as they were before [converting](#older-versions) them. Never deleted by the game. |
-| `backups/materials-<UTC time>-1/` | The same, from before [materials were added or renamed](#new-renamed-and-missing-materials). |
+| `backups/materials-<UTC time>-1/` | The same, from before [materials changed](#changed-materials). |
 | `lock` | Locked while a program has the world open, so a second one can't open it. The system releases it after a crash. |
 
 Coarse chunks aren't saved; `EditedWorld::from_diffs` rebuilds them.
@@ -79,13 +79,16 @@ To add a version:
 2. Raise `format::VERSION`, move the old types to `old`, and write their conversion to the next version.
 3. Copy the tests for version 1 in `files/tests.rs`: opening, stopping halfway, and damaged files.
 
-# New, renamed and missing materials
+# Changed materials
 
-* **Materials that plugins added** since the world was last opened go at the end of its list, so existing numbers keep their meaning. This is saved the same way as a conversion, before play starts, so a journal never holds a number that its save doesn't explain.
-* **Materials that plugins [renamed](/decisions/mods.md#renaming-a-material)** get their new id in the list before any are added, and that is saved in the same step. Only if the world has both ids do chunks and edits change.
-* **Materials whose plugin is gone** get a [placeholder](/decisions/mods.md#placeholder). Nothing is written for that.
-* If the list would grow beyond 8,192, the world is refused.
-* Edits in a journal are only checked if it continues the save. Otherwise an older save couldn't be put back next to a journal with newer materials.
+A material's number depends on the plugins, so a world may have been saved with other numbers than the game has now. If the save's list of ids isn't exactly the game's, `MaterialRegistry::renumber` changes every number in the chunks and the journal:
+
+* **Materials that are still there** get their new number, and [renamed ones](/decisions/mods.md#renaming-a-material) that of their new id.
+* **Materials whose plugin is gone** become [Missing](/decisions/mods.md#missing-materials), for good. The pause menu and the log say which, and where the original is.
+
+The result is saved the same way as a conversion, before play starts, so a journal never holds a number that means something else in its save. This also happens if plugins only added materials or changed their order.
+
+Edits in a journal are only renumbered and checked if it continues the save. Otherwise an older save couldn't be put back next to a journal with newer materials.
 
 # Restoring a backup
 

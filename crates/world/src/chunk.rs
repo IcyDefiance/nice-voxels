@@ -5,8 +5,8 @@
 
 use crate::packed::PackedIndices;
 
-/// The number of a voxel's material, which [`WorldMaterials`](crate::WorldMaterials) gives a meaning.
-/// `0` is air.
+/// The number of a voxel's material, which [`MaterialRegistry`](crate::MaterialRegistry) gives a
+/// meaning. `0` is air.
 pub type Voxel = u16;
 
 /// The empty material.

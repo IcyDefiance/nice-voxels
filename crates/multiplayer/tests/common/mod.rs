@@ -33,7 +33,7 @@ use nice_voxels_world::{
 pub const SEED: u64 = 7;
 pub const RELIEF: f32 = 30.0;
 /// The number of `base:wood`.
-pub const WOOD: Voxel = 5;
+pub const WOOD: Voxel = 6;
 
 pub const GAME: Game = Game {
     name: "Test",
@@ -188,7 +188,7 @@ pub fn terrain() -> Hills {
 }
 
 pub fn hills(relief: f32) -> Hills {
-    Hills::new(SEED, relief, [1, 2, 3, 4])
+    Hills::new(SEED, relief, [2, 3, 4, 5])
 }
 
 /// The voxels of every chunk either world stores are the same in both, at every level of detail.
@@ -221,7 +221,7 @@ impl Random {
         };
         let op = match self.next(5) {
             0 | 1 => EditOp::Remove,
-            _ => EditOp::Place(1 + self.next(8) as Voxel),
+            _ => EditOp::Place(2 + self.next(8) as Voxel),
         };
         EditCommand { shape, op }
     }
