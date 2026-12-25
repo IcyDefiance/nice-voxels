@@ -146,13 +146,15 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chunk::AIR;
+    use crate::material::testing::{STONE, WOOD};
 
     #[test]
     fn negative_coordinates() {
         let mut world = World::new();
         let mut dirty = Dirty::default();
-        world.set_voxel(IVec3::new(-1, -62, 62), 5, &mut dirty);
-        assert_eq!(world.get_voxel(IVec3::new(-1, -62, 62)), 5);
+        world.set_voxel(IVec3::new(-1, -62, 62), WOOD, &mut dirty);
+        assert_eq!(world.get_voxel(IVec3::new(-1, -62, 62)), WOOD);
         assert_eq!(
             split(IVec3::new(-1, -62, 62)),
             (IVec3::new(-1, -1, 1), LocalPos::new(61, 0, 0))
@@ -169,21 +171,21 @@ mod tests {
         let mut world = World::new();
         let mut dirty = Dirty::default();
         // Cell 15 spans voxels 60..64, across the border at 62.
-        world.place_block(IVec3::splat(15), 1, &mut dirty);
+        world.place_block(IVec3::splat(15), STONE, &mut dirty);
         assert_eq!(dirty.0.len(), 8);
         for p in [[60, 60, 60], [63, 63, 63], [61, 62, 63]] {
-            assert_eq!(world.get_voxel(p.into()), 1);
+            assert_eq!(world.get_voxel(p.into()), STONE);
         }
-        assert_eq!(world.get_voxel(IVec3::new(64, 63, 63)), 0);
-        assert_eq!(world.get_voxel(IVec3::new(59, 63, 63)), 0);
+        assert_eq!(world.get_voxel(IVec3::new(64, 63, 63)), AIR);
+        assert_eq!(world.get_voxel(IVec3::new(59, 63, 63)), AIR);
     }
 
     #[test]
     fn fill_whole_chunk_is_uniform() {
         let mut world = World::new();
         let mut dirty = Dirty::default();
-        world.fill_box(IVec3::ZERO, IVec3::splat(62), 2, &mut dirty);
-        assert_eq!(world.chunk(IVec3::ZERO), Some(&Chunk::Uniform(2)));
+        world.fill_box(IVec3::ZERO, IVec3::splat(62), WOOD, &mut dirty);
+        assert_eq!(world.chunk(IVec3::ZERO), Some(&Chunk::Uniform(WOOD)));
         assert_eq!(dirty.0.len(), 7);
     }
 }

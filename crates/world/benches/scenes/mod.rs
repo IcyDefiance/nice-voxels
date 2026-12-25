@@ -14,13 +14,13 @@ use nice_voxels_world::{AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkPos, Voxel, W
 pub mod material {
     use nice_voxels_world::Voxel;
 
-    pub const STONE: Voxel = 1;
-    pub const DIRT: Voxel = 2;
-    pub const GRASS: Voxel = 3;
-    pub const PLANKS: Voxel = 4;
-    pub const BRICK: Voxel = 5;
-    pub const TRIM: Voxel = 6;
-    pub const ROOF: Voxel = 7;
+    pub const STONE: Voxel = Voxel::from_number(1);
+    pub const DIRT: Voxel = Voxel::from_number(2);
+    pub const GRASS: Voxel = Voxel::from_number(3);
+    pub const PLANKS: Voxel = Voxel::from_number(4);
+    pub const BRICK: Voxel = Voxel::from_number(5);
+    pub const TRIM: Voxel = Voxel::from_number(6);
+    pub const ROOF: Voxel = Voxel::from_number(7);
 }
 use material::*;
 
@@ -267,6 +267,6 @@ fn noise(p: IVec3) -> Voxel {
     if h & 1 == 0 {
         AIR
     } else {
-        1 + ((h >> 1) % 4) as Voxel
+        Voxel::from_number(1 + ((h >> 1) % 4) as u16)
     }
 }

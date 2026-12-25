@@ -600,7 +600,9 @@ pub(crate) mod tests {
                 } else {
                     place(
                         shape,
-                        PLACEABLE.start + random.next(PLACEABLE.len() as i32) as Voxel,
+                        Voxel::from_number(
+                            PLACEABLE.start + random.next(PLACEABLE.len() as i32) as u16,
+                        ),
                     )
                 }
             })

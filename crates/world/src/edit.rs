@@ -141,8 +141,8 @@ impl fmt::Display for EditError {
         match self {
             EditError::OutsideWorld => write!(f, "outside the world"),
             EditError::PlaceAir => write!(f, "can't place air"),
-            EditError::UnknownMaterial(v) => write!(f, "unknown material {v}"),
-            EditError::NotPlaceable(v) => write!(f, "players can't place material {v}"),
+            EditError::UnknownMaterial(v) => write!(f, "unknown material {}", v.number()),
+            EditError::NotPlaceable(v) => write!(f, "players can't place material {}", v.number()),
         }
     }
 }
@@ -211,8 +211,8 @@ mod tests {
             Err(EditError::PlaceAir)
         );
         assert_eq!(
-            cmd(EditOp::Place(999)).validate(&materials),
-            Err(EditError::UnknownMaterial(999))
+            cmd(EditOp::Place(Voxel::from_number(999))).validate(&materials),
+            Err(EditError::UnknownMaterial(Voxel::from_number(999)))
         );
         let locked = cmd(EditOp::Place(LOCKED));
         assert_eq!(locked.validate(&materials), Ok(()));

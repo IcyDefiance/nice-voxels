@@ -71,11 +71,12 @@ mod tests {
     use glam::IVec3;
 
     use super::*;
+    use crate::material::testing::{STONE, WOOD};
     use crate::world::{Dirty, World};
 
     #[test]
     fn uniform_children_stay_uniform() {
-        let stone = Chunk::Uniform(1);
+        let stone = Chunk::Uniform(STONE);
         assert_eq!(downsample([&stone; 8]), stone);
     }
 
@@ -86,7 +87,7 @@ mod tests {
         world.fill_box(
             IVec3::ZERO,
             IVec3::new(124, 2, 124),
-            3,
+            WOOD,
             &mut Dirty::default(),
         );
         let children: [&Chunk; 8] = std::array::from_fn(|i| {
@@ -95,14 +96,20 @@ mod tests {
                 .unwrap_or(&Chunk::AIR)
         });
         let coarse = downsample(children);
-        assert_eq!(coarse.get(index(0, 0, 0)), 3);
-        assert_eq!(coarse.get(index(61, 0, 61)), 3);
+        assert_eq!(coarse.get(index(0, 0, 0)), WOOD);
+        assert_eq!(coarse.get(index(61, 0, 61)), WOOD);
         assert_eq!(coarse.get(index(0, 1, 0)), AIR);
     }
 
     #[test]
     fn most_common_solid_wins() {
-        assert_eq!(coarse_voxel([1, 2, 2, 0, 0, 0, 0, 2]), 2);
-        assert_eq!(coarse_voxel([1, 2, 0, 0, 0, 0, 0, 0]), AIR);
+        assert_eq!(
+            coarse_voxel([STONE, WOOD, WOOD, AIR, AIR, AIR, AIR, WOOD]),
+            WOOD
+        );
+        assert_eq!(
+            coarse_voxel([STONE, WOOD, AIR, AIR, AIR, AIR, AIR, AIR]),
+            AIR
+        );
     }
 }

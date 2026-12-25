@@ -126,7 +126,7 @@ impl fmt::Display for DiffError {
             DiffError::OutsideChunk => write!(f, "a run doesn't fit in the chunk"),
             DiffError::OutsideWorld => write!(f, "a chunk is outside the world"),
             DiffError::DuplicateChunk => write!(f, "a chunk came twice"),
-            DiffError::UnknownMaterial(v) => write!(f, "unknown material {v}"),
+            DiffError::UnknownMaterial(v) => write!(f, "unknown material {}", v.number()),
         }
     }
 }
@@ -137,6 +137,8 @@ impl std::error::Error for DiffError {}
 mod tests {
     use super::*;
     use crate::material::testing::{BRICK, LOCKED, STONE, WOOD, materials};
+
+    const UNKNOWN: Voxel = Voxel::from_number(LOCKED.number() + 1);
 
     fn run(skip: u32, length: u32, voxel: Voxel) -> Run {
         Run {
@@ -171,8 +173,8 @@ mod tests {
             (vec![run(u32::MAX, u32::MAX, WOOD)], DiffError::OutsideChunk),
             (vec![run(0, 0, WOOD)], DiffError::OutsideChunk),
             (
-                vec![run(0, 1, LOCKED + 1)],
-                DiffError::UnknownMaterial(LOCKED + 1),
+                vec![run(0, 1, UNKNOWN)],
+                DiffError::UnknownMaterial(UNKNOWN),
             ),
         ] {
             assert_eq!(

@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 binary-greedy-meshing = "0.6.4"
 # Keep in step with the version Bevy uses, so our `IVec3` is the same type as Bevy's.
+bytemuck = { version = "1.25", features = ["derive"] }
 glam = { version = "0.33", features = ["serde"] }
 rustc-hash = "2"
 serde = { version = "1", features = ["derive"] }

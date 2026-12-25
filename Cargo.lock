@@ -4417,6 +4417,7 @@ name = "nice-voxels-world"
 version = "0.1.0"
 dependencies = [
  "binary-greedy-meshing",
+ "bytemuck",
  "divan",
  "fastnoise-lite",
  "glam",

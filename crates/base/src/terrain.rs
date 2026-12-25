@@ -289,7 +289,7 @@ mod tests {
     use super::*;
 
     fn terrain(seed: u64, relief: f32) -> Hills {
-        Hills::new(seed, relief, [2, 3, 4, 5])
+        Hills::new(seed, relief, [2, 3, 4, 5].map(Voxel::from_number))
     }
 
     /// Chunks around the surface at several levels.

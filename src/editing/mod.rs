@@ -290,7 +290,12 @@ mod tests {
     /// The height of the untouched ground.
     fn ground(app: &App, x: i32, z: i32) -> i32 {
         let settings = app.world().resource::<WorldSettings>();
-        Hills::new(settings.seed, settings.relief, [2, 3, 4, 5]).height(x, z)
+        Hills::new(
+            settings.seed,
+            settings.relief,
+            [2, 3, 4, 5].map(Voxel::from_number),
+        )
+        .height(x, z)
     }
 
     /// Presses a key or button for one update.

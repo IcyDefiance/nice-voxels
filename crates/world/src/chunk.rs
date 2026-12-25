@@ -3,14 +3,36 @@
 //! A chunk is a 62³ cube of voxels. 62 is the most that fits the `u64` column masks the mesher
 //! uses: 62 voxels plus one neighbour voxel at each end makes 64 bits.
 
+use serde::{Deserialize, Serialize};
+
 use crate::packed::PackedIndices;
 
-/// The number of a voxel's material, which [`MaterialRegistry`](crate::MaterialRegistry) gives a
-/// meaning. `0` is air.
-pub type Voxel = u16;
+/// What a voxel is made of: air, or the number of a material in the
+/// [`MaterialRegistry`](crate::MaterialRegistry).
+///
+/// Numbers depend on the game's plugins, so get them from the registry, not from literals.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, bytemuck::TransparentWrapper,
+)]
+#[repr(transparent)]
+pub struct Voxel(u16);
+
+impl Voxel {
+    /// The voxel with this number, whether or not there's a material for it.
+    #[inline]
+    pub const fn from_number(number: u16) -> Self {
+        Self(number)
+    }
+
+    /// 0 for air.
+    #[inline]
+    pub const fn number(self) -> u16 {
+        self.0
+    }
+}
 
 /// The empty material.
-pub const AIR: Voxel = 0;
+pub const AIR: Voxel = Voxel(0);
 
 /// Voxels along one edge of a chunk.
 pub const CHUNK_SIZE: usize = 62;
@@ -222,14 +244,14 @@ impl Chunk {
         match self {
             Chunk::Uniform(v) => {
                 let mut out = vec![0];
-                out.extend_from_slice(&v.to_le_bytes());
+                out.extend_from_slice(&v.0.to_le_bytes());
                 out
             }
             Chunk::Paletted(p) => {
                 let mut out = vec![1, p.indices.bits() as u8];
                 out.extend_from_slice(&(p.palette.len() as u32).to_le_bytes());
                 for v in &p.palette {
-                    out.extend_from_slice(&v.to_le_bytes());
+                    out.extend_from_slice(&v.0.to_le_bytes());
                 }
                 for w in p.indices.words() {
                     out.extend_from_slice(&w.to_le_bytes());
@@ -260,7 +282,7 @@ mod tests {
         // 300 materials forces the palette through every width up to 16 bits.
         for step in 0..20_000 {
             let i = (rng(&mut seed) % CHUNK_VOLUME as u64) as usize;
-            let v = (rng(&mut seed) % (1 + (step / 60) as u64)) as Voxel;
+            let v = Voxel((rng(&mut seed) % (1 + (step / 60) as u64)) as u16);
             assert_eq!(chunk.set(i, v), dense[i] != v);
             dense[i] = v;
         }
@@ -277,22 +299,25 @@ mod tests {
 
     #[test]
     fn collapses_to_uniform() {
-        let mut chunk = Chunk::Uniform(3);
-        assert!(chunk.set(index(1, 2, 3), 7));
+        let mut chunk = Chunk::Uniform(Voxel(3));
+        assert!(chunk.set(index(1, 2, 3), Voxel(7)));
         assert_eq!(chunk.bits(), 1);
-        assert!(chunk.set(index(1, 2, 3), 3));
-        assert_eq!(chunk, Chunk::Uniform(3));
+        assert!(chunk.set(index(1, 2, 3), Voxel(3)));
+        assert_eq!(chunk, Chunk::Uniform(Voxel(3)));
     }
 
     #[test]
     fn from_dense_round_trips() {
-        let dense: Vec<Voxel> = (0..CHUNK_VOLUME).map(|i| (i % 5) as Voxel).collect();
+        let dense: Vec<Voxel> = (0..CHUNK_VOLUME).map(|i| Voxel((i % 5) as u16)).collect();
         let chunk = Chunk::from_dense(&dense);
         assert_eq!(chunk.bits(), 4);
         assert_eq!(chunk.palette_len(), 5);
         let mut out = vec![AIR; CHUNK_VOLUME];
         chunk.unpack(&mut out);
         assert_eq!(out, dense);
-        assert_eq!(Chunk::from_dense(&vec![9; CHUNK_VOLUME]), Chunk::Uniform(9));
+        assert_eq!(
+            Chunk::from_dense(&vec![Voxel(9); CHUNK_VOLUME]),
+            Chunk::Uniform(Voxel(9))
+        );
     }
 }

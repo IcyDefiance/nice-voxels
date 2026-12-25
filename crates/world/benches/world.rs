@@ -10,7 +10,8 @@ use std::sync::LazyLock;
 use divan::{Bencher, black_box, counter::ItemsCount};
 use glam::IVec3;
 use nice_voxels_world::{
-    AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkMesher, Dirty, VoxelPos, World, downsample, index,
+    AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkMesher, Dirty, Voxel, VoxelPos, World, downsample,
+    index,
 };
 use scenes::{Scene, material::STONE};
 
@@ -30,7 +31,7 @@ fn center(scene: Scene) -> &'static Chunk {
 }
 
 /// The material an edit toggles to: stone where there's air, air where there's anything.
-fn toggled(v: u16) -> u16 {
+fn toggled(v: Voxel) -> Voxel {
     if v == AIR { STONE } else { AIR }
 }
 
@@ -73,7 +74,7 @@ mod storage {
         bencher.counter(ItemsCount::new(READS)).bench_local(|| {
             indices
                 .iter()
-                .map(|&i| chunk.get(black_box(i)) as u32)
+                .map(|&i| u32::from(chunk.get(black_box(i)).number()))
                 .sum::<u32>()
         });
     }
@@ -108,7 +109,7 @@ mod storage {
         bencher
             .with_inputs(|| chunk.clone())
             .bench_local_values(|mut c| {
-                c.set(index(31, 31, 31), 999);
+                c.set(index(31, 31, 31), Voxel::from_number(999));
                 c
             });
     }

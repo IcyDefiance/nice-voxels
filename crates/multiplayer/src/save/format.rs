@@ -392,7 +392,7 @@ pub(super) mod tests {
     }
 
     pub fn terrain(seed: u64, relief: f32) -> Hills {
-        Hills::new(seed, relief, [2, 3, 4, 5])
+        Hills::new(seed, relief, [2, 3, 4, 5].map(Voxel::from_number))
     }
 
     pub fn pose(x: f32) -> SavedPose {
@@ -406,7 +406,7 @@ pub(super) mod tests {
     pub fn edit(i: i32) -> EditCommand {
         EditCommand {
             shape: EditShape::Voxel(IVec3::new(i * 7, 200, i % 5)),
-            op: EditOp::Place(1 + (i % 8) as Voxel),
+            op: EditOp::Place(Voxel::from_number(1 + (i % 8) as u16)),
         }
     }
 
