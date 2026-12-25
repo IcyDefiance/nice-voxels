@@ -28,13 +28,15 @@ pub use nice_voxels_world::{Generator, Material, MaterialRegistry, Registry};
 /// In `finish`, if the default generator isn't registered, a generator has a malformed or repeated
 /// id or uses a material that isn't registered, or a rename doesn't lead to a registered material.
 pub struct ModdingPlugin {
-    /// The id of the generator that worlds use.
+    pub game: Game,
+    /// The id of the generator that new worlds use.
     pub default_generator: &'static str,
 }
 
 impl Plugin for ModdingPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Registering>();
+        app.init_resource::<Registering>()
+            .insert_resource(self.game.clone());
     }
 
     fn finish(&self, app: &mut App) {
@@ -48,6 +50,15 @@ impl Plugin for ModdingPlugin {
             Err(error) => panic!("can't use what the mods registered: {error}"),
         };
     }
+}
+
+/// Which game this is. Clients can only join servers of the same game and version.
+#[derive(Resource, Clone, Debug, PartialEq, Eq)]
+pub struct Game {
+    /// Never changes, so that clients of another game can be told apart from outdated ones.
+    pub name: &'static str,
+    /// Has to change whenever the mods do, as nothing else notices most differences between them.
+    pub version: &'static str,
 }
 
 /// What's registered so far, while plugins are being built.
@@ -176,6 +187,10 @@ mod tests {
     }
 
     const MODDING: ModdingPlugin = ModdingPlugin {
+        game: Game {
+            name: "Test",
+            version: "1",
+        },
         default_generator: "test:solid",
     };
 

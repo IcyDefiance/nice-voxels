@@ -5,6 +5,7 @@ use std::fmt;
 use bevy::{math::DVec3, prelude::*};
 use bevy_replicon::prelude::*;
 use bevy_replicon::shared::protocol::ProtocolHash;
+use nice_voxels_modding::Game;
 use nice_voxels_world::{
     ChunkDiff, ChunkPos, EditCommand,
     player::{Body, PlayerInput, PlayerState, eye_height},
@@ -12,7 +13,7 @@ use nice_voxels_world::{
 use serde::{Deserialize, Serialize};
 
 /// Change this when messages or their meaning change, so that old clients are refused.
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 /// The port a server listens on unless told otherwise.
 pub const DEFAULT_PORT: u16 = 24_250;
 /// The width of a voxel in metres. Positions of players are in metres, and of voxels in voxels.
@@ -30,7 +31,7 @@ pub const MAX_RELIEF: f32 = 2000.0;
 
 /// Registers everything that can be sent. Clients and servers must both call it.
 ///
-/// `Hello` and `Goodbye` must stay first and keep their first fields, so that different versions
+/// `Hello` and `Goodbye` must stay first and never change their layout, so that different versions
 /// understand each other well enough to say what's wrong.
 pub(crate) fn register(app: &mut App) {
     app.add_client_message::<Hello>(Channel::Ordered)
@@ -46,44 +47,45 @@ pub(crate) fn register(app: &mut App) {
 }
 
 /// The first message a client sends.
-#[derive(Message, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Message, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hello {
     /// [`PROTOCOL_VERSION`].
-    pub version: u32,
-    /// The [`fingerprint`](nice_voxels_world::Generator::fingerprint) of the generator, as both
-    /// sides generate the terrain themselves.
-    pub terrain: u64,
+    pub protocol: u32,
+    /// The name and version of the [`Game`].
+    pub game: String,
+    pub version: String,
     /// Covers the types registered with replicon, and their order.
     pub replicon: ProtocolHash,
 }
 
 impl Hello {
-    /// This program's own, given its generator's fingerprint.
-    pub fn new(replicon: ProtocolHash, terrain: u64) -> Self {
+    /// This program's own.
+    pub fn new(game: &Game, replicon: ProtocolHash) -> Self {
         Self {
-            version: PROTOCOL_VERSION,
-            terrain,
+            protocol: PROTOCOL_VERSION,
+            game: game.name.into(),
+            version: game.version.into(),
             replicon,
         }
     }
 
     /// Why a server that expects `self` must refuse `client`, if it must.
     pub fn mismatch(&self, client: &Hello) -> Option<Goodbye> {
-        if client.version != self.version || client.replicon != self.replicon {
+        if client.game != self.game {
+            Some(Goodbye::DifferentGame)
+        } else if client != self {
             Some(Goodbye::DifferentVersion)
-        } else if client.terrain != self.terrain {
-            Some(Goodbye::DifferentTerrain)
         } else {
             None
         }
     }
 }
 
-/// Why the server is about to disconnect a client.
+/// Why the server is about to disconnect a client. New reasons go at the end.
 #[derive(Message, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Goodbye {
     DifferentVersion,
-    DifferentTerrain,
+    DifferentGame,
     Full,
     Closing,
 }
@@ -91,10 +93,8 @@ pub enum Goodbye {
 impl fmt::Display for Goodbye {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Goodbye::DifferentVersion => "The server runs a different version of the game.",
-            Goodbye::DifferentTerrain => {
-                "The server generates different terrain, so it must be another version of the game."
-            }
+            Goodbye::DifferentVersion => "This client is not the same version as the server.",
+            Goodbye::DifferentGame => "This client wasn't made for this server.",
             Goodbye::Full => "The server is full.",
             Goodbye::Closing => "The server was closed.",
         })
@@ -195,6 +195,10 @@ pub enum WorldMessage {
         player: PlayerId,
         seed: u64,
         relief: f32,
+        /// The id and [`fingerprint`](nice_voxels_world::Generator::fingerprint) of the world's
+        /// generator, as clients generate the terrain themselves.
+        generator: String,
+        fingerprint: u64,
         /// The ids of the world's materials. The first has number 1. Unused numbers have an empty id.
         materials: Vec<String>,
         /// Where the player starts.

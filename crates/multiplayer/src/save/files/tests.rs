@@ -1,5 +1,5 @@
 use bevy::{app::App, math::IVec3};
-use nice_voxels_modding::{Material, ModdingPlugin, RegisterExt, registered_by};
+use nice_voxels_modding::{Game, Material, ModdingPlugin, RegisterExt, registered_by};
 use nice_voxels_world::{
     AIR, CHUNK_VOLUME, ChunkSource, EditOp, EditShape, MAX_MATERIALS, Voxel, split,
 };
@@ -449,6 +449,10 @@ fn a_worlds_materials_must_fit() {
 fn base(app: &mut App) {
     app.add_plugins((
         ModdingPlugin {
+            game: Game {
+                name: "Test",
+                version: "1",
+            },
             default_generator: "base:hills",
         },
         nice_voxels_base::blocks::plugin,

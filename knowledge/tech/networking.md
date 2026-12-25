@@ -6,7 +6,7 @@ tags: [multiplayer, networking, architecture, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/multiplayer
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-25T03:25:25Z"
+  at: "2026-12-25T03:46:57Z"
 ---
 
 # Overview
@@ -40,12 +40,12 @@ The server program is a small crate of its own, `nice-voxels-server` (`crates/se
 
 # Joining
 
-1. The client says hello with the protocol version, the [fingerprint](/decisions/mods.md#generators) of the terrain generator and a hash of replicon's protocol. If one differs, the server says which and disconnects, and the title screen shows it.
-2. The server sends the seed, the relief, the ids of [the world's materials](/decisions/mods.md#materials) in the order of their numbers, and every edited full-detail chunk as the voxels that differ from the generated terrain (`ChunkDiff`). It also says where the player starts: the owner, in the server's own process, at their last position, and everyone else near the origin. At most 4 MiB is on its way at once; the client confirms what it got.
+1. The client says hello with the game's name and version, the protocol version and a hash of replicon's protocol. If the name differs, the player reads that the client wasn't made for this server; if anything else does, that it isn't the same version.
+2. The server sends the seed, the relief, the [id and fingerprint](/decisions/mods.md#generators) of the world's generator, the ids of [the world's materials](/decisions/mods.md#materials) in the order of their numbers, and every edited full-detail chunk as the voxels that differ from the generated terrain (`ChunkDiff`). It also says where the player starts: the owner, in the server's own process, at their last position, and everyone else near the origin. At most 4 MiB is on its way at once; the client confirms what it got. A client that doesn't have that generator, or whose own makes other terrain, leaves at once with the same message as for another version.
 3. Edits made meanwhile are sent straight away, on the same ordered channel. The client keeps them until the chunks are complete.
 4. The client rebuilds the coarse chunks on all threads, applies the kept edits, and starts playing.
 
-Raise `PROTOCOL_VERSION` when messages change. `Hello` and `Goodbye` have to keep their channels and layout, or older versions can't be told why they are refused; a test checks the number of channels.
+Raise `PROTOCOL_VERSION` when messages change, and [the game's version](/tech/writing-a-mod.md#playing-together) when mods do. `Hello` and `Goodbye` have to keep their channels and layout, or older versions can't be told why they are refused; a test checks the number of channels.
 
 # Edits
 

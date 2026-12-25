@@ -52,7 +52,8 @@ pub struct Loaded {
     pub materials: Arc<WorldMaterials>,
     pub seed: u64,
     pub relief: f32,
-    /// The fingerprint of the generator that made the terrain.
+    /// The id and fingerprint of the generator that made the terrain.
+    pub generator: String,
     pub fingerprint: u64,
     pub owner: Option<SavedPose>,
     /// Something about the files that the player should know.
@@ -240,6 +241,7 @@ pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), 
         materials,
         seed,
         relief,
+        generator: files.save.header.generator.clone(),
         fingerprint: files.save.header.fingerprint,
         owner: files.save.owner,
         notice,

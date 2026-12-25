@@ -5,6 +5,7 @@
 //! the world, and [`WorldChanged`] says what changed. [`SessionEnded`] says when it's over.
 
 use std::{
+    fmt,
     net::{IpAddr, SocketAddr, ToSocketAddrs},
     sync::Arc,
     time::Duration,
@@ -16,7 +17,7 @@ use bevy::{
     tasks::{AsyncComputeTaskPool, IoTaskPool, Task, futures::check_ready},
 };
 use bevy_replicon::{prelude::*, shared::protocol::ProtocolHash};
-use nice_voxels_modding::Registered;
+use nice_voxels_modding::{Game, Generator, Registered};
 use nice_voxels_world::{
     ChunkDiff, ChunkPos, DiffError, EditCommand, EditResult, EditedWorld, Registry, WorldMaterials,
     player::{PlayerInput, feel::TICK_RATE},
@@ -176,6 +177,7 @@ enum Stage {
 /// The world so far, while joining.
 struct Join {
     settings: WorldSettings,
+    generator: Generator,
     /// How many chunks the server announced.
     expected: usize,
     chunks: Vec<(ChunkPos, ChunkDiff)>,
@@ -277,13 +279,8 @@ fn finish_resolving(mut commands: Commands, mut session: ResMut<Session>) {
     }
 }
 
-fn say_hello(
-    protocol: Res<ProtocolHash>,
-    registered: Res<Registered>,
-    mut hellos: MessageWriter<Hello>,
-) {
-    let terrain = registered.0.default_generator().fingerprint();
-    hellos.write(Hello::new(*protocol, terrain));
+fn say_hello(game: Res<Game>, protocol: Res<ProtocolHash>, mut hellos: MessageWriter<Hello>) {
+    hellos.write(Hello::new(&game, *protocol));
 }
 
 fn receive_world(
@@ -302,8 +299,31 @@ fn receive_world(
         if let Err(problem) =
             session.receive(message, player.as_deref_mut(), &mut progress, &mut changes)
         {
-            end(&mut commands, format!("Disconnected: {problem}."));
+            end(&mut commands, problem.to_string());
             return;
+        }
+    }
+}
+
+/// Why a message from the server ends the session.
+enum Problem {
+    /// The server has other mods, though it said nothing.
+    DifferentVersion,
+    /// The server did something wrong.
+    Server(&'static str),
+}
+
+impl From<&'static str> for Problem {
+    fn from(what: &'static str) -> Self {
+        Problem::Server(what)
+    }
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Problem::DifferentVersion => Goodbye::DifferentVersion.fmt(f),
+            Problem::Server(what) => write!(f, "Disconnected: {what}."),
         }
     }
 }
@@ -316,14 +336,14 @@ impl Session {
         body: Option<&mut PredictedPlayer>,
         progress: &mut MessageWriter<JoinProgress>,
         changes: &mut MessageWriter<WorldChanged>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), Problem> {
         const UNEXPECTED: &str = "the server sent something unexpected";
         if let WorldMessage::Edit {
             number, command, ..
         } = &message
         {
             if *number != self.next_edit {
-                return Err("an edit from the server went missing");
+                return Err("an edit from the server went missing".into());
             }
             self.next_edit += 1;
             command
@@ -337,6 +357,8 @@ impl Session {
                     player,
                     seed,
                     relief,
+                    generator,
+                    fingerprint,
                     materials,
                     start,
                     flying,
@@ -344,7 +366,10 @@ impl Session {
                     next_edit,
                 },
             ) => {
-                let generator = self.registry.default_generator();
+                let generator = self.registry.generator(&generator);
+                let generator = generator
+                    .filter(|generator| generator.fingerprint() == fingerprint)
+                    .ok_or(Problem::DifferentVersion)?;
                 let materials = WorldMaterials::from_ids(self.registry.materials(), &materials)
                     .filter(|materials| generator.can_build(materials));
                 let Some(materials) = materials.filter(|_| {
@@ -352,7 +377,7 @@ impl Session {
                         && chunks <= MAX_JOIN_CHUNKS
                         && start.is_valid()
                 }) else {
-                    return Err("the server's world isn't valid");
+                    return Err("the server's world isn't valid".into());
                 };
                 self.materials = Arc::new(materials);
                 self.player = player;
@@ -364,6 +389,7 @@ impl Session {
                         start,
                         flying,
                     },
+                    generator: generator.clone(),
                     expected: chunks as usize,
                     chunks: Vec::new(),
                     batches: 0,
@@ -374,7 +400,7 @@ impl Session {
             (Stage::Joining(join), WorldMessage::Chunks(chunks)) => {
                 join.chunks.extend(chunks);
                 if join.chunks.len() > join.expected || join.task.is_some() {
-                    return Err("the server sent too many chunks");
+                    return Err("the server sent too many chunks".into());
                 }
                 join.batches += 1;
                 progress.write(JoinProgress {
@@ -403,7 +429,7 @@ impl Session {
                 let body = body.ok_or(UNEXPECTED)?;
                 body.correct(ticks, state, &**world.world())?;
             }
-            _ => return Err(UNEXPECTED),
+            _ => return Err(UNEXPECTED.into()),
         }
         Ok(())
     }
@@ -433,9 +459,8 @@ fn finish_join(mut commands: Commands, mut session: ResMut<Session>) {
         if join.chunks.len() == join.expected {
             let chunks = std::mem::take(&mut join.chunks);
             let (seed, relief) = (join.settings.seed, join.settings.relief);
-            let registry = session.registry.clone();
+            let generator = join.generator.clone();
             join.task = Some(AsyncComputeTaskPool::get().spawn(async move {
-                let generator = registry.default_generator();
                 let terrain = generator.build(seed, relief, &materials);
                 EditedWorld::from_diffs(terrain, chunks, &materials)
             }));

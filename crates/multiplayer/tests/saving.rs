@@ -4,15 +4,18 @@ mod common;
 
 use bevy::prelude::*;
 use common::*;
-use nice_voxels_modding::{Material, RegisterExt};
+use nice_voxels_modding::{Generator, Material, ModdingPlugin, RegisterExt, registered_by};
 use nice_voxels_multiplayer::{
     client::{self, ConnectTo, SimMaterials, WorldSettings},
     link::local_link,
     movement::PredictedPlayer,
     protocol::{PlayerPose, VOXEL_SIZE},
+    save::worlds::Worlds,
     server::{self, ServerConfig},
 };
-use nice_voxels_world::{AIR, ChunkSource, EditCommand, EditOp, EditShape, EditedWorld};
+use nice_voxels_world::{
+    AIR, Chunk, ChunkPos, ChunkSource, EditCommand, EditOp, EditShape, EditedWorld, Voxel,
+};
 
 #[test]
 fn players_rejoin_a_restarted_server() {
@@ -155,6 +158,70 @@ fn players_see_the_worlds_materials() {
                 && client_world(apps[1]).voxel(0, at) == expected
         });
         server::shut_down(server).unwrap();
+    }
+}
+
+/// Terrain of a mod's own.
+struct Slab(Voxel);
+
+impl ChunkSource for Slab {
+    fn chunk(&self, _: u32, pos: ChunkPos) -> Chunk {
+        Chunk::Uniform(if pos.y < 0 { self.0 } else { AIR })
+    }
+
+    fn surface_range(&self) -> std::ops::Range<i32> {
+        0..1
+    }
+}
+
+/// New worlds use another generator by now, but this one keeps its own.
+#[test]
+fn a_world_keeps_its_generator() {
+    fn with_slab(app: &mut App) {
+        app.register_generator(Generator::new(
+            "my_mod:slab",
+            ["base:brick"],
+            |_, _, [v]| Slab(v),
+        ));
+        app.add_plugins((
+            nice_voxels_base::blocks::plugin,
+            nice_voxels_base::terrain::plugin,
+        ));
+    }
+    fn before(app: &mut App) {
+        with_slab(app);
+        app.add_plugins(ModdingPlugin {
+            game: GAME,
+            default_generator: "my_mod:slab",
+        });
+    }
+    fn after(app: &mut App) {
+        with_slab(app);
+        app.add_plugins(ModdingPlugin {
+            game: GAME,
+            default_generator: "base:hills",
+        });
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let folder = Worlds::new(temp.path(), registered_by(before))
+        .create("Test", SEED, RELIEF)
+        .unwrap();
+    let config = ServerConfig {
+        saved_world: Some(folder),
+        ..ServerConfig::new(after)
+    };
+    let (end, server_end) = local_link();
+    let mut server = server::build(&config, [server_end]).unwrap();
+    let mut app = client_app_with(after);
+    client::connect(app.world_mut(), ConnectTo::Local(end));
+    run_until("joining", &mut [&mut server, &mut app], |apps| {
+        is_playing(apps[1])
+    });
+    let materials = app.world().resource::<SimMaterials>().0.clone();
+    for world in [server_world(&server), client_world(&app)] {
+        let ground = world.voxel(0, IVec3::new(5, -1, 5));
+        assert_eq!(materials.get(ground).unwrap().id, "base:brick");
+        assert_eq!(world.voxel(0, IVec3::new(5, 0, 5)), AIR);
     }
 }
 

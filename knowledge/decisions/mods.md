@@ -1,17 +1,16 @@
 ---
 type: Decision
 title: "Mods, materials and generators"
-description: "Draft: Bevy plugins register materials and terrain generators under permanent text ids; each world keeps its own table of numbers, and shows a placeholder for materials whose mod is gone."
-status: draft
+description: "Bevy plugins register materials and terrain generators under permanent text ids; each world keeps its own table of numbers, and shows a placeholder for materials whose mod is gone."
 tags: [modding, materials, terrain, saving, multiplayer]
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-25T03:36:27Z"
+  at: "2026-12-25T03:46:57Z"
 ---
 
 # Status
 
-All but the last pull request under [the order of the work](#order-of-the-work) are done: plugins register materials and terrain generators, saves hold both by id, and a mod's materials can come, go and be renamed. The changes to joining aren't built. Until they are, clients pick the generator themselves, so a world can only be played if its generator is the default one. Decided by the maintainer on 2026-12-24:
+All of this is built, in the seven pull requests under [the order of the work](#order-of-the-work). [Writing a mod](/tech/writing-a-mod.md) explains how to use it. Decided by the maintainer on 2026-12-24:
 
 * Mods are Bevy plugins compiled into the game, so there is no runtime loading or sandbox.
 * A world whose mod was removed still loads, shows a placeholder and keeps the data. Players can remove placeholders, and what is removed is gone even if the mod returns.
@@ -21,7 +20,7 @@ All but the last pull request under [the order of the work](#order-of-the-work) 
 * Ids start with `base:` for what basically every game on this platform will have, and with `nice:` for what belongs to Nice Voxels itself. Everything so far is `base:`.
 * There won't be more materials to pick from until there is something like an inventory, so the controls stay as they are.
 
-The rest is a proposal.
+The rest was proposed in this page, and merged with those pull requests.
 
 # Materials
 
@@ -41,7 +40,7 @@ The journal needs the looser check. It can hold the placing of a material whose 
 
 # Placeholder
 
-Done. An id in the world's list that no plugin registered is a placeholder. It is solid, bright magenta, and called "Missing: my_mod:copper_ore". Players can remove it but not place it. Saving keeps its id and number, so it becomes the real material again when the mod is back. Its name isn't shown anywhere yet, as the game doesn't name what a player looks at; the log lists the ids that are missing.
+An id in the world's list that no plugin registered is a placeholder. It is solid, bright magenta, and called "Missing: my_mod:copper_ore". Players can remove it but not place it. Saving keeps its id and number, so it becomes the real material again when the mod is back. Its name isn't shown in the game yet, as the game doesn't name what a player looks at; the log lists the ids that are missing.
 
 # Generators
 
@@ -63,21 +62,21 @@ Done. An id in the world's list that no plugin registered is a placeholder. It i
 | Crate | Contents |
 | --- | --- |
 | `crates/world` | Voxels, plus the registry and a world's material list. No Bevy, and no built-in materials or terrain. |
-| `crates/modding` (done) | The two `register` functions and the freezing: what a mod depends on. |
-| `crates/base` (done) | Two plugins: base blocks (today's eight materials) and base terrain (today's hills). |
-| `crates/mods` (done, except name and version) | What the game is made of: its name, version, list of plugins and default generator. Adding a mod means adding a line here. |
-| `crates/server` (done) | The server program, moved out of `crates/multiplayer`. |
+| `crates/modding` | The two `register` functions and the freezing: what a mod depends on. |
+| `crates/base` | Two plugins: base blocks (today's eight materials) and base terrain (today's hills). |
+| `crates/mods` | What the game is made of: its name, version, list of plugins and default generator. Adding a mod means adding a line here. |
+| `crates/server` | The server program, moved out of `crates/multiplayer`. |
 
 The server program moved because it needs every mod, and a mod with machines will need `crates/multiplayer`. Cargo doesn't allow that circle. The world crate's own tests get a small bumpy generator to replace the hills.
 
 # Saving
 
-* Save format 2 (done) adds a section with the material list, and the generator's id in the header.
-* **New numbers reach the disk before they are used.** Done: if opening a world adds materials to its list, the old save is backed up and a new one written before play starts. Otherwise a crash could leave a journal with numbers whose meaning is lost.
+* Save format 2 adds a section with the material list, and the generator's id in the header.
+* **New numbers reach the disk before they are used.** If opening a world adds materials to its list, the old save is backed up and a new one written before play starts. Otherwise a crash could leave a journal with numbers whose meaning is lost.
 
 # Migrations
 
-Done for the first step; [saving](/tech/saving.md#older-versions) says how it works and how to add another.
+[Saving](/tech/saving.md#older-versions) says how it works and how to add another.
 
 * Each old format version keeps its own reader, and one function that turns its contents into the next version's. Opening an old world runs them in order, so a new format only needs one new step.
 * The steps run in memory, on the save and its journal together. Only if the whole world loads is the original backed up and the new save written. If anything fails, the files stay as they are.
@@ -88,7 +87,7 @@ Done for the first step; [saving](/tech/saving.md#older-versions) says how it wo
 
 # Renaming a material
 
-Done. A plugin says `app.rename_material("my_mod:old", "my_mod:new")`. When a world is opened, the old id in its list is replaced, and the world is saved again after a backup, as for any migration. Chunks and edits hold only numbers, so they usually stay as they are.
+A plugin says `app.rename_material("my_mod:old", "my_mod:new")`. When a world is opened, the old id in its list is replaced, and the world is saved again after a backup, as for any migration. Chunks and edits hold only numbers, so they usually stay as they are.
 
 * **No version number is needed.** The rename does nothing if the old id isn't in the list, so it can run every time and stay in the plugin for good. The save format's version belongs to the game, and mods come and go independently of it.
 * **Both ids may be in the list,** if the world was opened with the new material before the plugin declared the rename. Then the old number is changed to the new one in every chunk and journaled edit. The old number stays in the list with an empty id, unused, because later numbers can't move. It isn't given to another material later.
@@ -98,11 +97,11 @@ Done. A plugin says `app.rename_material("my_mod:old", "my_mod:new")`. When a wo
 
 # Multiplayer
 
-* **The client's hello carries the game's name and version,** next to the protocol version and replicon's own hash that it has today. Materials and generators aren't compared one by one.
+* **The client's hello carries the game's name and version,** next to the protocol version and replicon's own hash. Materials and generators aren't compared one by one.
 * If the name differs, the player reads "This client wasn't made for this server." If anything else does, "This client is not the same version as the server."
 * **Changing a game's plugins means raising its version.** Between two development builds with the same version, a missing material shows as a placeholder. Different terrain would be worse, as players would walk on ground others don't see. So the server also sends the id and fingerprint of the world's generator, which the save has anyway, and a client that can't match them leaves with the second message.
-* The server sends the world's material list (done), as the numbers differ between worlds. The client treats ids it doesn't know as placeholders, just as the server does.
-* This changes the layout of the hello, so builds from before it can't be told why they are refused. There have been no releases yet, so this is the time to do it.
+* The server sends the world's material list, as the numbers differ between worlds. The client treats ids it doesn't know as placeholders, just as the server does.
+* This changed the layout of the hello, so builds from before it can't be told why they are refused. There had been no releases yet. It must not change again.
 
 # Untrusted lists
 

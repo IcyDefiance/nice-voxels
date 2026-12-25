@@ -19,7 +19,7 @@ use bevy::{
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
 };
 use bevy_replicon::{prelude::*, shared::protocol::ProtocolHash};
-use nice_voxels_modding::Registered;
+use nice_voxels_modding::{Game, Registered};
 use nice_voxels_world::{
     Chunk, ChunkDiff, ChunkPos, EditCommand, EditedWorld, Registry, WorldMaterials,
     player::spawn_point,
@@ -396,7 +396,8 @@ pub struct ServerWorld {
     pub materials: Arc<WorldMaterials>,
     seed: u64,
     relief: f32,
-    /// The fingerprint of the generator that made the terrain.
+    /// The id and fingerprint of the generator that made the terrain.
+    generator: String,
     fingerprint: u64,
     /// The number the next edit gets.
     next_edit: u64,
@@ -427,6 +428,7 @@ impl ServerWorld {
                     materials,
                     seed,
                     relief,
+                    generator: generator.id().into(),
                     fingerprint: generator.fingerprint(),
                     owner: None,
                     notice: None,
@@ -439,6 +441,7 @@ impl ServerWorld {
             materials: loaded.materials,
             seed: loaded.seed,
             relief: loaded.relief,
+            generator: loaded.generator,
             fingerprint: loaded.fingerprint,
             next_edit: 0,
             owner: loaded.owner,
@@ -544,6 +547,7 @@ fn accept_hellos(
     mut hellos: MessageReader<FromClient<Hello>>,
     clients: Query<(Has<Joined>, Has<LocalClient>), With<ConnectedClient>>,
     joined: Query<(), With<Joined>>,
+    game: Res<Game>,
     protocol: Res<ProtocolHash>,
     limit: Res<PlayerLimit>,
     flying: Res<FlyingAllowed>,
@@ -553,6 +557,7 @@ fn accept_hellos(
     mut messages: MessageWriter<ToClients<WorldMessage>>,
 ) {
     let mut players = joined.iter().count();
+    let expected = Hello::new(&game, *protocol);
     // Clients handled in this update, whose components aren't there yet.
     let mut handled: Vec<Entity> = Vec::new();
     for hello in hellos.read() {
@@ -567,8 +572,7 @@ fn accept_hellos(
         }
         handled.push(client);
         let targets = SendTargets::Single(hello.client_id);
-        // Clients use their default generator, so it has to be the world's.
-        let refusal = Hello::new(*protocol, server.fingerprint)
+        let refusal = expected
             .mismatch(&hello.message)
             .or((players >= limit.0).then_some(Goodbye::Full));
         if let Some(message) = refusal {
@@ -603,6 +607,8 @@ fn accept_hellos(
                 player: id,
                 seed: server.seed,
                 relief: server.relief,
+                generator: server.generator.clone(),
+                fingerprint: server.fingerprint,
                 materials: server.materials.ids(),
                 start,
                 flying: flying.0,
