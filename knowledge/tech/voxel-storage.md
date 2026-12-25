@@ -7,7 +7,7 @@ status: draft
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/world
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-24T20:58:07Z"
+  at: "2026-12-25T02:14:47Z"
 ---
 
 # Summary
@@ -35,7 +35,7 @@ The page is a draft because the LOD scheme is a recommendation, not a decision.
 
 * A chunk at level k+1 covers 2×2×2 chunks of level k at half resolution. Chunk count per ring stays roughly constant while each ring doubles in radius.
 * Each coarse voxel is solid if at least half the 2×2×2 voxels under it are, using the most common solid material. `lod::downsample` implements this for edited chunks.
-* Far terrain is generated directly at its LOD level, not at full detail and then downsampled. The `ChunkSource` trait provides chunks at any level, and `Terrain` is the placeholder generator behind it.
+* Far terrain is generated directly at its LOD level, not at full detail and then downsampled. The `ChunkSource` trait provides chunks at any level, and a [generator](/decisions/mods.md#generators) that a plugin registered is behind it. For now that's `Hills` in `crates/base`, a placeholder.
 * `LodTree` chooses which chunks to draw at which level, and `border_masks` keeps levels from leaving gaps where they meet. [World rendering](/tech/world-rendering.md) explains both.
 
 # Results
@@ -44,6 +44,7 @@ Measured 2026-12-20 on an AMD Ryzen 9 9950X3D (16 cores, 32 threads), release bu
 
 ```sh
 cargo bench -p nice-voxels-world
+cargo bench -p nice-voxels-base
 cargo run -p nice-voxels-world --release --example report
 ```
 
@@ -101,7 +102,7 @@ Every change to the world is an `EditCommand`, applied by `EditedWorld::apply` (
 
 ## Edit timings
 
-Measured 2026-12-21 on the same Ryzen 9 9950X3D, release build, with terrain of 30 m relief. The crate rows run `cargo bench -p nice-voxels-world -- command`; they apply the command, then remesh the affected full-detail chunks with border masks as the game does, but without building Bevy meshes. The game rows come from the benchmark's edit phase (`cargo run --release --no-default-features --features benchmark -- --benchmark --view 2048`, on the RTX 5090 at 2560×1440): 40 edits each, alternately placing and removing just above the ground, timed from applying the command to the frame that shows it.
+Measured 2026-12-21 on the same Ryzen 9 9950X3D, release build, with terrain of 30 m relief. The crate rows run `cargo bench -p nice-voxels-base -- command` (the benchmarks moved there with the terrain); they apply the command, then remesh the affected full-detail chunks with border masks as the game does, but without building Bevy meshes. The game rows come from the benchmark's edit phase (`cargo run --release --no-default-features --features benchmark -- --benchmark --view 2048`, on the RTX 5090 at 2560×1440): 40 edits each, alternately placing and removing just above the ground, timed from applying the command to the frame that shows it.
 
 | Edit | Chunks | Apply | Apply and remesh, 1 thread | Apply and remesh, all threads | Game: remesh | Game: shown after |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |

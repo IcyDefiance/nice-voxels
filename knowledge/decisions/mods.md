@@ -6,12 +6,12 @@ status: draft
 tags: [modding, materials, terrain, saving, multiplayer]
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-25T01:48:31Z"
+  at: "2026-12-25T02:14:47Z"
 ---
 
 # Status
 
-The first two pull requests under [the order of the work](#order-of-the-work) are done: the server program has its own crate, and plugins register materials. The rest isn't built. Until the third and fourth are, the base blocks must be registered first and keep their order, as the terrain and saves hold their numbers. Decided by the maintainer on 2026-12-24:
+The first three pull requests under [the order of the work](#order-of-the-work) are done: the server program has its own crate, and plugins register materials and terrain generators. The rest isn't built. Until the fourth is, the base blocks must be registered first and keep their order, as saves hold their numbers, and every world uses the default generator. Decided by the maintainer on 2026-12-24:
 
 * Mods are Bevy plugins compiled into the game, so there is no runtime loading or sandbox.
 * A world whose mod was removed still loads, shows a placeholder and keeps the data. Players can remove placeholders, and what is removed is gone even if the mod returns.
@@ -47,7 +47,7 @@ An id in the world's list that no plugin registered is a placeholder. It is soli
 
 * A plugin registers a generator with a text id such as `base:hills`, the ids of the materials it uses, and a function that builds it from the seed, the relief and the material numbers. A generator looks its numbers up once, when it is built.
 * **An id promises the same output forever.** A generator that changes after a release gets a new id, and the old one stays in the code. This fits the fixed shapes in [the generator draft](/decisions/generator-changes.md); its additions are not part of this work, and would be a new section in the save.
-* **The fingerprint is worked out while running,** from sample chunks around the ground, instead of being typed in. It covers the generator's own order of materials, not their ids or a world's numbers, so renaming a material doesn't change it. It can't be forgotten, and it also notices two computers that calculate differently. It can miss a change to something rare that isn't in the samples. The same samples take less than 0.1 s today.
+* **The fingerprint is worked out while running,** from sample chunks around the ground, instead of being typed in. It covers the generator's own order of materials, not their ids or a world's numbers, so renaming a material doesn't change it. It can't be forgotten, and it also notices two computers that calculate differently. It can miss a change to something rare that isn't in the samples. For today's hills it takes about 30 ms, once, when it's first needed.
 * A world records its generator's id and fingerprint. If the generator is missing or its fingerprint differs, the world is refused with a message naming it, and its files stay as they are. A placeholder can't help here: the save holds only what differs from the terrain.
 * New worlds use the default generator, set in the list of mods. Choosing one in the menu can wait until there are several.
 
@@ -63,9 +63,9 @@ An id in the world's list that no plugin registered is a placeholder. It is soli
 | Crate | Contents |
 | --- | --- |
 | `crates/world` | Voxels, plus the registry and a world's material list. No Bevy, and no built-in materials or terrain. |
-| `crates/modding` (done, for materials) | The two `register` functions and the freezing: what a mod depends on. |
-| `crates/base` (done, for blocks) | Two plugins: base blocks (today's eight materials) and base terrain (today's hills). |
-| `crates/mods` (done, for the plugins) | What the game is made of: its name, version, list of plugins and default generator. Adding a mod means adding a line here. |
+| `crates/modding` (done) | The two `register` functions and the freezing: what a mod depends on. |
+| `crates/base` (done) | Two plugins: base blocks (today's eight materials) and base terrain (today's hills). |
+| `crates/mods` (done, except name and version) | What the game is made of: its name, version, list of plugins and default generator. Adding a mod means adding a line here. |
 | `crates/server` (done) | The server program, moved out of `crates/multiplayer`. |
 
 The server program moved because it needs every mod, and a mod with machines will need `crates/multiplayer`. Cargo doesn't allow that circle. The world crate's own tests get a small bumpy generator to replace the hills.

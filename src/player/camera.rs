@@ -102,8 +102,9 @@ fn place_camera(
 
 #[cfg(test)]
 mod tests {
+    use nice_voxels_base::terrain::Hills;
     use nice_voxels_world::{
-        ChunkSource, EditedWorld, Terrain,
+        ChunkSource, EditedWorld,
         player::{PlayerInput, WalkInput, spawn_point, step},
     };
 
@@ -111,7 +112,7 @@ mod tests {
 
     /// The furthest the view moved up or down in a tick while sprinting over steep ground.
     fn roughest(input: WalkInput) -> (f64, f64) {
-        let world = EditedWorld::new(Terrain::new(5, 300.0));
+        let world = EditedWorld::new(Hills::new(5, 300.0, [1, 2, 3, 4]));
         assert!(!world.surface_range().is_empty());
         let mut state = PlayerState::at(spawn_point(&world));
         for _ in 0..30 {

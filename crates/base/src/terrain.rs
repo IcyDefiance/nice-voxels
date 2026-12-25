@@ -1,5 +1,7 @@
 //! Placeholder terrain: rolling hills, with mountains when there's enough relief.
 //!
+//! **What it generates must never change**, as with any [`Generator`]. A test checks it.
+//!
 //! The terrain depends only on the seed, the relief and the position, so a client and a server
 //! generate the same voxels. That relies on using only basic float operations and `sqrt`, which
 //! give the same result on every machine. Don't use functions like `sin` or `powf` here.
@@ -7,25 +9,27 @@
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
+use bevy::prelude::*;
 use fastnoise_lite::{FastNoiseLite, NoiseType};
+use nice_voxels_modding::{Generator, RegisterExt};
+use nice_voxels_world::{
+    AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkPos, ChunkSource, FaceMask, Voxel, VoxelPos, index,
+};
 use rustc_hash::FxHashMap;
 
-use crate::chunk::{AIR, CHUNK_AREA, CHUNK_SIZE, CHUNK_VOLUME, Chunk, Voxel, index};
-use crate::source::{ChunkSource, FaceMask};
-use crate::world::{ChunkPos, VoxelPos};
+/// Makes the hills available, as `base:hills`.
+pub fn plugin(app: &mut App) {
+    app.register_generator(hills());
+}
 
-/// A hash of sample terrain, which changes whenever the generator does. A client can only join a
-/// server with the same fingerprint, because both generate the terrain themselves.
-///
-/// A test checks it. If it changes, worlds made with older versions change too.
-pub const TERRAIN_FINGERPRINT: u64 = 0xEC20_E079_0B93_EBFB;
+/// The ids of the materials [`Hills`] are made of.
+const MATERIALS: [&str; 4] = ["base:stone", "base:dirt", "base:grass", "base:snow"];
 
-// The numbers of the base materials in every world, until generators look up materials by id.
-const STONE: Voxel = 1;
-const DIRT: Voxel = 2;
-const GRASS: Voxel = 3;
-const SNOW: Voxel = 4;
+pub fn hills() -> Generator {
+    Generator::new("base:hills", MATERIALS, Hills::new)
+}
 
+const CHUNK_AREA: usize = CHUNK_SIZE * CHUNK_SIZE;
 /// Depth of dirt over stone, in voxels.
 const DIRT_DEPTH: i32 = 12;
 /// Height above which the ground is snow instead of grass, in voxels.
@@ -39,12 +43,22 @@ const OCTAVES: u32 = 4;
 /// Heightmaps kept in each half of the cache; each is 15 KiB.
 const CACHED_MAPS: usize = 2048;
 
-/// The placeholder terrain generator.
-pub struct Terrain {
+/// The terrain of one world.
+pub struct Hills {
+    materials: Materials,
     octaves: Vec<Octave>,
     /// The surface stays within this many voxels of zero.
     max_height: f32,
     cache: Mutex<Cache>,
+}
+
+/// The world's numbers for [`MATERIALS`].
+#[derive(Clone, Copy)]
+struct Materials {
+    stone: Voxel,
+    dirt: Voxel,
+    grass: Voxel,
+    snow: Voxel,
 }
 
 struct Octave {
@@ -70,10 +84,10 @@ struct Cache {
     old: FxHashMap<(u32, i32, i32), Arc<HeightMap>>,
 }
 
-impl Terrain {
+impl Hills {
     /// Terrain for a world seed, with `relief` metres between the lowest and highest possible
-    /// ground.
-    pub fn new(seed: u64, relief: f32) -> Self {
+    /// ground, made of these numbers for stone, dirt, grass and snow.
+    pub fn new(seed: u64, relief: f32, [stone, dirt, grass, snow]: [Voxel; 4]) -> Self {
         let hills = relief.min(HILL_RELIEF);
         let mountains = relief - hills;
         let mut octaves = Vec::new();
@@ -99,6 +113,12 @@ impl Terrain {
             }
         }
         Self {
+            materials: Materials {
+                stone,
+                dirt,
+                grass,
+                snow,
+            },
             max_height: octaves.iter().map(|o| o.amplitude).sum(),
             octaves,
             cache: Mutex::default(),
@@ -164,20 +184,26 @@ fn voxel_centre(level: u32, chunk: i32, local: usize) -> i32 {
     ((chunk * CHUNK_SIZE as i32 + local as i32) << level) + ((1 << level) >> 1)
 }
 
-/// The material `y` at a level where voxels are `step` wide, in a column of height `height`.
-fn material_at(y: i32, height: i32, step: i32) -> Voxel {
-    if y >= height {
-        AIR
-    } else if y + step >= height {
-        if height > SNOW_HEIGHT { SNOW } else { GRASS }
-    } else if y >= height - DIRT_DEPTH {
-        DIRT
-    } else {
-        STONE
+impl Materials {
+    /// The material `y` at a level where voxels are `step` wide, in a column of height `height`.
+    fn at(self, y: i32, height: i32, step: i32) -> Voxel {
+        if y >= height {
+            AIR
+        } else if y + step >= height {
+            if height > SNOW_HEIGHT {
+                self.snow
+            } else {
+                self.grass
+            }
+        } else if y >= height - DIRT_DEPTH {
+            self.dirt
+        } else {
+            self.stone
+        }
     }
 }
 
-impl ChunkSource for Terrain {
+impl ChunkSource for Hills {
     fn chunk(&self, level: u32, pos: ChunkPos) -> Chunk {
         let map = self.height_map(level, pos.x, pos.z);
         let step = 1 << level;
@@ -187,14 +213,16 @@ impl ChunkSource for Terrain {
             return Chunk::AIR;
         }
         if top + step < map.min && top < map.min - DIRT_DEPTH {
-            return Chunk::Uniform(STONE);
+            return Chunk::Uniform(self.materials.stone);
         }
+        // Going through `self` for every voxel is slower.
+        let materials = self.materials;
         let mut dense = vec![AIR; CHUNK_VOLUME];
         for y in 0..CHUNK_SIZE {
             let wy = voxel_centre(level, pos.y, y);
             let layer = &mut dense[index(0, y, 0)..][..CHUNK_AREA];
             for (voxel, &height) in layer.iter_mut().zip(&map.heights) {
-                *voxel = material_at(wy, height, step);
+                *voxel = materials.at(wy, height, step);
             }
         }
         Chunk::from_dense(&dense)
@@ -221,7 +249,8 @@ impl ChunkSource for Terrain {
         let map = self.height_map(level, p.x.div_euclid(size), p.z.div_euclid(size));
         let (x, z) = (p.x.rem_euclid(size) as usize, p.z.rem_euclid(size) as usize);
         let y = (p.y << level) + ((1 << level) >> 1);
-        material_at(y, map.heights[z + x * CHUNK_SIZE], 1 << level)
+        self.materials
+            .at(y, map.heights[z + x * CHUNK_SIZE], 1 << level)
     }
 
     /// Only compares heights, so tall boxes cost no more than flat ones.
@@ -254,13 +283,17 @@ impl ChunkSource for Terrain {
 
 #[cfg(test)]
 mod tests {
-    use glam::IVec3;
+    use nice_voxels_modding::MaterialRegistry;
+    use nice_voxels_world::{WorldMaterials, chunk_face_mask};
 
     use super::*;
-    use crate::source::chunk_face_mask;
+
+    fn terrain(seed: u64, relief: f32) -> Hills {
+        Hills::new(seed, relief, [1, 2, 3, 4])
+    }
 
     /// Chunks around the surface at several levels.
-    fn positions(terrain: &Terrain) -> Vec<(u32, ChunkPos)> {
+    fn positions(terrain: &Hills) -> Vec<(u32, ChunkPos)> {
         let mut out = Vec::new();
         for level in 0..6 {
             for (x, z) in [(0, 0), (-3, 2), (40, -17)] {
@@ -274,23 +307,42 @@ mod tests {
         out
     }
 
+    /// If this fails, worlds that players have can't be loaded any more. Give the changed generator
+    /// a new id, and keep this one.
     #[test]
-    fn same_seed_same_terrain() {
-        // FNV-1a over every chunk's bytes.
-        let mut hash = 0xCBF2_9CE4_8422_2325_u64;
-        let terrain = Terrain::new(42, 300.0);
-        for (level, pos) in positions(&terrain) {
-            for byte in terrain.chunk(level, pos).to_bytes() {
-                hash = (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01B3);
-            }
+    fn stays_the_same() {
+        let fingerprint = hills().fingerprint();
+        assert_eq!(fingerprint, 0xEC20_E079_0B93_EBFB, "{fingerprint:#x}");
+    }
+
+    #[test]
+    fn is_made_of_the_right_materials() {
+        let mut registry = MaterialRegistry::default();
+        // Other numbers than usual.
+        for material in crate::blocks::materials().into_iter().rev() {
+            registry.register(material).unwrap();
         }
-        assert_eq!(hash, TERRAIN_FINGERPRINT, "{hash:#x}");
+        let materials = WorldMaterials::new(&registry);
+        let ground = terrain(1, 300.0);
+        let built = hills().build(1, 300.0, &materials);
+        let id = |x: i32, z: i32, depth: i32| {
+            let at = IVec3::new(x, ground.height(x, z) - depth, z);
+            &*materials.get(built.voxel(0, at)).unwrap().id
+        };
+        assert_eq!(id(0, 0, 5), "base:dirt");
+        assert_eq!(id(0, 0, 100), "base:stone");
+        let columns = (0..400).map(|i| (i * 100, i * 37));
+        let (high, low): (Vec<_>, Vec<_>) =
+            columns.partition(|&(x, z)| ground.height(x, z) > SNOW_HEIGHT);
+        assert!(!high.is_empty() && !low.is_empty());
+        assert!(high.iter().all(|&(x, z)| id(x, z, 1) == "base:snow"));
+        assert!(low.iter().all(|&(x, z)| id(x, z, 1) == "base:grass"));
     }
 
     #[test]
     fn different_seeds_differ() {
         let heights = |seed| {
-            let t = Terrain::new(seed, 30.0);
+            let t = terrain(seed, 30.0);
             (0..100).map(|i| t.height(i * 37, i)).collect::<Vec<_>>()
         };
         assert_ne!(heights(1), heights(2));
@@ -300,7 +352,7 @@ mod tests {
 
     #[test]
     fn face_masks_match_chunks() {
-        let terrain = Terrain::new(3, 300.0);
+        let terrain = terrain(3, 300.0);
         for (level, pos) in positions(&terrain) {
             let chunk = terrain.chunk(level, pos);
             for face in 0..6 {
@@ -315,7 +367,7 @@ mod tests {
 
     #[test]
     fn single_voxels_match_chunks() {
-        let terrain = Terrain::new(3, 300.0);
+        let terrain = terrain(3, 300.0);
         for (level, pos) in positions(&terrain) {
             let chunk = terrain.chunk(level, pos);
             for i in (0..CHUNK_VOLUME).step_by(97) {
@@ -337,7 +389,7 @@ mod tests {
     #[test]
     fn surface_stays_in_range() {
         for relief in [30.0, 300.0] {
-            let terrain = Terrain::new(9, relief);
+            let terrain = terrain(9, relief);
             let range = terrain.surface_range();
             assert!(range.len() as f32 <= relief * 4.0 + 4.0);
             for i in 0..20_000 {

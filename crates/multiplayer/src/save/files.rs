@@ -12,7 +12,7 @@ use std::{
 use bevy::log::warn;
 use jiff::{SignedDuration, Timestamp};
 use nice_voxels_world::{
-    EditCommand, EditedWorld, MaterialRegistry, Terrain, WorldMaterials, all_threads, replay,
+    ChunkSource, EditCommand, EditedWorld, Registry, WorldMaterials, all_threads, replay,
 };
 
 use super::{
@@ -32,7 +32,7 @@ pub struct WorldFiles {
     folder: PathBuf,
     /// Keeps other programs out for as long as it exists.
     _lock: File,
-    terrain: Terrain,
+    terrain: Box<dyn ChunkSource>,
     materials: Arc<WorldMaterials>,
     /// The world as last merged, with the owner's latest position.
     save: Save,
@@ -114,10 +114,10 @@ pub(super) fn replace(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     write().map_err(SaveError::io("Writing", path))
 }
 
-/// Opens a world to play in, for a program with these materials. Uses all of the computer's threads.
+/// Opens a world to play in, for a program with these plugins. Uses all of the computer's threads.
 ///
 /// Changes nothing on the disk if it fails.
-pub fn open(folder: &Path, registry: &MaterialRegistry) -> Result<(WorldFiles, Loaded), SaveError> {
+pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), SaveError> {
     let path = folder.join(SAVE);
     // First, so that a mistyped folder doesn't get a lock file.
     if !path.exists() {
@@ -126,8 +126,8 @@ pub fn open(folder: &Path, registry: &MaterialRegistry) -> Result<(WorldFiles, L
     }
     let lock = lock(folder)?;
     let bytes = fs::read(&path).map_err(SaveError::io("Reading", &path))?;
-    let mut save = format::read_save(&bytes)?;
-    let materials = Arc::new(WorldMaterials::new(registry));
+    let mut save = format::read_save(&bytes, registry)?;
+    let materials = Arc::new(WorldMaterials::new(registry.materials()));
     let journal = read_journal(folder, &materials)?;
 
     let number = save.header.number;
@@ -137,12 +137,22 @@ pub fn open(folder: &Path, registry: &MaterialRegistry) -> Result<(WorldFiles, L
         _ => &[],
     };
     let (seed, relief) = (save.header.seed, save.header.relief);
-    let terrain = Terrain::new(seed, relief);
+    let generate = || {
+        let generator = registry.default_generator();
+        generator.build(seed, relief, &materials)
+    };
+    let terrain = generate();
     let damaged = |error| SaveError::Damaged(format!("{error}"));
-    replay(&terrain, &mut save.chunks, edits, &materials, all_threads()).map_err(damaged)?;
+    replay(
+        &*terrain,
+        &mut save.chunks,
+        edits,
+        &materials,
+        all_threads(),
+    )
+    .map_err(damaged)?;
     let world =
-        EditedWorld::from_diffs(Terrain::new(seed, relief), save.chunks.clone(), &materials)
-            .map_err(damaged)?;
+        EditedWorld::from_diffs(generate(), save.chunks.clone(), &materials).map_err(damaged)?;
 
     // Everything is fine, so files may change from here on.
     let mut files = WorldFiles {
@@ -293,7 +303,7 @@ impl WorldFiles {
         // The game is running, so leave most threads to it.
         let threads = (all_threads() / 4).max(1);
         replay(
-            &self.terrain,
+            &*self.terrain,
             &mut self.save.chunks,
             &self.journaled,
             &self.materials,

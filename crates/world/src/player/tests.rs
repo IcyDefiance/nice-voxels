@@ -2,8 +2,8 @@ use glam::{DVec3, IVec3, Vec2, Vec3};
 
 use super::{feel::*, *};
 use crate::{
-    AIR, ChunkSource, EditCommand, EditOp, EditShape, EditedWorld, Terrain, VoxelPos, WORLD_LIMIT,
-    material::testing::WOOD,
+    AIR, ChunkSource, EditCommand, EditOp, EditShape, EditedWorld, VoxelPos, WORLD_LIMIT,
+    bumps::Bumps, material::testing::WOOD,
 };
 
 /// A world described by a function, solid below height 0.
@@ -412,7 +412,7 @@ fn flying_passes_through_everything_and_ends_free() {
 
 #[test]
 fn voxels_placed_on_a_player_free_them() {
-    let terrain = Terrain::new(7, 30.0);
+    let terrain = Bumps::new(7, 30.0);
     let ground = terrain.height(0, 0);
     let world = EditedWorld::new(terrain);
     let feet = spawn_point(&world);
@@ -451,7 +451,7 @@ fn a_block_at_head_height_makes_the_player_crouch() {
 
 #[test]
 fn deeply_buried_players_come_out_above() {
-    let world = EditedWorld::new(Terrain::new(7, 300.0));
+    let world = EditedWorld::new(Bumps::new(7, 300.0));
     for depth in [3.0, 100.0, 1e6] {
         let feet = spawn_point(&world);
         let state = PlayerState::at(feet - DVec3::Y * depth);
@@ -469,7 +469,7 @@ fn random_walks_never_end_inside_anything() {
         ((random >> 33) % n as u64) as i32
     };
     for round in 0..6 {
-        let terrain = Terrain::new(round, if round % 2 == 0 { 30.0 } else { 300.0 });
+        let terrain = Bumps::new(round, if round % 2 == 0 { 30.0 } else { 300.0 });
         let (x, z) = (next(100_000) - 50_000, next(100_000) - 50_000);
         let ground = terrain.height(x, z);
         let world = EditedWorld::new(terrain);
@@ -503,7 +503,7 @@ fn random_walks_never_end_inside_anything() {
 
 #[test]
 fn box_queries_match_single_voxels() {
-    let terrain = Terrain::new(3, 300.0);
+    let terrain = Bumps::new(3, 300.0);
     let ground = terrain.height(60, 60);
     let world = EditedWorld::new(terrain);
     for i in 0..60 {
@@ -532,7 +532,7 @@ fn box_queries_match_single_voxels() {
 
 #[test]
 fn spawning() {
-    let terrain = || Terrain::new(7, 30.0);
+    let terrain = || Bumps::new(7, 30.0);
     let safe = |world: &EditedWorld| {
         let feet = spawn_point(world);
         let end = walk(PlayerState::at(feet), STILL, 0.2, world);

@@ -18,7 +18,7 @@ use nice_voxels_multiplayer::{
     server,
 };
 use nice_voxels_world::{
-    EditedWorld, Terrain,
+    EditedWorld,
     player::{PlayerInput, PlayerState, WalkInput, spawn_point, step},
 };
 
@@ -80,7 +80,7 @@ fn steps() {
         report(name, times);
     }
     // The worst input: a player buried again in every tick.
-    let world = EditedWorld::new(Terrain::new(SEED, 2000.0));
+    let world = EditedWorld::new(hills(2000.0));
     let state = PlayerState::at(spawn_point(&world) - bevy::math::DVec3::Y * 1000.0);
     let times = (0..500)
         .map(|_| {

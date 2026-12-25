@@ -11,7 +11,8 @@ use std::{
 
 use bevy::{math::DVec3, prelude::*, state::app::StatesPlugin, time::TimeUpdateStrategy};
 use bytes::Bytes;
-use nice_voxels_modding::{ModdingPlugin, RegisteredMaterials};
+use nice_voxels_base::terrain::Hills;
+use nice_voxels_modding::{ModdingPlugin, registered_by};
 use nice_voxels_multiplayer::{
     client::{
         self, ConnectTo, EditRequest, MovementSystems, PlayerControl, SessionEnded, SimWorld,
@@ -25,7 +26,7 @@ use nice_voxels_multiplayer::{
     server::{self, EditLimits, ServerConfig, ServerThread, ServerWorld},
 };
 use nice_voxels_world::{
-    CHUNK_VOLUME, ChunkSource, EditCommand, EditOp, EditShape, EditedWorld, Terrain, Voxel,
+    CHUNK_VOLUME, ChunkSource, EditCommand, EditOp, EditShape, EditedWorld, Registry, Voxel,
     player::{PlayerInput, feel},
 };
 
@@ -36,7 +37,18 @@ pub const WOOD: Voxel = 5;
 
 /// The mods of these servers and clients.
 pub fn mods(app: &mut App) {
-    app.add_plugins((ModdingPlugin, nice_voxels_base::blocks::plugin));
+    app.add_plugins((
+        ModdingPlugin {
+            default_generator: "base:hills",
+        },
+        nice_voxels_base::blocks::plugin,
+        nice_voxels_base::terrain::plugin,
+    ));
+}
+
+/// What [`mods`] register.
+pub fn registry() -> Arc<Registry> {
+    registered_by(mods)
 }
 
 /// A server any program on this computer can join, on a free port.
@@ -157,8 +169,12 @@ pub fn fixed_time(app: &mut App, step: Duration) {
     app.insert_resource(TimeUpdateStrategy::ManualDuration(step));
 }
 
-pub fn terrain() -> Terrain {
-    Terrain::new(SEED, RELIEF)
+pub fn terrain() -> Hills {
+    hills(RELIEF)
+}
+
+pub fn hills(relief: f32) -> Hills {
+    Hills::new(SEED, relief, [1, 2, 3, 4])
 }
 
 /// The voxels of every chunk either world stores are the same in both, at every level of detail.
@@ -182,7 +198,7 @@ impl Random {
     }
 
     /// A random edit near the ground, within `spread` voxels of the origin.
-    pub fn command(&mut self, terrain: &Terrain, spread: i32) -> EditCommand {
+    pub fn command(&mut self, terrain: &Hills, spread: i32) -> EditCommand {
         let (x, z) = (self.next(spread), self.next(spread));
         let at = IVec3::new(x, terrain.height(x, z) + self.next(12) - 6, z);
         let shape = match self.next(2) {
@@ -261,7 +277,8 @@ pub fn start_thread(config: ServerConfig, local: LocalEnd) -> ServerThread {
 
 /// Makes a world in `temp`, and the configuration of a server that saves to it.
 pub fn saved_config(temp: &Path) -> ServerConfig {
-    let folder = Worlds::new(temp).create("Test", SEED, RELIEF).unwrap();
+    let worlds = Worlds::new(temp, registry());
+    let folder = worlds.create("Test", SEED, RELIEF).unwrap();
     ServerConfig {
         saved_world: Some(folder),
         // Those of the saved world count.
@@ -301,8 +318,5 @@ pub fn load(folder: &Path) -> EditedWorld {
 
 #[track_caller]
 pub fn open_files(folder: &Path) -> (WorldFiles, Loaded) {
-    let mut app = App::new();
-    app.add_plugins(mods);
-    app.finish();
-    files::open(folder, &app.world().resource::<RegisteredMaterials>().0).unwrap()
+    files::open(folder, &registry()).unwrap()
 }

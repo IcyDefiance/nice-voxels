@@ -1,6 +1,7 @@
 //! What a mod for Nice Voxels depends on.
 //!
-//! A mod is a Bevy plugin compiled into the game. In its `build`, it registers its materials:
+//! A mod is a Bevy plugin compiled into the game. In its `build`, it registers its materials and
+//! terrain generators:
 //!
 //! ```
 //! use bevy::prelude::*;
@@ -17,11 +18,19 @@
 use std::sync::Arc;
 
 use bevy::prelude::*;
-pub use nice_voxels_world::{Material, MaterialRegistry};
+pub use nice_voxels_world::{Generator, Material, MaterialRegistry, Registry};
 
 /// Closes registration once every plugin is built. Every app with mods needs it, before or after
 /// them.
-pub struct ModdingPlugin;
+///
+/// # Panics
+///
+/// In `finish`, if the default generator isn't registered, or a generator has a malformed or
+/// repeated id or uses a material that isn't registered.
+pub struct ModdingPlugin {
+    /// The id of the generator that worlds use.
+    pub default_generator: &'static str,
+}
 
 impl Plugin for ModdingPlugin {
     fn build(&self, app: &mut App) {
@@ -30,18 +39,35 @@ impl Plugin for ModdingPlugin {
 
     fn finish(&self, app: &mut App) {
         let registering = app.world_mut().remove_resource::<Registering>();
-        let materials = registering.unwrap_or_default().0;
-        app.insert_resource(RegisteredMaterials(Arc::new(materials)));
+        let Registering {
+            materials,
+            generators,
+        } = registering.unwrap_or_default();
+        match Registry::new(materials, generators, self.default_generator) {
+            Ok(registry) => app.insert_resource(Registered(Arc::new(registry))),
+            Err(error) => panic!("can't use the registered generators: {error}"),
+        };
     }
 }
 
-/// The materials so far, while plugins are being built.
+/// What's registered so far, while plugins are being built.
 #[derive(Resource, Default)]
-struct Registering(MaterialRegistry);
+struct Registering {
+    materials: MaterialRegistry,
+    generators: Vec<Generator>,
+}
 
-/// Every material the mods registered. Exists once the app is finished.
+/// Everything the mods registered. Exists once the app is finished.
 #[derive(Resource, Clone, Debug)]
-pub struct RegisteredMaterials(pub Arc<MaterialRegistry>);
+pub struct Registered(pub Arc<Registry>);
+
+/// What these mods register, for when there's no app yet. `mods` includes the [`ModdingPlugin`].
+pub fn registered_by(mods: fn(&mut App)) -> Arc<Registry> {
+    let mut app = App::new();
+    app.add_plugins(mods);
+    app.finish();
+    app.world().resource::<Registered>().0.clone()
+}
 
 /// Registering things from a plugin.
 pub trait RegisterExt {
@@ -54,27 +80,45 @@ pub trait RegisterExt {
     ///
     /// If the id is malformed or taken, or the app is finished already.
     fn register_material(&mut self, material: Material) -> &mut Self;
+
+    /// Adds a terrain generator. Call it in a plugin's `build`. The [`ModdingPlugin`] checks it once
+    /// every plugin is built, so the materials it uses may come later.
+    ///
+    /// # Panics
+    ///
+    /// If the app is finished already.
+    fn register_generator(&mut self, generator: Generator) -> &mut Self;
 }
 
 impl RegisterExt for App {
     #[track_caller]
     fn register_material(&mut self, material: Material) -> &mut Self {
-        assert!(
-            !self.world().contains_resource::<RegisteredMaterials>(),
-            "\"{}\" is registered too late; do it in a plugin's `build`",
-            material.id
-        );
-        let mut registering = self.world_mut().get_resource_or_init::<Registering>();
-        if let Err(error) = registering.0.register(material) {
+        if let Err(error) = registering(self, &material.id).materials.register(material) {
             panic!("can't register a material: {error}");
         }
         self
     }
+
+    #[track_caller]
+    fn register_generator(&mut self, generator: Generator) -> &mut Self {
+        registering(self, generator.id()).generators.push(generator);
+        self
+    }
+}
+
+/// Where to add the thing called `id`.
+#[track_caller]
+fn registering<'a>(app: &'a mut App, id: &str) -> Mut<'a, Registering> {
+    assert!(
+        !app.world().contains_resource::<Registered>(),
+        "\"{id}\" is registered too late; do it in a plugin's `build`"
+    );
+    app.world_mut().get_resource_or_init::<Registering>()
 }
 
 #[cfg(test)]
 mod tests {
-    use nice_voxels_world::WorldMaterials;
+    use nice_voxels_world::{Chunk, ChunkPos, ChunkSource, Voxel, WorldMaterials};
 
     use super::*;
 
@@ -86,20 +130,43 @@ mod tests {
         Material::new("test:dirt", "Dirt", [0; 3])
     }
 
+    /// A world of one material.
+    struct Solid(Voxel);
+
+    impl ChunkSource for Solid {
+        fn chunk(&self, _: u32, _: ChunkPos) -> Chunk {
+            Chunk::Uniform(self.0)
+        }
+
+        fn surface_range(&self) -> std::ops::Range<i32> {
+            0..1
+        }
+    }
+
+    fn solid(material: &str) -> Generator {
+        Generator::new("test:solid", [material], |_, _, [v]| Solid(v))
+    }
+
+    const MODDING: ModdingPlugin = ModdingPlugin {
+        default_generator: "test:solid",
+    };
+
     #[test]
     fn mods_can_come_before_and_after() {
         fn stone_mod(app: &mut App) {
             app.register_material(stone());
+            // Its material comes later.
+            app.register_generator(solid("test:dirt"));
         }
         fn dirt_mod(app: &mut App) {
             app.register_material(dirt());
         }
-        let mut app = App::new();
-        app.add_plugins((stone_mod, ModdingPlugin, dirt_mod));
-        app.finish();
-        let materials = WorldMaterials::new(&app.world().resource::<RegisteredMaterials>().0);
+        let registry = registered_by(|app| _ = app.add_plugins((stone_mod, MODDING, dirt_mod)));
+        let materials = WorldMaterials::new(registry.materials());
         assert_eq!(materials.get(1), Some(&stone()));
         assert_eq!(materials.get(2), Some(&dirt()));
+        let terrain = registry.default_generator().build(0, 0.0, &materials);
+        assert_eq!(terrain.voxel(0, IVec3::ZERO), 2);
     }
 
     #[test]
@@ -114,8 +181,19 @@ mod tests {
     #[should_panic(expected = "\"test:stone\" is registered too late")]
     fn registering_ends() {
         let mut app = App::new();
-        app.add_plugins(ModdingPlugin);
+        app.add_plugins(MODDING);
+        app.register_material(dirt());
+        app.register_generator(solid("test:dirt"));
         app.finish();
         app.register_material(stone());
+    }
+
+    #[test]
+    #[should_panic(expected = "uses \"test:nothing\", which isn't registered")]
+    fn generators_need_their_materials() {
+        registered_by(|app| {
+            app.add_plugins(MODDING);
+            app.register_generator(solid("test:nothing"));
+        });
     }
 }

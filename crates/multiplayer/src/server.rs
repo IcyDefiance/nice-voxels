@@ -19,10 +19,10 @@ use bevy::{
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
 };
 use bevy_replicon::{prelude::*, shared::protocol::ProtocolHash};
-use nice_voxels_modding::RegisteredMaterials;
+use nice_voxels_modding::Registered;
 use nice_voxels_world::{
-    Chunk, ChunkDiff, ChunkPos, EditCommand, EditedWorld, MaterialRegistry, Terrain,
-    WorldMaterials, player::spawn_point,
+    Chunk, ChunkDiff, ChunkPos, EditCommand, EditedWorld, Registry, WorldMaterials,
+    player::spawn_point,
 };
 
 use crate::{
@@ -187,7 +187,7 @@ pub fn build(
 
     let world = app.world_mut();
     // The mods have registered everything by now.
-    let registry = world.resource::<RegisteredMaterials>().0.clone();
+    let registry = world.resource::<Registered>().0.clone();
     world.insert_resource(ServerWorld::open(config, &registry)?);
     world
         .resource_mut::<NextState<ServerState>>()
@@ -409,7 +409,7 @@ pub struct ServerWorld {
 
 impl ServerWorld {
     /// Loads the world, or makes a new one if it isn't to be saved.
-    fn open(config: &ServerConfig, registry: &MaterialRegistry) -> Result<Self, String> {
+    fn open(config: &ServerConfig, registry: &Registry) -> Result<Self, String> {
         let (saver, loaded) = match &config.saved_world {
             Some(folder) => {
                 let (saver, loaded) =
@@ -418,9 +418,11 @@ impl ServerWorld {
             }
             None => {
                 let (seed, relief) = (config.seed, config.relief);
+                let materials = Arc::new(WorldMaterials::new(registry.materials()));
+                let generator = registry.default_generator();
                 let loaded = Loaded {
-                    world: EditedWorld::new(Terrain::new(seed, relief)),
-                    materials: Arc::new(WorldMaterials::new(registry)),
+                    world: EditedWorld::new(generator.build(seed, relief, &materials)),
+                    materials,
                     seed,
                     relief,
                     owner: None,
@@ -539,6 +541,7 @@ fn accept_hellos(
     clients: Query<(Has<Joined>, Has<LocalClient>), With<ConnectedClient>>,
     joined: Query<(), With<Joined>>,
     protocol: Res<ProtocolHash>,
+    registered: Res<Registered>,
     limit: Res<PlayerLimit>,
     flying: Res<FlyingAllowed>,
     server: Res<ServerWorld>,
@@ -547,6 +550,7 @@ fn accept_hellos(
     mut messages: MessageWriter<ToClients<WorldMessage>>,
 ) {
     let mut players = joined.iter().count();
+    let terrain = registered.0.default_generator().fingerprint();
     // Clients handled in this update, whose components aren't there yet.
     let mut handled: Vec<Entity> = Vec::new();
     for hello in hellos.read() {
@@ -561,7 +565,7 @@ fn accept_hellos(
         }
         handled.push(client);
         let targets = SendTargets::Single(hello.client_id);
-        let refusal = Hello::new(*protocol)
+        let refusal = Hello::new(*protocol, terrain)
             .mismatch(&hello.message)
             .or((players >= limit.0).then_some(Goodbye::Full));
         if let Some(message) = refusal {

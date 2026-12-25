@@ -4,7 +4,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::save::{
-    format::tests::{batch, pose, registry},
+    format::tests::{batch, pose, registry, terrain},
     worlds::Worlds,
 };
 
@@ -21,7 +21,7 @@ fn open(folder: &Path) -> Result<(WorldFiles, Loaded), SaveError> {
 /// A new world in a temporary folder.
 fn create() -> (TempDir, PathBuf) {
     let temp = tempfile::tempdir().unwrap();
-    let folder = Worlds::new(temp.path())
+    let folder = Worlds::new(temp.path(), registry())
         .create("Test", SEED, RELIEF)
         .unwrap();
     (temp, folder)
@@ -33,7 +33,7 @@ fn time(minutes: i64) -> Timestamp {
 
 /// Random edits near the ground.
 fn edits(seed: u64, count: usize, spread: i32) -> Vec<EditCommand> {
-    let (terrain, mut state) = (Terrain::new(SEED, RELIEF), seed);
+    let (terrain, mut state) = (terrain(SEED, RELIEF), seed);
     let mut next = |n: i32| {
         state = state.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(1);
         ((state >> 33) % n as u64) as i32
@@ -57,7 +57,7 @@ fn edits(seed: u64, count: usize, spread: i32) -> Vec<EditCommand> {
 
 /// The world that `edits` make when applied one by one, as in the game.
 fn played(edits: &[EditCommand]) -> EditedWorld {
-    let world = EditedWorld::new(Terrain::new(SEED, RELIEF));
+    let world = EditedWorld::new(terrain(SEED, RELIEF));
     for edit in edits {
         world.apply(edit);
     }
@@ -281,7 +281,7 @@ fn merging_makes_a_backup_every_half_hour_of_play() {
         .strftime("%Y-%m-%dT%H-%M-%SZ.save")
         .to_string();
     let backup = fs::read(folder.join(backups::FOLDER).join(newest)).unwrap();
-    assert_eq!(format::read_save(&backup).unwrap(), files.save);
+    assert_eq!(format::read_save(&backup, &registry()).unwrap(), files.save);
 }
 
 #[test]

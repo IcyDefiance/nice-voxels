@@ -7,6 +7,7 @@
 use std::path::PathBuf;
 
 use bevy::prelude::*;
+use nice_voxels_modding::Registered;
 use nice_voxels_multiplayer::{
     client::{self, ConnectTo, PredictionSystems, SessionEnded},
     link::{LocalEnd, local_link},
@@ -20,10 +21,10 @@ use crate::{AppSystems, screens::Screen};
 pub(super) fn plugin(app: &mut App) {
     app.add_plugins(client::plugin)
         .init_resource::<NewWorld>()
-        .init_resource::<SavedWorlds>()
         .init_resource::<Status>()
         .init_resource::<Notice>()
         .configure_sets(Update, PredictionSystems.in_set(AppSystems::Simulate))
+        .add_systems(PreStartup, find_saved_worlds)
         .add_systems(OnEnter(Screen::Title), leave)
         .add_systems(
             Update,
@@ -57,19 +58,15 @@ pub enum WorldChoice {
     Named(String),
 }
 
-/// Where this computer's worlds are saved, if it has a place for them.
+/// Where this computer's worlds are saved, if it has a place for them. Exists once the game starts.
 #[derive(Resource)]
 pub struct SavedWorlds(pub Option<Worlds>);
 
-impl Default for SavedWorlds {
-    fn default() -> Self {
-        // Tests must stay away from the player's worlds.
-        Self(if cfg!(test) {
-            None
-        } else {
-            Worlds::default_root()
-        })
-    }
+fn find_saved_worlds(mut commands: Commands, registered: Res<Registered>) {
+    // Tests must stay away from the player's worlds.
+    let root = Worlds::default_root().filter(|_| !cfg!(test));
+    let worlds = root.map(|root| Worlds::new(root, registered.0.clone()));
+    commands.insert_resource(SavedWorlds(worlds));
 }
 
 impl SavedWorlds {
@@ -293,7 +290,9 @@ pub fn update_until(app: &mut App, mut done: impl FnMut(&mut App) -> bool) {
 
 #[cfg(test)]
 mod tests {
-    use nice_voxels_modding::RegisteredMaterials;
+    use std::path::Path;
+
+    use nice_voxels_modding::registered_by;
     use nice_voxels_multiplayer::{
         client::{PlayerControl, SimWorld, WorldSettings},
         save::files,
@@ -301,6 +300,10 @@ mod tests {
     use nice_voxels_world::player::PlayerInput;
 
     use super::*;
+
+    fn worlds_in(folder: &Path) -> Worlds {
+        Worlds::new(folder, registered_by(nice_voxels_mods::plugin))
+    }
 
     fn playing(app: &mut App) -> bool {
         app.world().contains_resource::<SimWorld>()
@@ -344,7 +347,7 @@ mod tests {
     fn a_saved_world_can_be_played_again() {
         let temp = tempfile::tempdir().unwrap();
         let mut app = test_app();
-        app.insert_resource(SavedWorlds(Some(Worlds::new(temp.path()))));
+        app.insert_resource(SavedWorlds(Some(worlds_in(temp.path()))));
         let mut starts = Vec::new();
         for round in 0..3 {
             let choice = WorldChoice::Named("Mine".into());
@@ -370,19 +373,19 @@ mod tests {
         }
         assert!(starts[1].y > starts[0].y + 10.0, "{starts:?}");
         assert!(starts[1].distance(starts[2]) < 0.1, "{starts:?}");
-        let worlds = Worlds::new(temp.path());
+        let worlds = worlds_in(temp.path());
         assert_eq!(worlds.list().unwrap().len(), 1);
     }
 
     #[test]
     fn closing_the_game_stops_the_server() {
         let temp = tempfile::tempdir().unwrap();
-        let folder = Worlds::new(temp.path()).create("Mine", 1, 30.0).unwrap();
+        let folder = worlds_in(temp.path()).create("Mine", 1, 30.0).unwrap();
         let mut app = test_app();
         let choice = WorldChoice::Folder(folder.clone());
         play(app.world_mut(), Play::Alone(choice));
         update_until(&mut app, playing);
-        let registry = app.world().resource::<RegisteredMaterials>().0.clone();
+        let registry = app.world().resource::<Registered>().0.clone();
         assert!(files::open(&folder, &registry).is_err());
         app.world_mut().write_message(AppExit::Success);
         app.update();
@@ -393,7 +396,7 @@ mod tests {
     #[test]
     fn a_damaged_world_is_explained() {
         let temp = tempfile::tempdir().unwrap();
-        let folder = Worlds::new(temp.path()).create("Mine", 1, 30.0).unwrap();
+        let folder = worlds_in(temp.path()).create("Mine", 1, 30.0).unwrap();
         std::fs::write(folder.join("world.save"), "nonsense").unwrap();
         let mut app = test_app();
         play(app.world_mut(), Play::Alone(WorldChoice::Folder(folder)));

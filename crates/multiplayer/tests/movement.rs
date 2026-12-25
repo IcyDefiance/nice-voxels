@@ -197,7 +197,10 @@ impl Cheater {
         let (end, server_end) = local_link();
         let mut server = server::build(&config, [server_end]).unwrap();
         fixed_time(&mut server, FRAME);
-        let hello = Hello::new(*server.world().resource());
+        let hello = Hello::new(
+            *server.world().resource(),
+            registry().default_generator().fingerprint(),
+        );
         end.send(HELLO, postcard::to_stdvec(&hello).unwrap().into())
             .unwrap();
         let mut cheater = Self { server, end };

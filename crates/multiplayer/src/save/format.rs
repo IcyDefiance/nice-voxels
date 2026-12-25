@@ -12,7 +12,7 @@
 use bevy::math::{DVec3, Vec3};
 use crc::{CRC_32_ISO_HDLC, Crc, Table};
 use nice_voxels_world::{
-    ChunkDiff, ChunkDiffs, ChunkPos, EditCommand, TERRAIN_FINGERPRINT, WORLD_LIMIT, WorldMaterials,
+    ChunkDiff, ChunkDiffs, ChunkPos, EditCommand, Registry, WORLD_LIMIT, WorldMaterials,
     player::feel::EYE_HEIGHT,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -48,7 +48,8 @@ pub struct Header {
     pub seed: u64,
     /// Metres between the lowest and highest possible ground.
     pub relief: f32,
-    /// The [`TERRAIN_FINGERPRINT`] of the generator the edits belong to.
+    /// The [`fingerprint`](nice_voxels_world::Generator::fingerprint) of the generator the edits
+    /// belong to.
     pub generator: u64,
     /// Counts up with every save of this world, so a journal can name the one it continues.
     pub number: u64,
@@ -209,16 +210,19 @@ pub fn write_save(save: &Save) -> Vec<u8> {
 }
 
 /// Reads the header from the first [`HEADER_BYTES`] of a save, or all of it. Checks that this
-/// version of the game can load the world.
-pub fn read_header(bytes: &[u8]) -> Result<Header, SaveError> {
-    header_and_rest(bytes).map(|(header, _)| header)
+/// version of the game can load the world, with what its plugins registered.
+pub fn read_header(bytes: &[u8], registry: &Registry) -> Result<Header, SaveError> {
+    header_and_rest(bytes, registry).map(|(header, _)| header)
 }
 
-fn header_and_rest(bytes: &[u8]) -> Result<(Header, &[u8]), SaveError> {
+fn header_and_rest<'a>(
+    bytes: &'a [u8],
+    registry: &Registry,
+) -> Result<(Header, &'a [u8]), SaveError> {
     check_start(bytes, SAVE_MARKER)?;
     let mut rest = &bytes[START..];
     let header: Header = read_section(&mut rest, *b"HEAD")?;
-    if header.generator != TERRAIN_FINGERPRINT {
+    if header.generator != registry.default_generator().fingerprint() {
         return Err(SaveError::Generator);
     }
     if !(0.0..=MAX_RELIEF).contains(&header.relief) || header.name.chars().count() > MAX_NAME {
@@ -228,8 +232,8 @@ fn header_and_rest(bytes: &[u8]) -> Result<(Header, &[u8]), SaveError> {
 }
 
 /// Doesn't check the chunks' contents, which `ChunkDiff` does when it's applied.
-pub fn read_save(bytes: &[u8]) -> Result<Save, SaveError> {
-    let (header, mut rest) = header_and_rest(bytes)?;
+pub fn read_save(bytes: &[u8], registry: &Registry) -> Result<Save, SaveError> {
+    let (header, mut rest) = header_and_rest(bytes, registry)?;
     let list: Vec<(ChunkPos, ChunkDiff)> = read_section(&mut rest, *b"CHNK")?;
     let owner = read_section(&mut rest, *b"OWNR")?;
     if !rest.is_empty() {
@@ -328,22 +332,37 @@ pub fn read_journal(
 
 #[cfg(test)]
 pub(super) mod tests {
+    use std::sync::{Arc, LazyLock};
+
     use bevy::math::IVec3;
-    use nice_voxels_world::{EditOp, EditShape, MaterialRegistry, Terrain, Voxel, replay};
+    use nice_voxels_base::terrain::Hills;
+    use nice_voxels_modding::{ModdingPlugin, registered_by};
+    use nice_voxels_world::{EditOp, EditShape, MaterialRegistry, Voxel, replay};
 
     use super::*;
 
-    /// The base blocks, which these tests place.
-    pub fn registry() -> MaterialRegistry {
-        let mut registry = MaterialRegistry::default();
-        for material in nice_voxels_base::blocks::materials() {
-            registry.register(material).unwrap();
-        }
-        registry
+    /// The base blocks and terrain. One for all tests, as working out a fingerprint takes a moment.
+    pub fn registry() -> Arc<Registry> {
+        static REGISTRY: LazyLock<Arc<Registry>> = LazyLock::new(|| {
+            registered_by(|app| {
+                app.add_plugins((
+                    ModdingPlugin {
+                        default_generator: "base:hills",
+                    },
+                    nice_voxels_base::blocks::plugin,
+                    nice_voxels_base::terrain::plugin,
+                ));
+            })
+        });
+        REGISTRY.clone()
+    }
+
+    pub fn terrain(seed: u64, relief: f32) -> Hills {
+        Hills::new(seed, relief, [1, 2, 3, 4])
     }
 
     fn materials() -> WorldMaterials {
-        WorldMaterials::new(&registry())
+        WorldMaterials::new(registry().materials())
     }
 
     pub fn pose(x: f32) -> SavedPose {
@@ -371,14 +390,14 @@ pub(super) mod tests {
     pub fn save() -> Save {
         let mut chunks = ChunkDiffs::default();
         let edits: Vec<_> = (0..40).map(edit).collect();
-        replay(&Terrain::new(3, 30.0), &mut chunks, &edits, &materials(), 1).unwrap();
+        replay(&terrain(3, 30.0), &mut chunks, &edits, &materials(), 1).unwrap();
         assert!(chunks.len() > 2);
         Save {
             header: Header {
                 name: "Tëst".into(),
                 seed: 3,
                 relief: 30.0,
-                generator: TERRAIN_FINGERPRINT,
+                generator: registry().default_generator().fingerprint(),
                 number: 4,
                 saved_at: 1_766_500_000,
             },
@@ -403,9 +422,9 @@ pub(super) mod tests {
     fn reads_what_it_wrote() {
         let save = save();
         let bytes = write_save(&save);
-        assert_eq!(read_save(&bytes).unwrap(), save);
+        assert_eq!(read_save(&bytes, &registry()).unwrap(), save);
         let part = &bytes[..bytes.len().min(HEADER_BYTES as usize)];
-        assert_eq!(read_header(part).unwrap(), save.header);
+        assert_eq!(read_header(part, &registry()).unwrap(), save.header);
     }
 
     /// The longest name must still fit in what's read for a header.
@@ -414,7 +433,11 @@ pub(super) mod tests {
         let mut save = save();
         save.header.name = "\u{1F30B}".repeat(MAX_NAME);
         let bytes = write_save(&save);
-        read_header(&bytes[..bytes.len().min(HEADER_BYTES as usize)]).unwrap();
+        read_header(
+            &bytes[..bytes.len().min(HEADER_BYTES as usize)],
+            &registry(),
+        )
+        .unwrap();
         assert!(START + SECTION_START + to_bytes(&save.header).len() < HEADER_BYTES as usize);
     }
 
@@ -424,10 +447,10 @@ pub(super) mod tests {
         for i in 0..bytes.len() {
             let mut changed = bytes.clone();
             changed[i] ^= 1 << (i % 8);
-            assert!(read_save(&changed).is_err(), "byte {i}");
-            assert!(read_save(&bytes[..i]).is_err(), "cut at {i}");
+            assert!(read_save(&changed, &registry()).is_err(), "byte {i}");
+            assert!(read_save(&bytes[..i], &registry()).is_err(), "cut at {i}");
         }
-        assert!(read_save(&[&bytes[..], &[0]].concat()).is_err());
+        assert!(read_save(&[&bytes[..], &[0]].concat(), &registry()).is_err());
     }
 
     #[test]
@@ -435,13 +458,13 @@ pub(super) mod tests {
         let mut bytes = write_save(&save());
         for (version, word) in [(0, "older"), (VERSION + 1, "newer")] {
             bytes[8..12].copy_from_slice(&version.to_le_bytes());
-            let error = read_save(&bytes).unwrap_err();
+            let error = read_save(&bytes, &registry()).unwrap_err();
             assert!(matches!(error, SaveError::Version(v) if v == version));
             assert!(error.to_string().contains(word), "{error}");
         }
         let mut other = save();
         other.header.generator ^= 1;
-        let error = read_save(&write_save(&other)).unwrap_err();
+        let error = read_save(&write_save(&other), &registry()).unwrap_err();
         assert!(matches!(error, SaveError::Generator));
     }
 
@@ -455,7 +478,7 @@ pub(super) mod tests {
         ] {
             let mut bad = save();
             change(&mut bad);
-            let error = read_save(&write_save(&bad)).unwrap_err();
+            let error = read_save(&write_save(&bad), &registry()).unwrap_err();
             assert!(matches!(error, SaveError::Damaged(_)), "{error}");
         }
     }

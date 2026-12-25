@@ -16,9 +16,9 @@ use bevy::{
     tasks::{AsyncComputeTaskPool, IoTaskPool, Task, futures::check_ready},
 };
 use bevy_replicon::{prelude::*, shared::protocol::ProtocolHash};
-use nice_voxels_modding::RegisteredMaterials;
+use nice_voxels_modding::Registered;
 use nice_voxels_world::{
-    ChunkDiff, ChunkPos, DiffError, EditCommand, EditResult, EditedWorld, Terrain, WorldMaterials,
+    ChunkDiff, ChunkPos, DiffError, EditCommand, EditResult, EditedWorld, Registry, WorldMaterials,
     player::{PlayerInput, feel::TICK_RATE},
 };
 
@@ -160,6 +160,7 @@ struct Session {
     next_edit: u64,
     player: PlayerId,
     materials: Arc<WorldMaterials>,
+    registry: Arc<Registry>,
 }
 
 enum Stage {
@@ -197,8 +198,8 @@ pub fn connect(world: &mut World, to: ConnectTo) {
         }
     };
     // The server has the same mods, so its world has the same numbers.
-    let registry = &world.resource::<RegisteredMaterials>().0;
-    let materials = Arc::new(WorldMaterials::new(registry));
+    let registry = world.resource::<Registered>().0.clone();
+    let materials = Arc::new(WorldMaterials::new(registry.materials()));
     world.insert_resource(Session {
         stage,
         heard: Instant::now(),
@@ -206,6 +207,7 @@ pub fn connect(world: &mut World, to: ConnectTo) {
         next_edit: 0,
         player: PlayerId(0),
         materials,
+        registry,
     });
 }
 
@@ -276,8 +278,13 @@ fn finish_resolving(mut commands: Commands, mut session: ResMut<Session>) {
     }
 }
 
-fn say_hello(protocol: Res<ProtocolHash>, mut hellos: MessageWriter<Hello>) {
-    hellos.write(Hello::new(*protocol));
+fn say_hello(
+    protocol: Res<ProtocolHash>,
+    registered: Res<Registered>,
+    mut hellos: MessageWriter<Hello>,
+) {
+    let terrain = registered.0.default_generator().fingerprint();
+    hellos.write(Hello::new(*protocol, terrain));
 }
 
 fn receive_world(
@@ -412,6 +419,7 @@ fn apply(changes: &mut MessageWriter<WorldChanged>, change: impl FnOnce() -> Edi
 
 /// Rebuilds the world once all of its chunks have arrived, then starts playing.
 fn finish_join(mut commands: Commands, mut session: ResMut<Session>) {
+    let session = &mut *session;
     let (player, materials) = (session.player, session.materials.clone());
     let Stage::Joining(join) = &mut session.stage else {
         return;
@@ -420,8 +428,11 @@ fn finish_join(mut commands: Commands, mut session: ResMut<Session>) {
         if join.chunks.len() == join.expected {
             let chunks = std::mem::take(&mut join.chunks);
             let (seed, relief) = (join.settings.seed, join.settings.relief);
+            let registry = session.registry.clone();
             join.task = Some(AsyncComputeTaskPool::get().spawn(async move {
-                EditedWorld::from_diffs(Terrain::new(seed, relief), chunks, &materials)
+                let generator = registry.default_generator();
+                let terrain = generator.build(seed, relief, &materials);
+                EditedWorld::from_diffs(terrain, chunks, &materials)
             }));
         }
         return;

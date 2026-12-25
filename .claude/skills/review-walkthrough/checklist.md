@@ -14,10 +14,11 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 - [ ] crates/world/src/chunk.rs
 - [ ] crates/world/src/world.rs
 
-## World crate: terrain and meshing
+## World crate: generators and meshing
 
 - [ ] crates/world/src/source.rs
-- [ ] crates/world/src/terrain.rs
+- [ ] crates/world/src/generator.rs
+- [ ] crates/world/src/bumps.rs
 - [ ] crates/world/src/mesh.rs
 - [ ] crates/world/src/lod.rs
 - [ ] crates/world/src/lod_tree.rs
@@ -50,6 +51,8 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 - [ ] crates/modding/src/lib.rs
 - [ ] crates/base/src/lib.rs
 - [ ] crates/base/src/blocks.rs
+- [ ] crates/base/src/terrain.rs
+- [ ] crates/base/benches/terrain.rs
 - [ ] crates/mods/src/lib.rs
 
 ## Multiplayer crate: messages and connections

@@ -5,11 +5,12 @@ use std::{
     hash::{BuildHasher, RandomState},
     io::Read,
     path::{Path, PathBuf},
+    sync::Arc,
     time::SystemTime,
 };
 
 use jiff::Timestamp;
-use nice_voxels_world::TERRAIN_FINGERPRINT;
+use nice_voxels_world::Registry;
 
 use super::{
     SaveError, backups,
@@ -34,6 +35,7 @@ pub fn random_seed() -> u64 {
 #[derive(Clone, Debug)]
 pub struct Worlds {
     root: PathBuf,
+    registry: Arc<Registry>,
 }
 
 /// A world in the list.
@@ -59,15 +61,17 @@ impl Listed {
 }
 
 impl Worlds {
-    pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+    /// The worlds in a folder, for a program with these plugins.
+    pub fn new(root: impl Into<PathBuf>, registry: Arc<Registry>) -> Self {
+        Self {
+            root: root.into(),
+            registry,
+        }
     }
 
     /// The usual place for this computer's user.
-    pub fn default_root() -> Option<Self> {
-        Some(Self::new(
-            dirs::data_local_dir()?.join("nice-voxels/worlds"),
-        ))
+    pub fn default_root() -> Option<PathBuf> {
+        Some(dirs::data_local_dir()?.join("nice-voxels/worlds"))
     }
 
     /// Every world, the last played first. Reads only the start of each, so a world may still turn
@@ -84,7 +88,7 @@ impl Worlds {
                 .iter()
                 .any(|name| folder.join(name).exists())
         };
-        let mut worlds: Vec<_> = folders.filter(is_world).map(listed).collect();
+        let mut worlds: Vec<_> = folders.filter(is_world).map(|f| self.listed(f)).collect();
         worlds.sort_by(|a, b| (b.last_played, &a.name).cmp(&(a.last_played, &b.name)));
         Ok(worlds)
     }
@@ -138,7 +142,7 @@ impl Worlds {
                 name: name.into(),
                 seed,
                 relief,
-                generator: TERRAIN_FINGERPRINT,
+                generator: self.registry.default_generator().fingerprint(),
                 number: 1,
                 saved_at: Timestamp::now().as_second(),
             },
@@ -176,33 +180,33 @@ impl Worlds {
         drop(files::lock(folder)?);
         fs::remove_dir_all(folder).map_err(SaveError::io("Deleting", folder))
     }
-}
 
-fn listed(folder: PathBuf) -> Listed {
-    let header = read_header(&folder.join(SAVE));
-    let name = match &header {
-        Ok(header) => header.name.clone(),
-        Err(_) => folder
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into(),
-    };
-    let changed = |name| fs::metadata(folder.join(name)).ok()?.modified().ok();
-    Listed {
-        last_played: [SAVE, JOURNAL].into_iter().filter_map(changed).max(),
-        name,
-        header,
-        folder,
+    fn listed(&self, folder: PathBuf) -> Listed {
+        let header = read_header(&folder.join(SAVE), &self.registry);
+        let name = match &header {
+            Ok(header) => header.name.clone(),
+            Err(_) => folder
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into(),
+        };
+        let changed = |name| fs::metadata(folder.join(name)).ok()?.modified().ok();
+        Listed {
+            last_played: [SAVE, JOURNAL].into_iter().filter_map(changed).max(),
+            name,
+            header,
+            folder,
+        }
     }
 }
 
-fn read_header(path: &Path) -> Result<Header, SaveError> {
+fn read_header(path: &Path, registry: &Registry) -> Result<Header, SaveError> {
     let mut bytes = Vec::new();
     File::open(path)
         .and_then(|file| file.take(format::HEADER_BYTES).read_to_end(&mut bytes))
         .map_err(SaveError::io("Reading", path))?;
-    format::read_header(&bytes)
+    format::read_header(&bytes, registry)
 }
 
 /// A name that's safe for a folder on every system, close to the world's own.
@@ -228,6 +232,7 @@ fn folder_name(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::save::format::tests::registry;
 
     fn names(worlds: &Worlds) -> Vec<String> {
         let mut names: Vec<_> = worlds.list().unwrap().into_iter().map(|w| w.name).collect();
@@ -238,7 +243,7 @@ mod tests {
     #[test]
     fn create_list_find_and_delete() {
         let temp = tempfile::tempdir().unwrap();
-        let worlds = Worlds::new(temp.path().join("not there yet"));
+        let worlds = Worlds::new(temp.path().join("not there yet"), registry());
         assert!(names(&worlds).is_empty());
         let a = worlds.create(" My world ", 5, 30.0).unwrap();
         let b = worlds.create("My world", 6, 30.0).unwrap();
@@ -258,7 +263,7 @@ mod tests {
         assert!(worlds.create(" ", 1, 1.0).is_err());
         assert!(worlds.create(&"x".repeat(MAX_NAME + 1), 1, 1.0).is_err());
 
-        let open = files::open(&a, &format::tests::registry()).unwrap();
+        let open = files::open(&a, &registry()).unwrap();
         assert!(matches!(worlds.delete(&a), Err(SaveError::InUse)));
         drop(open);
         worlds.delete(&a).unwrap();
@@ -269,7 +274,7 @@ mod tests {
     #[test]
     fn unreadable_worlds_are_listed_with_the_reason() {
         let temp = tempfile::tempdir().unwrap();
-        let worlds = Worlds::new(temp.path());
+        let worlds = Worlds::new(temp.path(), registry());
         let folder = worlds.create("Mine", 5, 30.0).unwrap();
         fs::write(folder.join(SAVE), "nonsense").unwrap();
         fs::create_dir(temp.path().join("something else")).unwrap();
@@ -285,9 +290,11 @@ mod tests {
     #[test]
     fn deletes_nothing_outside_its_folder() {
         let temp = tempfile::tempdir().unwrap();
-        let worlds = Worlds::new(temp.path().join("worlds"));
+        let worlds = Worlds::new(temp.path().join("worlds"), registry());
         let inside = worlds.create("Inside", 1, 30.0).unwrap();
-        let outside = Worlds::new(temp.path()).create("Outside", 1, 30.0).unwrap();
+        let outside = Worlds::new(temp.path(), registry())
+            .create("Outside", 1, 30.0)
+            .unwrap();
         for folder in [
             outside.clone(),
             temp.path().join("worlds"),

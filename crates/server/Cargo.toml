@@ -6,6 +6,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+nice-voxels-modding = { path = "../modding" }
 nice-voxels-mods = { path = "../mods" }
 nice-voxels-multiplayer = { path = "../multiplayer" }
 # No rendering: the server runs without graphics.
@@ -15,7 +16,6 @@ bevy = { version = "0.20.1", default-features = false, features = ["std", "bevy_
 nice-voxels-world = { path = "../world" }
 # These are for the helpers shared with the multiplayer crate's tests.
 nice-voxels-base = { path = "../base" }
-nice-voxels-modding = { path = "../modding" }
 bevy = { version = "0.20.1", default-features = false, features = ["bevy_state"] }
 bytes = "1.10"
 tempfile = "3"

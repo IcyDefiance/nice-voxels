@@ -254,8 +254,8 @@ fn update_label(
 
 #[cfg(test)]
 mod tests {
+    use nice_voxels_base::terrain::Hills;
     use nice_voxels_multiplayer::client::WorldSettings;
-    use nice_voxels_world::Terrain;
 
     use super::*;
     use crate::session::{self, Play, WorldChoice};
@@ -284,6 +284,12 @@ mod tests {
         app
     }
 
+    /// The height of the untouched ground.
+    fn ground(app: &App, x: i32, z: i32) -> i32 {
+        let settings = app.world().resource::<WorldSettings>();
+        Hills::new(settings.seed, settings.relief, [1, 2, 3, 4]).height(x, z)
+    }
+
     /// Presses a key or button for one update.
     fn tap<T: Copy + Eq + std::hash::Hash + Send + Sync + 'static>(app: &mut App, input: T) {
         app.world_mut()
@@ -298,8 +304,7 @@ mod tests {
     #[test]
     fn clicks_place_and_remove_where_the_camera_looks() {
         let mut app = app();
-        let settings = *app.world().resource::<WorldSettings>();
-        let ground = Terrain::new(settings.seed, settings.relief).height(10, 10);
+        let ground = ground(&app, 10, 10);
         let world = app.world().resource::<SimWorld>().0.clone();
         let materials = app.world().resource::<SimMaterials>().0.clone();
         let id = |at| &*materials.get(world.voxel(0, at)).unwrap().id;
@@ -368,8 +373,7 @@ mod tests {
         assert!(app.world().resource::<Target>().0.is_none());
 
         // Right in front of the camera, but not of the body.
-        let settings = *app.world().resource::<WorldSettings>();
-        let ground = Terrain::new(settings.seed, settings.relief).height(100, 100);
+        let ground = ground(&app, 100, 100);
         let eye = Vec3::new(100.5, ground as f32 + 4.5, 100.5) * VOXEL_SIZE;
         let world = app.world_mut();
         let mut cameras = world.query_filtered::<&mut Transform, With<Camera3d>>();
