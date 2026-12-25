@@ -6,7 +6,7 @@ tags: [saving, architecture, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/multiplayer/src/save
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-25T03:02:50Z"
+  at: "2026-12-25T03:25:25Z"
 ---
 
 # Overview
@@ -32,6 +32,7 @@ Worlds are in `nice-voxels/worlds` in the user's data folder: `~/.local/share` o
 | `world.journal` | What happened since: `EditCommand`s in order, and the owner's position. |
 | `backups/<UTC time>.save` | Earlier versions of `world.save`. |
 | `backups/format-<version>-<UTC time>-1/` | The save and journal as they were before [converting](#older-versions) them. Never deleted by the game. |
+| `backups/materials-<UTC time>-1/` | The same, from before [new materials](#new-and-missing-materials) were added. |
 | `lock` | Locked while a program has the world open, so a second one can't open it. The system releases it after a crash. |
 
 Coarse chunks aren't saved; `EditedWorld::from_diffs` rebuilds them.
@@ -55,7 +56,7 @@ Coarse chunks aren't saved; `EditedWorld::from_diffs` rebuilds them.
 * Every part has a checksum, and every value is checked before use, as files may come from someone else.
 * Damage anywhere but in an unfinished last batch is an error. Nothing on the disk is changed, and the message says where the backups are.
 * The format version is `format::VERSION`. Newer versions and unknown sections are refused, so an older game can't drop data it doesn't know.
-* A world is also refused, with a message naming the cause, if the game doesn't have its generator or one of its materials, or if the generator makes different terrain now.
+* A world is also refused, with a message naming the cause, if the game doesn't have its generator, or if the generator makes different terrain now.
 * **Raise the version when the layout changes, or when `EditedWorld::apply` does something else with the same edit,** as journals are replayed with it. The test `the_layout_stays_the_same` compares the written bytes with a stored checksum, and says what to do when it fails. It doesn't notice a change in `EditedWorld::apply`.
 
 # Older versions
@@ -78,6 +79,13 @@ To add a version:
 2. Raise `format::VERSION`, move the old types to `old`, and write their conversion to the next version.
 3. Copy the tests for version 1 in `files/tests.rs`: opening, stopping halfway, and damaged files.
 
+# New and missing materials
+
+* **Materials that plugins added** since the world was last opened go at the end of its list, so existing numbers keep their meaning. This is saved the same way as a conversion, before play starts, so a journal never holds a number that its save doesn't explain.
+* **Materials whose plugin is gone** get a [placeholder](/decisions/mods.md#placeholder). Nothing is written for that.
+* If the list would grow beyond 8,192, the world is refused.
+* Edits in a journal are only checked if it continues the save. Otherwise an older save couldn't be put back next to a journal with newer materials.
+
 # Restoring a backup
 
 This is done by hand:
@@ -86,7 +94,7 @@ This is done by hand:
 2. Copy the chosen file from `backups` over `world.save`.
 3. Start again. The journal belongs to a newer save, so it is set aside under another name rather than used.
 
-To undo a conversion, for example to go back to an older version of the game, copy both files from the `format-` folder instead.
+To undo a conversion, for example to go back to an older version of the game, copy both files from the `format-` folder instead. A `materials-` folder is restored the same way.
 
 # Running it
 

@@ -19,13 +19,13 @@ use common::*;
 use nice_voxels_multiplayer::{
     link::{LocalEnd, local_link},
     protocol::{
-        ActionMessage, Goodbye, Hello, JoinProgress, MoveMessage, Player, PlayerId, PlayerPose,
-        WorldMessage,
+        ActionMessage, Goodbye, Hello, JoinProgress, MAX_SERVER_MESSAGE, MoveMessage, Player,
+        PlayerId, PlayerPose, WorldMessage,
     },
     server::{self, EditLimits, ServerConfig},
 };
 use nice_voxels_world::{
-    ChunkSource, EditCommand, EditOp, EditShape,
+    ChunkSource, EditCommand, EditOp, EditShape, MAX_ID_BYTES, MAX_MATERIALS, WorldMaterials,
     player::{PlayerInput, PlayerState},
 };
 use serde::{Serialize, de::DeserializeOwned};
@@ -429,6 +429,7 @@ fn nonsense_from_a_server_does_no_harm() {
         player: PlayerId(0),
         seed: 1,
         relief: 30.0,
+        materials: WorldMaterials::new(registry().materials()).ids(),
         start: PlayerPose::default(),
         flying: true,
         chunks: 1,
@@ -473,16 +474,25 @@ fn nonsense_from_a_server_does_no_harm() {
         }
     }
     // Worlds that make no sense, and gaps in the edits, end the session.
-    let bad_start = |relief, chunks| WorldMessage::Start {
+    let materials = WorldMaterials::new(registry().materials()).ids();
+    let no_stone = materials[1..].to_vec();
+    let twice = [&materials[..], &materials[..1]].concat();
+    let bad_id = [&materials[..], &["\u{1b}[2J".into()]].concat();
+    let start_with = |materials, relief, chunks| WorldMessage::Start {
         player: PlayerId(0),
         seed: 1,
         relief,
+        materials,
         start: PlayerPose::default(),
         flying: true,
         chunks,
         next_edit: 1,
     };
+    let bad_start = |relief, chunks| start_with(materials.clone(), relief, chunks);
     for messages in [
+        vec![start_with(no_stone, 30.0, 0)],
+        vec![start_with(twice, 30.0, 0)],
+        vec![start_with(bad_id, 30.0, 0)],
         vec![bad_start(f32::NAN, 0)],
         vec![bad_start(-1.0, 0)],
         vec![bad_start(30.0, u32::MAX)],
@@ -497,6 +507,23 @@ fn nonsense_from_a_server_does_no_harm() {
         }
         run_until("ending", &mut [&mut app], |apps| ended(apps[0]).is_some());
     }
+}
+
+/// A world with as many materials as possible, with the longest ids, can still be joined.
+#[test]
+fn the_longest_list_of_materials_fits() {
+    let start = WorldMessage::Start {
+        player: PlayerId(0),
+        seed: u64::MAX,
+        relief: 30.0,
+        materials: vec!["x".repeat(MAX_ID_BYTES); MAX_MATERIALS],
+        start: PlayerPose::default(),
+        flying: true,
+        chunks: u32::MAX,
+        next_edit: u64::MAX,
+    };
+    let bytes = postcard::to_stdvec(&start).unwrap().len();
+    assert!(bytes + 1024 < MAX_SERVER_MESSAGE, "{bytes}");
 }
 
 /// The client's process disappears without saying anything.

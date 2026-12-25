@@ -10,9 +10,6 @@ pub fn plugin(app: &mut App) {
 }
 
 /// The base materials.
-///
-/// Saved worlds don't have their ids yet. Until they do, these must be the first materials
-/// registered, and keep their order.
 pub fn materials() -> [Material; 8] {
     [
         Material::new("base:stone", "Stone", [122, 122, 128]),

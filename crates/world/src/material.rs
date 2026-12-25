@@ -30,6 +30,16 @@ pub struct Material {
 }
 
 impl Material {
+    /// What stands in for a material whose mod is gone. Players can remove it.
+    fn placeholder(id: &str) -> Self {
+        Self {
+            id: id.into(),
+            name: format!("Missing: {id}"),
+            color: [255, 0, 255],
+            placeable: false,
+        }
+    }
+
     /// A material that players can place.
     pub fn new(id: impl Into<String>, name: impl Into<String>, color: [u8; 3]) -> Self {
         Self {
@@ -125,17 +135,8 @@ impl fmt::Display for RegisterError {
 
 impl std::error::Error for RegisterError {}
 
-/// Why a world's list of materials can't be used.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum MaterialListError {
-    /// It's too long, or has an id that's badly formed or there twice.
-    Impossible,
-    /// This program has no material with this id.
-    Unknown(String),
-}
-
 /// What each number in a world's voxels means. [`AIR`] isn't a material.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct WorldMaterials {
     /// Material `n` is at `n - 1`.
     materials: Vec<Material>,
@@ -148,23 +149,43 @@ impl WorldMaterials {
         Self::numbered(registry.materials.clone())
     }
 
-    /// The materials of a saved world, from its list of ids. Trusts nothing in the list.
-    pub fn from_ids(
-        registry: &MaterialRegistry,
-        ids: &[String],
-    ) -> Result<Self, MaterialListError> {
-        let well_formed = ids.len() <= MAX_MATERIALS && ids.iter().all(|id| is_valid_id(id));
+    /// The materials of a world that exists, from its list of ids. Those that aren't registered get a
+    /// placeholder. `None` if the list is too long, or has an id that's badly formed or there twice.
+    pub fn from_ids(registry: &MaterialRegistry, ids: &[String]) -> Option<Self> {
         let mut seen = FxHashSet::default();
-        if !well_formed || !ids.iter().all(|id| seen.insert(id)) {
-            return Err(MaterialListError::Impossible);
+        if ids.len() > MAX_MATERIALS || !ids.iter().all(|id| is_valid_id(id) && seen.insert(id)) {
+            return None;
         }
         let known: FxHashMap<&str, &Material> =
             registry.materials.iter().map(|m| (&*m.id, m)).collect();
-        let materials = ids.iter().map(|id| match known.get(&**id) {
-            Some(material) => Ok((*material).clone()),
-            None => Err(MaterialListError::Unknown(id.clone())),
-        });
-        Ok(Self::numbered(materials.collect::<Result<_, _>>()?))
+        let material = |id: &String| match known.get(&**id) {
+            Some(material) => (*material).clone(),
+            None => Material::placeholder(id),
+        };
+        Some(Self::numbered(ids.iter().map(material).collect()))
+    }
+
+    /// Adds the registered materials that the world doesn't have yet, after those it has. Returns
+    /// how many, or an error if there's no room for them all.
+    pub fn add_registered(&mut self, registry: &MaterialRegistry) -> Result<usize, RegisterError> {
+        let before = self.materials.len();
+        let new = registry
+            .materials
+            .iter()
+            .filter(|m| self.number(&m.id).is_none());
+        let new: Vec<_> = new.cloned().collect();
+        if let Some(extra) = new.get(MAX_MATERIALS - before) {
+            return Err(RegisterError::TooMany(extra.id.clone()));
+        }
+        self.materials.extend(new);
+        *self = Self::numbered(std::mem::take(&mut self.materials));
+        Ok(self.materials.len() - before)
+    }
+
+    /// The ids of materials that aren't registered in `registry`.
+    pub fn missing<'a>(&'a self, registry: &MaterialRegistry) -> impl Iterator<Item = &'a str> {
+        let ids = self.materials.iter().map(|m| &*m.id);
+        ids.filter(|id| !registry.contains(id))
     }
 
     fn numbered(materials: Vec<Material>) -> Self {
@@ -272,8 +293,6 @@ mod tests {
         assert!(materials.get(3).is_none());
         assert_eq!(materials.ids(), ["a:c", "a:a"]);
 
-        let unknown = MaterialListError::Unknown("a:d".into());
-        assert_eq!(list(&["a:a", "a:d"]).unwrap_err(), unknown);
         let too_many: Vec<_> = (0..=MAX_MATERIALS).map(|i| format!("a:m{i}")).collect();
         let too_many: Vec<_> = too_many.iter().map(|id| &**id).collect();
         for impossible in [
@@ -282,8 +301,37 @@ mod tests {
             &["a:a", ""],
             &too_many,
         ] {
-            assert_eq!(list(impossible).unwrap_err(), MaterialListError::Impossible);
+            assert!(list(impossible).is_none());
         }
+    }
+
+    #[test]
+    fn worlds_outlive_mods() {
+        let ids = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        let registry = register(&["new:x", "a:a", "new:y"]).unwrap();
+        let mut materials = WorldMaterials::from_ids(&registry, &ids(&["a:a", "gone:b"])).unwrap();
+        let placeholder = materials.get(2).unwrap().clone();
+        assert_eq!(placeholder.name, "Missing: gone:b");
+        assert_eq!(
+            materials.placeable().map(|(n, _)| n).collect::<Vec<_>>(),
+            [1]
+        );
+        assert_eq!(materials.missing(&registry).collect::<Vec<_>>(), ["gone:b"]);
+
+        assert_eq!(materials.add_registered(&registry), Ok(2));
+        assert_eq!(materials.ids(), ["a:a", "gone:b", "new:x", "new:y"]);
+        assert_eq!(materials.number("new:y"), Some(4));
+        assert_eq!(materials.get(2), Some(&placeholder));
+        assert_eq!(materials.add_registered(&registry), Ok(0));
+
+        // There's room for one of the two.
+        let full: Vec<_> = (1..MAX_MATERIALS).map(|i| format!("gone:m{i}")).collect();
+        let mut materials = WorldMaterials::from_ids(&registry, &full).unwrap();
+        let error = materials.add_registered(&registry).unwrap_err();
+        assert_eq!(error, RegisterError::TooMany("a:a".into()));
+        assert_eq!(materials.ids(), full);
+        let one = register(&["new:x"]).unwrap();
+        assert_eq!(materials.add_registered(&one), Ok(1));
     }
 
     #[test]

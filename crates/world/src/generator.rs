@@ -56,9 +56,11 @@ impl Generator {
         &self.id
     }
 
-    /// The ids of the materials it uses.
-    pub fn materials(&self) -> &[String] {
-        &self.materials
+    /// Whether a world with these materials has all that it needs.
+    pub fn can_build(&self, materials: &WorldMaterials) -> bool {
+        self.materials
+            .iter()
+            .all(|id| materials.number(id).is_some())
     }
 
     /// The terrain of a world with these materials, which must include the generator's.
