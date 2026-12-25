@@ -11,22 +11,33 @@ use std::{
 
 use bevy::{math::DVec3, prelude::*, state::app::StatesPlugin, time::TimeUpdateStrategy};
 use bytes::Bytes;
+use nice_voxels_modding::{ModdingPlugin, RegisteredMaterials};
 use nice_voxels_multiplayer::{
     client::{
         self, ConnectTo, EditRequest, MovementSystems, PlayerControl, SessionEnded, SimWorld,
     },
     link::{LocalEnd, local_link},
     movement::PredictedPlayer,
-    save::{files, worlds::Worlds},
+    save::{
+        files::{self, Loaded, WorldFiles},
+        worlds::Worlds,
+    },
     server::{self, EditLimits, ServerConfig, ServerThread, ServerWorld},
 };
 use nice_voxels_world::{
-    CHUNK_VOLUME, ChunkSource, EditCommand, EditOp, EditShape, EditedWorld, Terrain, material,
+    CHUNK_VOLUME, ChunkSource, EditCommand, EditOp, EditShape, EditedWorld, Terrain, Voxel,
     player::{PlayerInput, feel},
 };
 
 pub const SEED: u64 = 7;
 pub const RELIEF: f32 = 30.0;
+/// The number of `base:wood`.
+pub const WOOD: Voxel = 5;
+
+/// The mods of these servers and clients.
+pub fn mods(app: &mut App) {
+    app.add_plugins((ModdingPlugin, nice_voxels_base::blocks::plugin));
+}
 
 /// A server any program on this computer can join, on a free port.
 pub fn config() -> ServerConfig {
@@ -35,7 +46,7 @@ pub fn config() -> ServerConfig {
         relief: RELIEF,
         edit_limits: EditLimits::NONE,
         listen: Some(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))),
-        ..default()
+        ..ServerConfig::new(mods)
     }
 }
 
@@ -53,7 +64,7 @@ pub fn address(server: &App) -> String {
 
 pub fn client_app() -> App {
     let mut app = App::new();
-    app.add_plugins((MinimalPlugins, StatesPlugin, client::plugin));
+    app.add_plugins((MinimalPlugins, StatesPlugin, client::plugin, mods));
     app.init_resource::<FlyTo>()
         .add_systems(FixedUpdate, fly_to.before(MovementSystems));
     app.finish();
@@ -180,7 +191,7 @@ impl Random {
         };
         let op = match self.next(5) {
             0 | 1 => EditOp::Remove,
-            _ => EditOp::Place(material::PLACEABLE[self.next(8) as usize]),
+            _ => EditOp::Place(1 + self.next(8) as Voxel),
         };
         EditCommand { shape, op }
     }
@@ -263,7 +274,7 @@ pub fn saved_config(temp: &Path) -> ServerConfig {
 pub fn place(i: i32) -> EditCommand {
     EditCommand {
         shape: EditShape::Voxel(pillar() + IVec3::new(i % 8, i / 64, i / 8 % 8)),
-        op: EditOp::Place(material::WOOD),
+        op: EditOp::Place(WOOD),
     }
 }
 
@@ -275,7 +286,7 @@ pub fn pillar() -> IVec3 {
 #[track_caller]
 pub fn placed(world: &EditedWorld) -> i32 {
     let has = |i: i32| match place(i).shape {
-        EditShape::Voxel(at) => world.voxel(0, at) == material::WOOD,
+        EditShape::Voxel(at) => world.voxel(0, at) == WOOD,
         EditShape::Block(_) => unreachable!(),
     };
     let count = (0..).take_while(|i| has(*i)).count() as i32;
@@ -285,5 +296,13 @@ pub fn placed(world: &EditedWorld) -> i32 {
 
 #[track_caller]
 pub fn load(folder: &Path) -> EditedWorld {
-    files::open(folder).unwrap().1.world
+    open_files(folder).1.world
+}
+
+#[track_caller]
+pub fn open_files(folder: &Path) -> (WorldFiles, Loaded) {
+    let mut app = App::new();
+    app.add_plugins(mods);
+    app.finish();
+    files::open(folder, &app.world().resource::<RegisteredMaterials>().0).unwrap()
 }

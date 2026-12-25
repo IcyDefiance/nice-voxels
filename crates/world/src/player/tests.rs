@@ -3,7 +3,7 @@ use glam::{DVec3, IVec3, Vec2, Vec3};
 use super::{feel::*, *};
 use crate::{
     AIR, ChunkSource, EditCommand, EditOp, EditShape, EditedWorld, Terrain, VoxelPos, WORLD_LIMIT,
-    material::WOOD,
+    material::testing::WOOD,
 };
 
 /// A world described by a function, solid below height 0.

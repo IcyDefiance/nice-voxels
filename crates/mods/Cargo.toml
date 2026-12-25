@@ -1,0 +1,16 @@
+[package]
+name = "nice-voxels-mods"
+description = "The plugins that Nice Voxels is made of."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+nice-voxels-base = { path = "../base" }
+nice-voxels-modding = { path = "../modding" }
+bevy = { version = "0.20.1", default-features = false, features = ["std"] }
+
+[lints.clippy]
+too_many_arguments = "allow"
+type_complexity = "allow"
+nonstandard_macro_braces = "warn"

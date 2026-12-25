@@ -1,0 +1,16 @@
+[package]
+name = "nice-voxels-modding"
+description = "What a Nice Voxels mod depends on: registering materials with a Bevy app."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+nice-voxels-world = { path = "../world" }
+# No rendering: mods run on the server too.
+bevy = { version = "0.20.1", default-features = false, features = ["std"] }
+
+[lints.clippy]
+too_many_arguments = "allow"
+type_complexity = "allow"
+nonstandard_macro_braces = "warn"

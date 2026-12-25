@@ -6,13 +6,11 @@
 
 use bevy::prelude::*;
 use nice_voxels_multiplayer::{
-    client::{self, EditRequest, LocalPlayer, SimWorld},
+    client::{self, EditRequest, LocalPlayer, SimMaterials, SimWorld},
     movement::PredictedPlayer,
     protocol::{Player, PlayerPose},
 };
-use nice_voxels_world::{
-    AIR, ChunkSource, EditCommand, EditOp, EditShape, REACH, Voxel, material, raycast,
-};
+use nice_voxels_world::{AIR, ChunkSource, EditCommand, EditOp, EditShape, REACH, Voxel, raycast};
 
 use crate::{AppSystems, PausableSystems, screens::Screen, theme::widget, voxel_world::VOXEL_SIZE};
 
@@ -45,13 +43,15 @@ pub enum BuildMode {
     Voxel,
 }
 
-/// The material to place, as an index into [`material::PLACEABLE`].
+/// The material to place, as an index into those that players can place.
 #[derive(Resource, Clone, Copy, Debug, Default)]
 pub struct SelectedMaterial(pub usize);
 
 impl SelectedMaterial {
-    pub fn voxel(self) -> Voxel {
-        material::PLACEABLE[self.0]
+    /// Its number and name. `None` if there are no materials to place.
+    pub fn get(self, materials: &SimMaterials) -> Option<(Voxel, &str)> {
+        let (voxel, material) = materials.0.placeable().nth(self.0)?;
+        Some((voxel, &material.name))
     }
 }
 
@@ -63,13 +63,13 @@ pub struct Target(pub Option<Aim>);
 pub struct Aim {
     /// What a removal would clear.
     pub remove: EditShape,
-    /// Where a placement would go: across the face aimed at.
-    pub place: Option<EditShape>,
+    /// The placement a click would make: across the face aimed at.
+    pub place: Option<EditCommand>,
     /// Whether a player stands where the placement would go, so it can't be made.
     pub blocked: bool,
 }
 
-/// The key for each material in [`material::PLACEABLE`].
+/// The keys for the first materials that players can place. There's no way to pick others yet.
 const MATERIAL_KEYS: [KeyCode; 8] = [
     KeyCode::Digit1,
     KeyCode::Digit2,
@@ -90,9 +90,15 @@ fn switch_mode(keys: Res<ButtonInput<KeyCode>>, mut mode: ResMut<BuildMode>) {
     }
 }
 
-fn pick_material(keys: Res<ButtonInput<KeyCode>>, mut selected: ResMut<SelectedMaterial>) {
-    if let Some(i) = MATERIAL_KEYS.iter().position(|&k| keys.just_pressed(k)) {
-        selected.0 = i;
+fn pick_material(
+    keys: Res<ButtonInput<KeyCode>>,
+    materials: Res<SimMaterials>,
+    mut selected: ResMut<SelectedMaterial>,
+) {
+    let pressed = MATERIAL_KEYS.iter().position(|&k| keys.just_pressed(k));
+    let picked = pressed.map(SelectedMaterial);
+    if let Some(picked) = picked.filter(|p| p.get(&materials).is_some()) {
+        *selected = picked;
     }
 }
 
@@ -100,6 +106,7 @@ fn pick_material(keys: Res<ButtonInput<KeyCode>>, mut selected: ResMut<SelectedM
 /// body, so what it hits must also be within reach of the body, which is what the server checks.
 fn find_target(
     world: Res<SimWorld>,
+    materials: Res<SimMaterials>,
     mode: Res<BuildMode>,
     selected: Res<SelectedMaterial>,
     camera: Single<&Transform, With<Camera3d>>,
@@ -123,11 +130,16 @@ fn find_target(
         if !own.state().can_reach(remove) {
             return None;
         }
-        let place = place.filter(|&shape| own.state().can_reach(shape));
-        let blocked = place.is_some_and(|shape| {
-            let op = EditOp::Place(selected.voxel());
-            client::fills_a_player(&EditCommand { shape, op }, &own, *id, players)
-        });
+        let material = selected.get(&materials).map(|(voxel, _)| voxel);
+        let place = place
+            .filter(|&shape| own.state().can_reach(shape))
+            .zip(material)
+            .map(|(shape, voxel)| EditCommand {
+                shape,
+                op: EditOp::Place(voxel),
+            });
+        let blocked =
+            place.is_some_and(|command| client::fills_a_player(&command, &own, *id, players));
         Some(Aim {
             remove,
             place,
@@ -139,7 +151,6 @@ fn find_target(
 fn request_edits(
     buttons: Res<ButtonInput<MouseButton>>,
     target: Res<Target>,
-    selected: Res<SelectedMaterial>,
     mut requests: MessageWriter<EditRequest>,
 ) {
     let Some(aim) = target.0 else {
@@ -153,12 +164,9 @@ fn request_edits(
     }
     if buttons.just_pressed(MouseButton::Right)
         && !aim.blocked
-        && let Some(shape) = aim.place
+        && let Some(place) = aim.place
     {
-        requests.write(EditRequest(EditCommand {
-            shape,
-            op: EditOp::Place(selected.voxel()),
-        }));
+        requests.write(EditRequest(place));
     }
 }
 
@@ -187,7 +195,7 @@ fn draw_target(target: Res<Target>, mut gizmos: Gizmos) {
         } else {
             Color::srgba(1.0, 0.9, 0.3, 0.5)
         };
-        outline(&mut gizmos, place, color, -0.04);
+        outline(&mut gizmos, place.shape, color, -0.04);
     }
 }
 
@@ -221,6 +229,7 @@ fn spawn_hud() -> impl Scene {
 fn update_label(
     mode: Res<BuildMode>,
     selected: Res<SelectedMaterial>,
+    materials: Res<SimMaterials>,
     player: Res<PredictedPlayer>,
     mut label: Single<&mut Text, With<BuildLabel>>,
 ) {
@@ -235,7 +244,7 @@ fn update_label(
     };
     let text = format!(
         "{mode} (Tab)  ·  {} ({})  ·  Left click removes, right click places{fly}",
-        material::name(selected.voxel()),
+        selected.get(&materials).map_or("Nothing", |(_, name)| name),
         selected.0 + 1,
     );
     if label.0 != text {
@@ -292,6 +301,8 @@ mod tests {
         let settings = *app.world().resource::<WorldSettings>();
         let ground = Terrain::new(settings.seed, settings.relief).height(10, 10);
         let world = app.world().resource::<SimWorld>().0.clone();
+        let materials = app.world().resource::<SimMaterials>().0.clone();
+        let id = |at| &*materials.get(world.voxel(0, at)).unwrap().id;
         // 2 m above the ground, looking straight down.
         let eye = Vec3::new(10.5, ground as f32 + 8.5, 10.5) * VOXEL_SIZE;
         app.world_mut().spawn((
@@ -302,7 +313,7 @@ mod tests {
         let Some(aim) = app.world().resource::<Target>().0 else {
             panic!("the ground should be within reach");
         };
-        let (min, max) = aim.place.unwrap().bounds();
+        let (min, max) = aim.place.unwrap().shape.bounds();
         assert!(
             min.y <= ground && ground < max.y,
             "the block goes on the ground"
@@ -313,11 +324,8 @@ mod tests {
         tap(&mut app, MouseButton::Right);
         // The block fills only the air in its cell, above the grass.
         let top = IVec3::new(10, max.y - 1, 10);
-        assert_eq!(world.voxel(0, top), material::WOOD);
-        assert_eq!(
-            world.voxel(0, IVec3::new(10, ground - 1, 10)),
-            material::GRASS
-        );
+        assert_eq!(id(top), "base:wood");
+        assert_eq!(id(IVec3::new(10, ground - 1, 10)), "base:grass");
 
         // Switch to 0.25 m voxels and remove the top voxel of the block.
         tap(&mut app, KeyCode::Tab);

@@ -12,7 +12,7 @@
 use bevy::math::{DVec3, Vec3};
 use crc::{CRC_32_ISO_HDLC, Crc, Table};
 use nice_voxels_world::{
-    ChunkDiff, ChunkDiffs, ChunkPos, EditCommand, TERRAIN_FINGERPRINT, WORLD_LIMIT,
+    ChunkDiff, ChunkDiffs, ChunkPos, EditCommand, TERRAIN_FINGERPRINT, WORLD_LIMIT, WorldMaterials,
     player::feel::EYE_HEIGHT,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -288,7 +288,12 @@ fn complete_batch(bytes: &[u8]) -> Option<&[u8]> {
 
 /// Reads a journal. Each batch reaches the disk before the next is written, so only the last can
 /// be incomplete, after a crash. Anything wrong before a good batch is damage.
-pub fn read_journal(bytes: &[u8]) -> Result<JournalContents, SaveError> {
+///
+/// Edits may hold any of the world's materials, not only those that players can place now.
+pub fn read_journal(
+    bytes: &[u8],
+    materials: &WorldMaterials,
+) -> Result<JournalContents, SaveError> {
     check_start(bytes, JOURNAL_MARKER)?;
     let number = u64_at(bytes, START).ok_or_else(|| damaged("the journal is cut short"))?;
     if u32_at(bytes, START + 8) != Some(CRC.checksum(&number.to_le_bytes())) {
@@ -302,7 +307,11 @@ pub fn read_journal(bytes: &[u8]) -> Result<JournalContents, SaveError> {
     };
     while let Some(contents) = complete_batch(&bytes[journal.complete..]) {
         let batch: Batch = from_bytes(contents)?;
-        if batch.edits.iter().any(|edit| edit.validate().is_err()) {
+        if batch
+            .edits
+            .iter()
+            .any(|edit| edit.validate(materials).is_err())
+        {
             return Err(damaged("the journal has an impossible edit"));
         }
         check_owner(batch.owner)?;
@@ -320,9 +329,22 @@ pub fn read_journal(bytes: &[u8]) -> Result<JournalContents, SaveError> {
 #[cfg(test)]
 pub(super) mod tests {
     use bevy::math::IVec3;
-    use nice_voxels_world::{EditOp, EditShape, Terrain, material, replay};
+    use nice_voxels_world::{EditOp, EditShape, MaterialRegistry, Terrain, Voxel, replay};
 
     use super::*;
+
+    /// The base blocks, which these tests place.
+    pub fn registry() -> MaterialRegistry {
+        let mut registry = MaterialRegistry::default();
+        for material in nice_voxels_base::blocks::materials() {
+            registry.register(material).unwrap();
+        }
+        registry
+    }
+
+    fn materials() -> WorldMaterials {
+        WorldMaterials::new(&registry())
+    }
 
     pub fn pose(x: f32) -> SavedPose {
         SavedPose {
@@ -335,7 +357,7 @@ pub(super) mod tests {
     pub fn edit(i: i32) -> EditCommand {
         EditCommand {
             shape: EditShape::Voxel(IVec3::new(i * 7, 200, i % 5)),
-            op: EditOp::Place(material::PLACEABLE[i as usize % 8]),
+            op: EditOp::Place(1 + (i % 8) as Voxel),
         }
     }
 
@@ -349,7 +371,7 @@ pub(super) mod tests {
     pub fn save() -> Save {
         let mut chunks = ChunkDiffs::default();
         let edits: Vec<_> = (0..40).map(edit).collect();
-        replay(&Terrain::new(3, 30.0), &mut chunks, &edits, 1).unwrap();
+        replay(&Terrain::new(3, 30.0), &mut chunks, &edits, &materials(), 1).unwrap();
         assert!(chunks.len() > 2);
         Save {
             header: Header {
@@ -469,11 +491,11 @@ pub(super) mod tests {
                 if left[..next] == bytes[..next] {
                     continue;
                 }
-                let read = read_journal(&left).unwrap();
+                let read = read_journal(&left, &materials()).unwrap();
                 assert_eq!(read.edits.len(), counts[whole], "cut at {cut}");
                 assert_eq!(read.complete, ends[whole]);
             }
-            let read = read_journal(&bytes[..cut]).unwrap();
+            let read = read_journal(&bytes[..cut], &materials()).unwrap();
             assert_eq!(
                 read.edits,
                 (0..counts[whole])
@@ -481,8 +503,11 @@ pub(super) mod tests {
                     .collect::<Vec<_>>()
             );
         }
-        assert_eq!(read_journal(&bytes).unwrap().owner, Some(pose(10.0)));
-        assert!((0..ends[0]).all(|cut| read_journal(&bytes[..cut]).is_err()));
+        assert_eq!(
+            read_journal(&bytes, &materials()).unwrap().owner,
+            Some(pose(10.0))
+        );
+        assert!((0..ends[0]).all(|cut| read_journal(&bytes[..cut], &materials()).is_err()));
     }
 
     #[test]
@@ -491,13 +516,16 @@ pub(super) mod tests {
         for i in 0..ends[2] {
             let mut changed = bytes.clone();
             changed[i] ^= 0x10;
-            assert!(read_journal(&changed).is_err(), "byte {i}");
+            assert!(read_journal(&changed, &materials()).is_err(), "byte {i}");
         }
         // The last batch can't be told from one that wasn't finished.
         for i in ends[2]..bytes.len() {
             let mut changed = bytes.clone();
             changed[i] ^= 0x10;
-            assert_eq!(read_journal(&changed).unwrap().edits.len(), 10);
+            assert_eq!(
+                read_journal(&changed, &materials()).unwrap().edits.len(),
+                10
+            );
         }
     }
 
@@ -512,6 +540,27 @@ pub(super) mod tests {
             owner: None,
         };
         let bytes = [start_journal(1), write_batch(&batch)].concat();
-        assert!(matches!(read_journal(&bytes), Err(SaveError::Damaged(_))));
+        assert!(matches!(
+            read_journal(&bytes, &materials()),
+            Err(SaveError::Damaged(_))
+        ));
+    }
+
+    /// Someone may have placed them when that was still allowed.
+    #[test]
+    fn journals_keep_materials_that_players_can_no_longer_place() {
+        let mut registry = MaterialRegistry::default();
+        for mut material in nice_voxels_base::blocks::materials() {
+            material.placeable = false;
+            registry.register(material).unwrap();
+        }
+        let bytes = [start_journal(1), write_batch(&batch(0..8))].concat();
+        let read = read_journal(&bytes, &WorldMaterials::new(&registry)).unwrap();
+        assert_eq!(read.edits.len(), 8);
+        let unknown = WorldMaterials::new(&MaterialRegistry::default());
+        assert!(matches!(
+            read_journal(&bytes, &unknown),
+            Err(SaveError::Damaged(_))
+        ));
     }
 }

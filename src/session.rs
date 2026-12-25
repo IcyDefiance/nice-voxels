@@ -80,8 +80,14 @@ impl SavedWorlds {
 }
 
 /// How the servers for playing alone and hosting are set up.
-#[derive(Resource, Default)]
+#[derive(Resource)]
 pub struct NewWorld(pub ServerConfig);
+
+impl Default for NewWorld {
+    fn default() -> Self {
+        Self(ServerConfig::new(nice_voxels_mods::plugin))
+    }
+}
 
 /// What the loading screen says is happening.
 #[derive(Resource, Default)]
@@ -268,7 +274,7 @@ pub fn test_app_with(extra: impl Plugin) -> App {
             Update,
             (AppSystems::RecordInput, AppSystems::Simulate).chain(),
         )
-        .add_plugins((plugin, extra));
+        .add_plugins((nice_voxels_mods::plugin, plugin, extra));
     app.finish();
     app.cleanup();
     app.update();
@@ -287,7 +293,11 @@ pub fn update_until(app: &mut App, mut done: impl FnMut(&mut App) -> bool) {
 
 #[cfg(test)]
 mod tests {
-    use nice_voxels_multiplayer::client::{PlayerControl, SimWorld, WorldSettings};
+    use nice_voxels_modding::RegisteredMaterials;
+    use nice_voxels_multiplayer::{
+        client::{PlayerControl, SimWorld, WorldSettings},
+        save::files,
+    };
     use nice_voxels_world::player::PlayerInput;
 
     use super::*;
@@ -372,11 +382,12 @@ mod tests {
         let choice = WorldChoice::Folder(folder.clone());
         play(app.world_mut(), Play::Alone(choice));
         update_until(&mut app, playing);
-        assert!(nice_voxels_multiplayer::save::files::open(&folder).is_err());
+        let registry = app.world().resource::<RegisteredMaterials>().0.clone();
+        assert!(files::open(&folder, &registry).is_err());
         app.world_mut().write_message(AppExit::Success);
         app.update();
         // Only once the server let go of it.
-        nice_voxels_multiplayer::save::files::open(&folder).unwrap();
+        files::open(&folder, &registry).unwrap();
     }
 
     #[test]

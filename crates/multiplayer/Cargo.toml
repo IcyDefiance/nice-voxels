@@ -6,6 +6,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+nice-voxels-modding = { path = "../modding" }
 nice-voxels-world = { path = "../world" }
 # No rendering: the server runs without graphics.
 bevy = { version = "0.20.1", default-features = false, features = ["std", "bevy_state", "bevy_log", "serialize", "multi_threaded"] }
@@ -29,6 +30,7 @@ signal-hook = "0.4"
 nix = { version = "0.31", default-features = false, features = ["signal"] }
 
 [dev-dependencies]
+nice-voxels-base = { path = "../base" }
 tempfile = "3"
 
 [lints.clippy]

@@ -13,6 +13,7 @@ use crate::chunk::{CHUNK_SIZE, index};
 use crate::diff::{ChunkDiff, DiffError};
 use crate::edit::EditCommand;
 use crate::edited::{for_each_voxel, in_parallel};
+use crate::material::WorldMaterials;
 use crate::source::ChunkSource;
 use crate::world::{ChunkPos, split};
 
@@ -27,6 +28,7 @@ pub fn replay(
     base: &dyn ChunkSource,
     diffs: &mut ChunkDiffs,
     commands: &[EditCommand],
+    materials: &WorldMaterials,
     threads: usize,
 ) -> Result<(), DiffError> {
     let mut by_chunk: FxHashMap<ChunkPos, Vec<&EditCommand>> = FxHashMap::default();
@@ -41,7 +43,7 @@ pub fn replay(
     let results = in_parallel(&by_chunk, threads, |(pos, commands)| {
         let generated = base.chunk(0, *pos);
         let mut chunk = match diffs.get(pos) {
-            Some(diff) => diff.apply_to(&generated)?.0,
+            Some(diff) => diff.apply_to(&generated, materials)?.0,
             None => generated.clone(),
         };
         let origin = pos * CHUNK_SIZE as i32;
@@ -73,7 +75,7 @@ mod tests {
     use crate::EditedWorld;
     use crate::edit::EditShape;
     use crate::edited::tests::{Flat, place, random_commands, remove};
-    use crate::material::{STONE, WOOD};
+    use crate::material::testing::{STONE, WOOD, materials};
 
     fn diffs_of(world: &EditedWorld) -> ChunkDiffs {
         let chunks = world.edited_full_detail().into_iter();
@@ -93,7 +95,7 @@ mod tests {
             part.iter().for_each(|c| {
                 world.apply(c);
             });
-            replay(&Flat(0), &mut diffs, part, 4).unwrap();
+            replay(&Flat(0), &mut diffs, part, &materials(), 4).unwrap();
             assert_eq!(diffs, diffs_of(&world));
         }
         assert!(diffs.len() > 1);
@@ -105,12 +107,12 @@ mod tests {
         let cell = EditShape::Block(IVec3::splat(15));
         let base = Flat(62);
         let mut diffs = ChunkDiffs::default();
-        replay(&base, &mut diffs, &[place(cell, WOOD)], 1).unwrap();
+        replay(&base, &mut diffs, &[place(cell, WOOD)], &materials(), 1).unwrap();
         assert_eq!(diffs.len(), 4);
-        replay(&base, &mut diffs, &[remove(cell)], 1).unwrap();
+        replay(&base, &mut diffs, &[remove(cell)], &materials(), 1).unwrap();
         // The ground is dug out now.
         assert_eq!(diffs.len(), 4);
-        let before = EditedWorld::from_diffs(Flat(62), diffs.clone()).unwrap();
+        let before = EditedWorld::from_diffs(Flat(62), diffs.clone(), &materials()).unwrap();
         assert!(before.voxel(0, IVec3::new(60, 61, 60)) != STONE);
         // Fill the ground, then clear what ended up above it.
         let fill = (60..62)
@@ -128,7 +130,7 @@ mod tests {
                 })
             })
             .collect();
-        replay(&base, &mut diffs, &commands, 1).unwrap();
+        replay(&base, &mut diffs, &commands, &materials(), 1).unwrap();
         assert!(diffs.is_empty());
     }
 }

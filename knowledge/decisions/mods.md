@@ -6,12 +6,12 @@ status: draft
 tags: [modding, materials, terrain, saving, multiplayer]
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-25T01:26:25Z"
+  at: "2026-12-25T01:48:31Z"
 ---
 
 # Status
 
-Only the first pull request under [the order of the work](#order-of-the-work), moving the server program, is done. Decided by the maintainer on 2026-12-24:
+The first two pull requests under [the order of the work](#order-of-the-work) are done: the server program has its own crate, and plugins register materials. The rest isn't built. Until the third and fourth are, the base blocks must be registered first and keep their order, as the terrain and saves hold their numbers. Decided by the maintainer on 2026-12-24:
 
 * Mods are Bevy plugins compiled into the game, so there is no runtime loading or sandbox.
 * A world whose mod was removed still loads, shows a placeholder and keeps the data. Players can remove placeholders, and what is removed is gone even if the mod returns.
@@ -63,9 +63,9 @@ An id in the world's list that no plugin registered is a placeholder. It is soli
 | Crate | Contents |
 | --- | --- |
 | `crates/world` | Voxels, plus the registry and a world's material list. No Bevy, and no built-in materials or terrain. |
-| `crates/modding` (new) | The two `register` functions and the freezing: what a mod depends on. |
-| `crates/base` (new) | Two plugins: base blocks (today's eight materials) and base terrain (today's hills). |
-| `crates/mods` (new) | What the game is made of: its name, version, list of plugins and default generator. Adding a mod means adding a line here. |
+| `crates/modding` (done, for materials) | The two `register` functions and the freezing: what a mod depends on. |
+| `crates/base` (done, for blocks) | Two plugins: base blocks (today's eight materials) and base terrain (today's hills). |
+| `crates/mods` (done, for the plugins) | What the game is made of: its name, version, list of plugins and default generator. Adding a mod means adding a line here. |
 | `crates/server` (done) | The server program, moved out of `crates/multiplayer`. |
 
 The server program moved because it needs every mod, and a mod with machines will need `crates/multiplayer`. Cargo doesn't allow that circle. The world crate's own tests get a small bumpy generator to replace the hills.

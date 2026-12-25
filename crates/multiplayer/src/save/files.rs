@@ -5,12 +5,15 @@ use std::{
     fs::{self, File, OpenOptions, TryLockError},
     io::{Seek, SeekFrom, Write},
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 
 use bevy::log::warn;
 use jiff::{SignedDuration, Timestamp};
-use nice_voxels_world::{EditCommand, EditedWorld, Terrain, all_threads, replay};
+use nice_voxels_world::{
+    EditCommand, EditedWorld, MaterialRegistry, Terrain, WorldMaterials, all_threads, replay,
+};
 
 use super::{
     SaveError, backups,
@@ -30,6 +33,7 @@ pub struct WorldFiles {
     /// Keeps other programs out for as long as it exists.
     _lock: File,
     terrain: Terrain,
+    materials: Arc<WorldMaterials>,
     /// The world as last merged, with the owner's latest position.
     save: Save,
     /// Edits in the journal that aren't in `save` yet.
@@ -44,6 +48,8 @@ pub struct WorldFiles {
 /// A world read from its files.
 pub struct Loaded {
     pub world: EditedWorld,
+    /// What the numbers in `world` mean.
+    pub materials: Arc<WorldMaterials>,
     pub seed: u64,
     pub relief: f32,
     pub owner: Option<SavedPose>,
@@ -108,10 +114,10 @@ pub(super) fn replace(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     write().map_err(SaveError::io("Writing", path))
 }
 
-/// Opens a world to play in. Uses all of the computer's threads.
+/// Opens a world to play in, for a program with these materials. Uses all of the computer's threads.
 ///
 /// Changes nothing on the disk if it fails.
-pub fn open(folder: &Path) -> Result<(WorldFiles, Loaded), SaveError> {
+pub fn open(folder: &Path, registry: &MaterialRegistry) -> Result<(WorldFiles, Loaded), SaveError> {
     let path = folder.join(SAVE);
     // First, so that a mistyped folder doesn't get a lock file.
     if !path.exists() {
@@ -121,7 +127,8 @@ pub fn open(folder: &Path) -> Result<(WorldFiles, Loaded), SaveError> {
     let lock = lock(folder)?;
     let bytes = fs::read(&path).map_err(SaveError::io("Reading", &path))?;
     let mut save = format::read_save(&bytes)?;
-    let journal = read_journal(folder)?;
+    let materials = Arc::new(WorldMaterials::new(registry));
+    let journal = read_journal(folder, &materials)?;
 
     let number = save.header.number;
     let continues = |found: &FoundJournal| found.contents.number == number;
@@ -132,15 +139,17 @@ pub fn open(folder: &Path) -> Result<(WorldFiles, Loaded), SaveError> {
     let (seed, relief) = (save.header.seed, save.header.relief);
     let terrain = Terrain::new(seed, relief);
     let damaged = |error| SaveError::Damaged(format!("{error}"));
-    replay(&terrain, &mut save.chunks, edits, all_threads()).map_err(damaged)?;
-    let world = EditedWorld::from_diffs(Terrain::new(seed, relief), save.chunks.clone())
-        .map_err(damaged)?;
+    replay(&terrain, &mut save.chunks, edits, &materials, all_threads()).map_err(damaged)?;
+    let world =
+        EditedWorld::from_diffs(Terrain::new(seed, relief), save.chunks.clone(), &materials)
+            .map_err(damaged)?;
 
     // Everything is fine, so files may change from here on.
     let mut files = WorldFiles {
         folder: folder.into(),
         _lock: lock,
         terrain,
+        materials: materials.clone(),
         save,
         journaled: Vec::new(),
         unmerged: false,
@@ -169,6 +178,7 @@ pub fn open(folder: &Path) -> Result<(WorldFiles, Loaded), SaveError> {
     }
     let loaded = Loaded {
         world,
+        materials,
         seed,
         relief,
         owner: files.save.owner,
@@ -184,7 +194,10 @@ struct FoundJournal {
     size: usize,
 }
 
-fn read_journal(folder: &Path) -> Result<Option<FoundJournal>, SaveError> {
+fn read_journal(
+    folder: &Path,
+    materials: &WorldMaterials,
+) -> Result<Option<FoundJournal>, SaveError> {
     let path = folder.join(JOURNAL);
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
@@ -192,7 +205,7 @@ fn read_journal(folder: &Path) -> Result<Option<FoundJournal>, SaveError> {
         Err(e) => return Err(SaveError::io("Reading", &path)(e)),
     };
     Ok(Some(FoundJournal {
-        contents: format::read_journal(&bytes)?,
+        contents: format::read_journal(&bytes, materials)?,
         size: bytes.len(),
         path,
     }))
@@ -283,6 +296,7 @@ impl WorldFiles {
             &self.terrain,
             &mut self.save.chunks,
             &self.journaled,
+            &self.materials,
             threads,
         )
         .map_err(|e| SaveError::Damaged(e.to_string()))?;

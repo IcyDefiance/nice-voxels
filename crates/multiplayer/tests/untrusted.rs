@@ -25,7 +25,7 @@ use nice_voxels_multiplayer::{
     server::{self, EditLimits, ServerConfig},
 };
 use nice_voxels_world::{
-    ChunkSource, EditCommand, EditOp, EditShape, material,
+    ChunkSource, EditCommand, EditOp, EditShape,
     player::{PlayerInput, PlayerState},
 };
 use serde::{Serialize, de::DeserializeOwned};
@@ -79,7 +79,7 @@ fn moving(ticks: usize, velocity: Vec3) -> ActionMessage {
 fn place(at: IVec3) -> EditCommand {
     EditCommand {
         shape: EditShape::Voxel(at),
-        op: EditOp::Place(material::WOOD),
+        op: EditOp::Place(WOOD),
     }
 }
 
@@ -249,9 +249,9 @@ fn a_refused_edit_is_taken_back() {
     edit(&mut app, place(at));
     app.update();
     let world = client_world(&app);
-    assert_eq!(world.voxel(0, at), material::WOOD);
+    assert_eq!(world.voxel(0, at), WOOD);
     run_until("taking back", &mut [&mut server, &mut app], |_| {
-        world.voxel(0, at) != material::WOOD
+        world.voxel(0, at) != WOOD
     });
     assert_eq!(server_world(&server).edited_count(), 0);
 }
@@ -381,7 +381,7 @@ fn an_unknown_channel_over_the_network_only_disconnects_the_sender() {
     let at = IVec3::new(0, terrain().height(0, 0) + 10, 0);
     edit(&mut good, place(at));
     run_until("editing", &mut [&mut server, &mut good], |apps| {
-        server_world(apps[0]).voxel(0, at) == material::WOOD
+        server_world(apps[0]).voxel(0, at) == WOOD
     });
 }
 

@@ -5,9 +5,18 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace]
-members = ["crates/multiplayer", "crates/server", "crates/world"]
+members = [
+    "crates/base",
+    "crates/modding",
+    "crates/mods",
+    "crates/multiplayer",
+    "crates/server",
+    "crates/world",
+]
 
 [dependencies]
+nice-voxels-modding = { path = "crates/modding" }
+nice-voxels-mods = { path = "crates/mods" }
 nice-voxels-multiplayer = { path = "crates/multiplayer" }
 nice-voxels-world = { path = "crates/world" }
 # Only for the types its quads come in; the world crate does the meshing.

@@ -10,7 +10,7 @@ use glam::{DVec3, IVec3};
 use serde::{Deserialize, Serialize};
 
 use crate::chunk::{AIR, CHUNK_SIZE, Voxel};
-use crate::material::PLACEABLE;
+use crate::material::WorldMaterials;
 use crate::world::{BLOCK, ChunkPos, VoxelPos};
 
 /// How far a player can reach, in voxels from their eye: 4.5 m.
@@ -97,15 +97,27 @@ pub struct EditCommand {
 }
 
 impl EditCommand {
-    /// Checks the parts of a command that don't depend on who sent it. Whether the player can
-    /// reach the shape is for the caller to check.
-    pub fn validate(&self) -> Result<(), EditError> {
+    /// Checks what must hold for any edit in a world with these materials, including those already
+    /// made. For what a player asks for, use [`validate_request`](Self::validate_request).
+    pub fn validate(&self, materials: &WorldMaterials) -> Result<(), EditError> {
         if !self.shape.in_limits() {
             return Err(EditError::OutsideWorld);
         }
         match self.op {
             EditOp::Place(AIR) => Err(EditError::PlaceAir),
-            EditOp::Place(v) if !PLACEABLE.contains(&v) => Err(EditError::UnknownMaterial(v)),
+            EditOp::Place(v) if materials.get(v).is_none() => Err(EditError::UnknownMaterial(v)),
+            _ => Ok(()),
+        }
+    }
+
+    /// [`validate`](Self::validate), and that players can place the material. Whether the player can
+    /// reach the shape is for the caller to check.
+    pub fn validate_request(&self, materials: &WorldMaterials) -> Result<(), EditError> {
+        self.validate(materials)?;
+        match self.op {
+            EditOp::Place(v) if !materials.get(v).is_some_and(|m| m.placeable) => {
+                Err(EditError::NotPlaceable(v))
+            }
             _ => Ok(()),
         }
     }
@@ -118,8 +130,10 @@ pub enum EditError {
     OutsideWorld,
     /// Placing air; use [`EditOp::Remove`].
     PlaceAir,
-    /// A material that can't be placed.
+    /// A material the world doesn't have.
     UnknownMaterial(Voxel),
+    /// A material that players can't place.
+    NotPlaceable(Voxel),
 }
 
 impl fmt::Display for EditError {
@@ -127,7 +141,8 @@ impl fmt::Display for EditError {
         match self {
             EditError::OutsideWorld => write!(f, "outside the world"),
             EditError::PlaceAir => write!(f, "can't place air"),
-            EditError::UnknownMaterial(v) => write!(f, "material {v} can't be placed"),
+            EditError::UnknownMaterial(v) => write!(f, "unknown material {v}"),
+            EditError::NotPlaceable(v) => write!(f, "players can't place material {v}"),
         }
     }
 }
@@ -137,7 +152,7 @@ impl std::error::Error for EditError {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::material::{STONE, WOOD};
+    use crate::material::testing::{COUNT, STONE, WOOD, materials};
 
     #[test]
     fn place_fills_only_air() {
@@ -175,7 +190,7 @@ mod tests {
     fn far_edits_are_refused() {
         let check = |shape| {
             let op = EditOp::Remove;
-            EditCommand { shape, op }.validate()
+            EditCommand { shape, op }.validate(&materials())
         };
         for far in [IVec3::MAX, IVec3::MIN, IVec3::Y * WORLD_LIMIT] {
             assert_eq!(check(EditShape::Voxel(far)), Err(EditError::OutsideWorld));
@@ -186,14 +201,27 @@ mod tests {
 
     #[test]
     fn validation() {
+        let materials = materials();
         let at = EditShape::Voxel(IVec3::ZERO);
         let cmd = |op| EditCommand { shape: at, op };
-        assert_eq!(cmd(EditOp::Place(STONE)).validate(), Ok(()));
-        assert_eq!(cmd(EditOp::Remove).validate(), Ok(()));
-        assert_eq!(cmd(EditOp::Place(AIR)).validate(), Err(EditError::PlaceAir));
+        assert_eq!(cmd(EditOp::Place(STONE)).validate(&materials), Ok(()));
+        assert_eq!(cmd(EditOp::Remove).validate(&materials), Ok(()));
         assert_eq!(
-            cmd(EditOp::Place(999)).validate(),
+            cmd(EditOp::Place(AIR)).validate(&materials),
+            Err(EditError::PlaceAir)
+        );
+        assert_eq!(
+            cmd(EditOp::Place(999)).validate(&materials),
             Err(EditError::UnknownMaterial(999))
         );
+        let locked = cmd(EditOp::Place(COUNT));
+        assert_eq!(locked.validate(&materials), Ok(()));
+        assert_eq!(
+            locked.validate_request(&materials),
+            Err(EditError::NotPlaceable(COUNT))
+        );
+        for op in [EditOp::Place(STONE), EditOp::Remove] {
+            assert_eq!(cmd(op).validate_request(&materials), Ok(()));
+        }
     }
 }

@@ -5,7 +5,7 @@
 //!
 //! An [`EditedWorld`] is terrain generated from a seed, plus the chunks players have edited.
 //! Players change it only with [`EditCommand`]s. Saving or sending a world takes only what
-//! differs from the generated terrain.
+//! differs from the generated terrain. Voxels are numbers; [`WorldMaterials`] says what they mean.
 //!
 //! This crate has no Bevy dependency so it builds and benchmarks quickly; see
 //! `benches/world.rs` and `examples/report.rs`.
@@ -16,7 +16,7 @@ mod edit;
 mod edited;
 mod lod;
 mod lod_tree;
-pub mod material;
+mod material;
 mod mesh;
 mod packed;
 pub mod player;
@@ -34,6 +34,9 @@ pub use edited::{
 };
 pub use lod::downsample;
 pub use lod_tree::{Change, LodSettings, LodTree, Node};
+pub use material::{
+    MAX_ID_BYTES, MAX_MATERIALS, Material, MaterialRegistry, RegisterError, WorldMaterials,
+};
 pub use mesh::{ChunkMesher, Quad};
 pub use raycast::{Hit, raycast};
 pub use replay::{ChunkDiffs, replay};

@@ -1,15 +1,22 @@
 use bevy::math::IVec3;
-use nice_voxels_world::{CHUNK_VOLUME, ChunkSource, EditOp, EditShape, material};
+use nice_voxels_world::{CHUNK_VOLUME, ChunkSource, EditOp, EditShape, Voxel};
 use tempfile::TempDir;
 
 use super::*;
 use crate::save::{
-    format::tests::{batch, pose},
+    format::tests::{batch, pose, registry},
     worlds::Worlds,
 };
 
 const SEED: u64 = 7;
 const RELIEF: f32 = 30.0;
+/// The number of `base:wood`.
+const WOOD: Voxel = 5;
+
+/// [`super::open`] with the base blocks.
+fn open(folder: &Path) -> Result<(WorldFiles, Loaded), SaveError> {
+    super::open(folder, &registry())
+}
 
 /// A new world in a temporary folder.
 fn create() -> (TempDir, PathBuf) {
@@ -41,7 +48,7 @@ fn edits(seed: u64, count: usize, spread: i32) -> Vec<EditCommand> {
             },
             op: match next(3) {
                 0 => EditOp::Remove,
-                _ => EditOp::Place(material::PLACEABLE[next(8) as usize]),
+                _ => EditOp::Place(1 + next(8) as Voxel),
             },
         }
     };
@@ -119,7 +126,7 @@ fn undone_edits_leave_nothing() {
     let (_temp, folder) = create();
     let at = EditShape::Block(IVec3::new(15, 200, 15));
     let [place, remove] =
-        [EditOp::Place(material::WOOD), EditOp::Remove].map(|op| EditCommand { shape: at, op });
+        [EditOp::Place(WOOD), EditOp::Remove].map(|op| EditCommand { shape: at, op });
     let (mut files, _) = open(&folder).unwrap();
     write(&mut files, &[place]);
     files.merge(time(1)).unwrap();

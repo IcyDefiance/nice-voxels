@@ -6,7 +6,7 @@ tags: [multiplayer, networking, architecture, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/multiplayer
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-25T01:26:25Z"
+  at: "2026-12-25T01:48:31Z"
 ---
 
 # Overview
@@ -50,7 +50,7 @@ Raise `PROTOCOL_VERSION` when messages change. `Hello` and `Goodbye` have to kee
 # Edits
 
 * The client applies its own edit at once, records what it overwrote, and sends it with a number, in order with the player's moves.
-* The server checks that the player joined, isn't too fast (20 a second, bursts of 40), that the edit is valid, that it's within reach of where the server has the player, and that it doesn't fill a walking player. It applies the edit and sends it to everyone, or tells the sender it was refused.
+* The server checks that the player joined, isn't too fast (20 a second, bursts of 40), that the edit is valid and its material one that players can place, that it's within reach of where the server has the player, and that it doesn't fill a walking player. It applies the edit and sends it to everyone, or tells the sender it was refused.
 * If someone else's edit overlaps edits still waiting for an answer, the client takes those back, applies the server's edit, and applies its own again. So everyone ends up with the edits in the server's order.
 * The server numbers the edits. If a client misses one, it disconnects rather than carry on with a different world.
 

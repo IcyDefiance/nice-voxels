@@ -11,7 +11,6 @@ use fastnoise_lite::{FastNoiseLite, NoiseType};
 use rustc_hash::FxHashMap;
 
 use crate::chunk::{AIR, CHUNK_AREA, CHUNK_SIZE, CHUNK_VOLUME, Chunk, Voxel, index};
-use crate::material::*;
 use crate::source::{ChunkSource, FaceMask};
 use crate::world::{ChunkPos, VoxelPos};
 
@@ -20,6 +19,12 @@ use crate::world::{ChunkPos, VoxelPos};
 ///
 /// A test checks it. If it changes, worlds made with older versions change too.
 pub const TERRAIN_FINGERPRINT: u64 = 0xEC20_E079_0B93_EBFB;
+
+// The numbers of the base materials in every world, until generators look up materials by id.
+const STONE: Voxel = 1;
+const DIRT: Voxel = 2;
+const GRASS: Voxel = 3;
+const SNOW: Voxel = 4;
 
 /// Depth of dirt over stone, in voxels.
 const DIRT_DEPTH: i32 = 12;

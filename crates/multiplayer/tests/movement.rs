@@ -15,7 +15,7 @@ use nice_voxels_multiplayer::{
     server::{self, EditLimits, ServerConfig},
 };
 use nice_voxels_world::{
-    ChunkSource, EditCommand, EditOp, EditShape, material,
+    ChunkSource, EditCommand, EditOp, EditShape,
     player::{PlayerInput, PlayerState, VOXEL_METRES, WalkInput, feel},
 };
 
@@ -84,7 +84,7 @@ fn walk(app: &mut App, input: WalkInput) {
 fn block(cell: IVec3) -> EditCommand {
     EditCommand {
         shape: EditShape::Block(cell),
-        op: EditOp::Place(material::WOOD),
+        op: EditOp::Place(WOOD),
     }
 }
 
@@ -370,11 +370,11 @@ fn nobody_builds_into_players() {
             &mut a,
             EditCommand {
                 shape: EditShape::Voxel(at),
-                op: EditOp::Place(material::WOOD),
+                op: EditOp::Place(WOOD),
             },
         );
         run(&mut a, &mut b, 10);
-        assert_eq!(world.voxel(0, at) == material::WOOD, placed, "{at}");
+        assert_eq!(world.voxel(0, at) == WOOD, placed, "{at}");
     }
     assert_eq!(player(&a).corrections() + player(&b).corrections(), 0);
 }
@@ -431,7 +431,7 @@ fn reach_is_exact_while_moving() {
                 for (voxel, list) in [(last, &mut reached), (next, &mut missed)] {
                     let command = EditCommand {
                         shape: EditShape::Voxel(voxel),
-                        op: EditOp::Place(material::WOOD),
+                        op: EditOp::Place(WOOD),
                     };
                     // As in the game, where clicks are sent in the frame they're made in.
                     app.world_mut().write_message(EditRequest(command));
@@ -443,7 +443,7 @@ fn reach_is_exact_while_moving() {
             server.update();
         }
         let world = server_world(&server);
-        let placed = |voxel: &&IVec3| world.voxel(0, **voxel) == material::WOOD;
+        let placed = |voxel: &&IVec3| world.voxel(0, **voxel) == WOOD;
         assert_eq!(reached.iter().filter(placed).count(), 10, "{rate} fps");
         missed.retain(|voxel| !reached.contains(voxel));
         assert!(missed.len() > 5);
