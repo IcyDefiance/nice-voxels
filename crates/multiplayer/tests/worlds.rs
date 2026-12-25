@@ -10,7 +10,7 @@ use nice_voxels_multiplayer::{
     protocol::{Player, PlayerPose},
     server::{self, EditLimits, ServerConfig},
 };
-use nice_voxels_world::{ChunkSource, EditCommand, EditOp, EditShape, material};
+use nice_voxels_world::{ChunkSource, EditCommand, EditOp, EditShape};
 
 /// Runs until every client has the same world as the server, the first app.
 #[track_caller]
@@ -158,15 +158,15 @@ fn own_edits_show_at_once() {
         &mut app,
         EditCommand {
             shape: EditShape::Voxel(at),
-            op: EditOp::Place(material::WOOD),
+            op: EditOp::Place(WOOD),
         },
     );
     // The server doesn't get to run.
     app.update();
-    assert_eq!(client_world(&app).voxel(0, at), material::WOOD);
-    assert_ne!(server_world(&server).voxel(0, at), material::WOOD);
+    assert_eq!(client_world(&app).voxel(0, at), WOOD);
+    assert_ne!(server_world(&server).voxel(0, at), WOOD);
     settle(&mut [&mut server, &mut app]);
-    assert_eq!(server_world(&server).voxel(0, at), material::WOOD);
+    assert_eq!(server_world(&server).voxel(0, at), WOOD);
 }
 
 /// What single-player does: the server on its own thread, connected through memory.

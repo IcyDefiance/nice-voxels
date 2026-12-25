@@ -1,33 +1,236 @@
-//! The placeholder material palette.
+//! What voxels can be made of.
 //!
-//! Terrain uses the first four; the rest are plain colours for building. All are opaque. The
-//! renderer gives each a colour; real materials and textures come later.
+//! This crate has no materials of its own. The game's plugins register them in a
+//! [`MaterialRegistry`] under permanent text ids, and voxels hold numbers that only have a meaning
+//! in one world, given by its [`WorldMaterials`].
 
-use crate::chunk::Voxel;
+use std::fmt;
 
-pub const STONE: Voxel = 1;
-pub const DIRT: Voxel = 2;
-pub const GRASS: Voxel = 3;
-pub const SNOW: Voxel = 4;
-pub const WOOD: Voxel = 5;
-pub const BRICK: Voxel = 6;
-pub const WHITE: Voxel = 7;
-pub const DARK_GREY: Voxel = 8;
+use rustc_hash::FxHashMap;
 
-/// Every material a player can place, in the order the number keys pick them.
-pub const PLACEABLE: [Voxel; 8] = [STONE, DIRT, GRASS, SNOW, WOOD, BRICK, WHITE, DARK_GREY];
+use crate::chunk::{AIR, Voxel};
 
-/// A material's display name.
-pub fn name(voxel: Voxel) -> &'static str {
-    match voxel {
-        STONE => "Stone",
-        DIRT => "Dirt",
-        GRASS => "Grass",
-        SNOW => "Snow",
-        WOOD => "Wood",
-        BRICK => "Brick",
-        WHITE => "White",
-        DARK_GREY => "Dark grey",
-        _ => "Unknown",
+/// The most bytes in a material's id.
+pub const MAX_ID_BYTES: usize = 64;
+/// The most materials in a world.
+pub const MAX_MATERIALS: usize = 8192;
+
+/// Something voxels can be made of. All materials are opaque and solid.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Material {
+    /// The mod and the material, such as `my_mod:copper_ore`: lower-case letters, digits and `_`.
+    /// Saved worlds refer to it, so it must never change.
+    pub id: String,
+    /// For the player to read.
+    pub name: String,
+    /// In sRGB. Until there are textures.
+    pub color: [u8; 3],
+    /// Whether players can place it.
+    pub placeable: bool,
+}
+
+impl Material {
+    /// A material that players can place.
+    pub fn new(id: impl Into<String>, name: impl Into<String>, color: [u8; 3]) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            color,
+            placeable: true,
+        }
+    }
+}
+
+/// Every material this program knows, in the order they were registered.
+#[derive(Clone, Debug, Default)]
+pub struct MaterialRegistry {
+    materials: Vec<Material>,
+}
+
+impl MaterialRegistry {
+    /// Adds a material. Its id must be well formed and new.
+    pub fn register(&mut self, material: Material) -> Result<(), RegisterError> {
+        if !is_valid_id(&material.id) {
+            return Err(RegisterError::BadId(material.id));
+        }
+        if self.materials.iter().any(|m| m.id == material.id) {
+            return Err(RegisterError::Duplicate(material.id));
+        }
+        if self.materials.len() == MAX_MATERIALS {
+            return Err(RegisterError::TooMany(material.id));
+        }
+        self.materials.push(material);
+        Ok(())
+    }
+}
+
+/// Whether `id` is `mod:name`, with lower-case letters, digits and `_` in both parts.
+fn is_valid_id(id: &str) -> bool {
+    let valid = |part: &str| {
+        let mut bytes = part.bytes();
+        !part.is_empty() && bytes.all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_'))
+    };
+    id.len() <= MAX_ID_BYTES
+        && id
+            .split_once(':')
+            .is_some_and(|(owner, name)| valid(owner) && valid(name))
+}
+
+/// Why a material can't be registered. Holds its id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RegisterError {
+    BadId(String),
+    Duplicate(String),
+    /// There are [`MAX_MATERIALS`] already.
+    TooMany(String),
+}
+
+impl fmt::Display for RegisterError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RegisterError::BadId(id) => write!(
+                f,
+                "\"{id}\" isn't a valid id: it needs the form my_mod:my_material, with only \
+                 lower-case letters, digits and _, and at most {MAX_ID_BYTES} bytes"
+            ),
+            RegisterError::Duplicate(id) => write!(f, "\"{id}\" is registered twice"),
+            RegisterError::TooMany(id) => {
+                write!(f, "\"{id}\" is one more than the {MAX_MATERIALS} allowed")
+            }
+        }
+    }
+}
+
+impl std::error::Error for RegisterError {}
+
+/// What each number in a world's voxels means. [`AIR`] isn't a material.
+#[derive(Clone, Debug)]
+pub struct WorldMaterials {
+    /// Material `n` is at `n - 1`.
+    materials: Vec<Material>,
+    numbers: FxHashMap<String, Voxel>,
+}
+
+impl WorldMaterials {
+    /// The materials of a new world: all that are registered, numbered from 1 in that order.
+    pub fn new(registry: &MaterialRegistry) -> Self {
+        let materials = registry.materials.clone();
+        let numbers = (1..).zip(&materials).map(|(n, m)| (m.id.clone(), n));
+        Self {
+            numbers: numbers.collect(),
+            materials,
+        }
+    }
+
+    /// The material with this number, if there is one. There is none for [`AIR`].
+    pub fn get(&self, voxel: Voxel) -> Option<&Material> {
+        self.materials.get(usize::from(voxel).checked_sub(1)?)
+    }
+
+    /// The number of the material with this id.
+    pub fn number(&self, id: &str) -> Option<Voxel> {
+        self.numbers.get(id).copied()
+    }
+
+    /// Every material with its number, in order.
+    pub fn iter(&self) -> impl Iterator<Item = (Voxel, &Material)> {
+        (AIR + 1..).zip(&self.materials)
+    }
+
+    /// The materials players can place, with their numbers, in order.
+    pub fn placeable(&self) -> impl Iterator<Item = (Voxel, &Material)> {
+        self.iter().filter(|(_, material)| material.placeable)
+    }
+}
+
+/// Materials for this crate's own tests.
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+
+    pub const STONE: Voxel = 1;
+    pub const WOOD: Voxel = 5;
+    pub const BRICK: Voxel = 6;
+    pub const WHITE: Voxel = 7;
+    /// How many there are. Players can place all but the last.
+    pub const COUNT: Voxel = 9;
+
+    pub fn materials() -> WorldMaterials {
+        let mut registry = MaterialRegistry::default();
+        for i in 1..=COUNT {
+            let mut material = Material::new(format!("test:m{i}"), format!("M{i}"), [0; 3]);
+            material.placeable = i < COUNT;
+            registry.register(material).unwrap();
+        }
+        WorldMaterials::new(&registry)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{testing::*, *};
+
+    fn register(ids: &[&str]) -> Result<MaterialRegistry, RegisterError> {
+        let mut registry = MaterialRegistry::default();
+        for id in ids {
+            registry.register(Material::new(*id, "Name", [0; 3]))?;
+        }
+        Ok(registry)
+    }
+
+    #[test]
+    fn ids_are_checked() {
+        let longest = format!("a:{}", "x".repeat(MAX_ID_BYTES - 2));
+        for good in ["base:stone", "my_mod2:copper_ore", &longest] {
+            assert!(register(&[good]).is_ok(), "{good}");
+        }
+        let too_long = format!("{longest}x");
+        for bad in [
+            "", "stone", ":", "a:", ":a", "a:b:c", "A:b", "a:b c", "a:é", "a:b-c", &too_long,
+        ] {
+            assert_eq!(
+                register(&[bad]).unwrap_err(),
+                RegisterError::BadId(bad.into())
+            );
+        }
+        assert_eq!(
+            register(&["a:b", "a:c", "a:b"]).unwrap_err(),
+            RegisterError::Duplicate("a:b".into())
+        );
+    }
+
+    #[test]
+    fn there_is_a_limit() {
+        let mut registry = MaterialRegistry::default();
+        let material = |i| Material::new(format!("a:m{i}"), "", [0; 3]);
+        for i in 0..MAX_MATERIALS {
+            registry.register(material(i)).unwrap();
+        }
+        assert!(matches!(
+            registry.register(material(MAX_MATERIALS)),
+            Err(RegisterError::TooMany(_))
+        ));
+        let last = WorldMaterials::new(&registry).iter().last().unwrap().0;
+        assert_eq!(usize::from(last), MAX_MATERIALS);
+    }
+
+    #[test]
+    fn numbers_and_ids_match() {
+        let registry = register(&["b:x", "a:y", "b:a"]).unwrap();
+        let world = WorldMaterials::new(&registry);
+        for (number, id) in [(1, "b:x"), (2, "a:y"), (3, "b:a")] {
+            assert_eq!(world.number(id), Some(number));
+            assert_eq!(world.get(number).unwrap().id, id);
+        }
+        assert_eq!(world.number("a:x"), None);
+        assert!(world.get(AIR).is_none() && world.get(4).is_none());
+        assert!(world.get(Voxel::MAX).is_none());
+    }
+
+    #[test]
+    fn some_materials_are_not_for_players() {
+        let world = materials();
+        assert_eq!(world.iter().count(), usize::from(COUNT));
+        assert!(world.placeable().map(|(n, _)| n).eq(1..COUNT));
     }
 }

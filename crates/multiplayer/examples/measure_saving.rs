@@ -17,11 +17,7 @@ use bevy::prelude::*;
 use common::*;
 use jiff::Timestamp;
 use nice_voxels_multiplayer::{
-    save::{
-        files::{self, WorldFiles},
-        format::Batch,
-        worlds::Worlds,
-    },
+    save::{files::WorldFiles, format::Batch, worlds::Worlds},
     server::{self, ServerConfig, ServerWorld},
 };
 use nice_voxels_world::EditCommand;
@@ -61,13 +57,13 @@ fn write(files: &mut WorldFiles, edits: &[EditCommand]) {
 fn measure_files(worlds: &Worlds, count: usize, spread: i32) -> PathBuf {
     let folder = worlds.create("Measure", SEED, RELIEF).unwrap();
     let kib = |name| std::fs::metadata(folder.join(name)).unwrap().len() as f64 / 1024.0;
-    let (mut files, _) = files::open(&folder).unwrap();
+    let (mut files, _) = open_files(&folder);
     random_edits(count, spread)
         .chunks(1_000)
         .for_each(|edits| write(&mut files, edits));
     let journal = kib("world.journal");
     drop(files);
-    let (from_journal, (mut files, _)) = timed(|| files::open(&folder).unwrap());
+    let (from_journal, (mut files, _)) = timed(|| open_files(&folder));
     files.merge(Timestamp::now()).unwrap();
     // A second of building at the limit for one player.
     let second = random_edits(20, spread);
@@ -77,7 +73,7 @@ fn measure_files(worlds: &Worlds, count: usize, spread: i32) -> PathBuf {
     flushes.sort_by(f64::total_cmp);
     files.merge(Timestamp::now()).unwrap();
     drop(files);
-    let (from_save, _) = timed(|| files::open(&folder).unwrap());
+    let (from_save, _) = timed(|| open_files(&folder));
     println!(
         "  {count} edits over {:.0} m: save {:.0} KiB, journal {journal:.0} KiB; loading {from_save:.0} ms, \
          or {from_journal:.0} ms if all are in the journal; \
@@ -114,7 +110,7 @@ fn measure_server(folder: &Path) {
     let copy = folder.with_file_name("Copy");
     std::fs::create_dir(&copy).unwrap();
     std::fs::copy(folder.join("world.save"), copy.join("world.save")).unwrap();
-    let (mut files, _) = files::open(&copy).unwrap();
+    let (mut files, _) = open_files(&copy);
     let edits = random_edits(36_000, 4_000);
     edits.chunks(1_000).for_each(|e| write(&mut files, e));
     let (start, started) = std::sync::mpsc::channel();

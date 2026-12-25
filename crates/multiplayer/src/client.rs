@@ -16,8 +16,9 @@ use bevy::{
     tasks::{AsyncComputeTaskPool, IoTaskPool, Task, futures::check_ready},
 };
 use bevy_replicon::{prelude::*, shared::protocol::ProtocolHash};
+use nice_voxels_modding::RegisteredMaterials;
 use nice_voxels_world::{
-    ChunkDiff, ChunkPos, DiffError, EditCommand, EditResult, EditedWorld, Terrain,
+    ChunkDiff, ChunkPos, DiffError, EditCommand, EditResult, EditedWorld, Terrain, WorldMaterials,
     player::{PlayerInput, feel::TICK_RATE},
 };
 
@@ -34,7 +35,7 @@ use crate::{
 /// How long the server may take to send anything new while joining.
 const JOIN_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Adds the client. The app needs Bevy's `StatesPlugin` and time.
+/// Adds the client. The app needs Bevy's `StatesPlugin` and time, and the same mods as the server.
 pub fn plugin(app: &mut App) {
     app.add_plugins((
         RepliconPlugins
@@ -87,6 +88,10 @@ pub struct MovementSystems;
 /// Others may read it, for example to draw it or aim at it, but only this module changes it.
 #[derive(Resource, Clone)]
 pub struct SimWorld(pub Arc<EditedWorld>);
+
+/// What the numbers in [`SimWorld`] mean. Exists only while playing.
+#[derive(Resource, Clone)]
+pub struct SimMaterials(pub Arc<WorldMaterials>);
 
 /// What the world was generated from. Exists only while playing.
 #[derive(Resource, Clone, Copy, Debug)]
@@ -154,6 +159,7 @@ struct Session {
     /// The number of the next edit the server should send.
     next_edit: u64,
     player: PlayerId,
+    materials: Arc<WorldMaterials>,
 }
 
 enum Stage {
@@ -190,12 +196,16 @@ pub fn connect(world: &mut World, to: ConnectTo) {
             Stage::Resolving(IoTaskPool::get().spawn(async move { resolve(&address) }))
         }
     };
+    // The server has the same mods, so its world has the same numbers.
+    let registry = &world.resource::<RegisteredMaterials>().0;
+    let materials = Arc::new(WorldMaterials::new(registry));
     world.insert_resource(Session {
         stage,
         heard: Instant::now(),
         goodbye: None,
         next_edit: 0,
         player: PlayerId(0),
+        materials,
     });
 }
 
@@ -203,6 +213,7 @@ pub fn connect(world: &mut World, to: ConnectTo) {
 pub fn disconnect(world: &mut World) {
     world.remove_resource::<Session>();
     world.remove_resource::<SimWorld>();
+    world.remove_resource::<SimMaterials>();
     world.remove_resource::<WorldSettings>();
     world.remove_resource::<LocalPlayer>();
     world.remove_resource::<PredictedPlayer>();
@@ -310,7 +321,7 @@ impl Session {
             }
             self.next_edit += 1;
             command
-                .validate()
+                .validate(&self.materials)
                 .map_err(|_| "the server sent an impossible edit")?;
         }
         match (&mut self.stage, message) {
@@ -401,7 +412,7 @@ fn apply(changes: &mut MessageWriter<WorldChanged>, change: impl FnOnce() -> Edi
 
 /// Rebuilds the world once all of its chunks have arrived, then starts playing.
 fn finish_join(mut commands: Commands, mut session: ResMut<Session>) {
-    let player = session.player;
+    let (player, materials) = (session.player, session.materials.clone());
     let Stage::Joining(join) = &mut session.stage else {
         return;
     };
@@ -409,10 +420,9 @@ fn finish_join(mut commands: Commands, mut session: ResMut<Session>) {
         if join.chunks.len() == join.expected {
             let chunks = std::mem::take(&mut join.chunks);
             let (seed, relief) = (join.settings.seed, join.settings.relief);
-            join.task =
-                Some(AsyncComputeTaskPool::get().spawn(async move {
-                    EditedWorld::from_diffs(Terrain::new(seed, relief), chunks)
-                }));
+            join.task = Some(AsyncComputeTaskPool::get().spawn(async move {
+                EditedWorld::from_diffs(Terrain::new(seed, relief), chunks, &materials)
+            }));
         }
         return;
     };
@@ -431,6 +441,7 @@ fn finish_join(mut commands: Commands, mut session: ResMut<Session>) {
                 ..default()
             });
             commands.insert_resource(SimWorld(world.world().clone()));
+            commands.insert_resource(SimMaterials(materials));
             commands.insert_resource(LocalPlayer(player));
             session.stage = Stage::Playing(world);
         }
@@ -492,12 +503,13 @@ fn predict_edits(
     mut messages: MessageWriter<ActionMessage>,
     mut changes: MessageWriter<WorldChanged>,
 ) {
+    let session = &mut *session;
     let (Stage::Playing(world), Some(player)) = (&mut session.stage, &mut player) else {
         requests.clear();
         return;
     };
     for &EditRequest(command) in requests.read() {
-        if let Err(error) = command.validate() {
+        if let Err(error) = command.validate_request(&session.materials) {
             warn!("Refused {command:?}: {error}");
             continue;
         }

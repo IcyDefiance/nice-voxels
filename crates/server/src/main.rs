@@ -69,7 +69,7 @@ fn main() -> ExitCode {
 
 /// Reads the flags, and finds or makes the world.
 fn parse(args: Vec<String>) -> Result<ServerConfig, String> {
-    let mut config = ServerConfig::default().open();
+    let mut config = ServerConfig::new(nice_voxels_mods::plugin).open();
     let (mut world, mut worlds) = ("server".to_string(), None);
     let (mut seed, mut relief) = (None, None);
     let mut args = args.into_iter();

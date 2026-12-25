@@ -19,14 +19,14 @@ use bevy::{
     prelude::*,
     tasks::{AsyncComputeTaskPool, ComputeTaskPool, Task, futures::check_ready},
 };
-use nice_voxels_multiplayer::client::{SimWorld, WorldChanged};
+use nice_voxels_multiplayer::client::{SimMaterials, SimWorld, WorldChanged};
 use nice_voxels_world::{
     Change, ChunkMesher, ChunkSource, LodSettings, LodTree, Node, affected_meshes, border_masks,
 };
 
 use super::{
     VoxelViewSettings,
-    chunk_mesh::{self, ChunkMesh},
+    chunk_mesh::{self, ChunkMesh, MaterialColors},
 };
 use crate::{AppSystems, screens::Screen};
 
@@ -62,6 +62,7 @@ pub(super) fn plugin(app: &mut App) {
 #[derive(Resource)]
 pub struct ChunkStreamer {
     source: Arc<dyn ChunkSource>,
+    colors: Arc<MaterialColors>,
     tree: LodTree,
     material: Handle<StandardMaterial>,
     /// Where the camera was when the wanted chunks were last worked out.
@@ -135,6 +136,7 @@ impl ChunkStreamer {
 fn start(
     mut commands: Commands,
     world: Res<SimWorld>,
+    voxel_materials: Res<SimMaterials>,
     view: Res<VoxelViewSettings>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -152,6 +154,7 @@ fn start(
     commands.insert_resource(ChunkStreamer {
         tree,
         source,
+        colors: Arc::new(MaterialColors::new(&voxel_materials.0)),
         // Mesh colours multiply the material's white.
         material: materials.add(StandardMaterial {
             perceptual_roughness: 1.0,
@@ -246,11 +249,11 @@ fn remesh_edits(
             targets.push(node);
         }
     }
-    let source = &*streamer.source;
+    let (source, colors) = (&*streamer.source, &*streamer.colors);
     let top_level = streamer.tree.top_level();
     let rebuilt = ComputeTaskPool::get().scope(|scope| {
         for &node in &targets {
-            scope.spawn(async move { (node, load(source, node, top_level)) });
+            scope.spawn(async move { (node, load(source, colors, node, top_level)) });
         }
     });
     for (node, mesh) in rebuilt {
@@ -375,15 +378,20 @@ fn start_jobs(mut streamer: ResMut<ChunkStreamer>) {
         if !streamer.tree.is_useful(node) {
             continue;
         }
-        let source = streamer.source.clone();
+        let (source, colors) = (streamer.source.clone(), streamer.colors.clone());
         let top_level = streamer.tree.top_level();
-        let job = pool.spawn(async move { load(&*source, node, top_level) });
+        let job = pool.spawn(async move { load(&*source, &colors, node, top_level) });
         streamer.jobs.insert(node, job);
     }
 }
 
 /// Generates and meshes a chunk. Runs on a background thread.
-fn load(source: &dyn ChunkSource, node: Node, top_level: u32) -> Option<ChunkMesh> {
+fn load(
+    source: &dyn ChunkSource,
+    colors: &MaterialColors,
+    node: Node,
+    top_level: u32,
+) -> Option<ChunkMesh> {
     thread_local! {
         static MESHER: RefCell<ChunkMesher> = RefCell::new(ChunkMesher::new());
     }
@@ -394,7 +402,7 @@ fn load(source: &dyn ChunkSource, node: Node, top_level: u32) -> Option<ChunkMes
     let borders = border_masks(source, node.level, node.pos, top_level);
     MESHER.with_borrow_mut(|mesher| {
         mesher.mesh_with_borders(&chunk, &borders);
-        chunk_mesh::build(mesher.quads())
+        chunk_mesh::build(mesher.quads(), colors)
     })
 }
 

@@ -14,9 +14,9 @@ use bevy::prelude::*;
 use common::*;
 use nice_voxels_multiplayer::{
     client::WorldChanged,
-    server::{self, ServerConfig},
+    server::{self, ServerConfig, ServerWorld},
 };
-use nice_voxels_world::{ChunkSource, EditCommand, EditOp, EditShape, EditedWorld, material};
+use nice_voxels_world::{ChunkSource, EditCommand, EditOp, EditShape, EditedWorld};
 
 fn main() {
     joins();
@@ -42,7 +42,12 @@ fn joins() {
             .collect();
         let size = postcard::to_stdvec(&diffs).unwrap().len();
         let started = Instant::now();
-        let rebuilt = EditedWorld::from_diffs(terrain(), diffs).unwrap();
+        let rebuilt = EditedWorld::from_diffs(
+            terrain(),
+            diffs,
+            &server.world().resource::<ServerWorld>().materials,
+        )
+        .unwrap();
         let rebuild = started.elapsed();
         assert!(same_worlds(&world, &rebuilt));
 
@@ -94,7 +99,7 @@ fn delay() {
     let mut times: Vec<f64> = (0..300)
         .map(|i| {
             let (op, voxel) = match i % 2 {
-                0 => (EditOp::Place(material::WOOD), material::WOOD),
+                0 => (EditOp::Place(WOOD), WOOD),
                 _ => (EditOp::Remove, nice_voxels_world::AIR),
             };
             let shape = EditShape::Voxel(at);

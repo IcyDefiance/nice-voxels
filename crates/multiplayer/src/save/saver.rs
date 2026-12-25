@@ -12,7 +12,7 @@ use std::{
 
 use bevy::log::error;
 use jiff::Timestamp;
-use nice_voxels_world::EditCommand;
+use nice_voxels_world::{EditCommand, MaterialRegistry};
 
 use super::{
     SaveError,
@@ -62,8 +62,8 @@ impl Problem {
 
 impl Saver {
     /// Loads the world in `folder`, and starts saving what happens to it.
-    pub fn open(folder: &Path) -> Result<(Self, Loaded), SaveError> {
-        let (files, loaded) = files::open(folder)?;
+    pub fn open(folder: &Path, registry: &MaterialRegistry) -> Result<(Self, Loaded), SaveError> {
+        let (files, loaded) = files::open(folder, registry)?;
         Ok((Self::start(files)?, loaded))
     }
 

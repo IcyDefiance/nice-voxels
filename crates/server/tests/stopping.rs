@@ -13,7 +13,7 @@ use std::{
 use bevy::prelude::*;
 use common::*;
 use nice_voxels_multiplayer::{client::EditRequest, protocol::VOXEL_SIZE, save::worlds::Worlds};
-use nice_voxels_world::{ChunkSource, EditShape, material};
+use nice_voxels_world::{ChunkSource, EditShape};
 
 /// The real server program, on a free port.
 struct Program {
@@ -83,7 +83,7 @@ fn build_for(time: Duration, to: &str, next: i32) -> Vec<Instant> {
         // The other player sees only what the server accepted.
         let world = client_world(&witness);
         while let EditShape::Voxel(at) = place(next + confirmed.len() as i32).shape
-            && world.voxel(0, at) == material::WOOD
+            && world.voxel(0, at) == WOOD
         {
             confirmed.push(Instant::now());
         }

@@ -54,6 +54,7 @@ impl Plugin for AppPlugin {
         };
         app.add_plugins(plugins);
         app.add_plugins(nice_voxels_multiplayer::signals::plugin);
+        app.add_plugins(nice_voxels_mods::plugin);
 
         // Add other plugins.
         app.add_plugins((

@@ -9,7 +9,7 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 ## World crate: storage
 
 - [x] crates/world/src/lib.rs @ 0e9d1ed6af2e
-- [~] crates/world/src/material.rs, next: `STONE`
+- [ ] crates/world/src/material.rs
 - [ ] crates/world/src/packed.rs
 - [ ] crates/world/src/chunk.rs
 - [ ] crates/world/src/world.rs
@@ -44,6 +44,13 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 - [ ] crates/world/benches/scenes/mod.rs
 - [ ] crates/world/benches/world.rs
 - [ ] crates/world/examples/report.rs
+
+## Mods
+
+- [ ] crates/modding/src/lib.rs
+- [ ] crates/base/src/lib.rs
+- [ ] crates/base/src/blocks.rs
+- [ ] crates/mods/src/lib.rs
 
 ## Multiplayer crate: messages and connections
 

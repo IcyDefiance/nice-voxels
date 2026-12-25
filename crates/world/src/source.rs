@@ -282,7 +282,7 @@ mod tests {
     fn no_gaps_around_edits() {
         use crate::edit::{EditCommand, EditOp, EditShape};
         use crate::edited::EditedWorld;
-        use crate::material::WOOD;
+        use crate::material::testing::WOOD;
 
         let terrain = Terrain::new(7, 30.0);
         // The corner where eight chunks meet, in the chunk layer holding the ground there.

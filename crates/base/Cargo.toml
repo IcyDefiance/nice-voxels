@@ -1,0 +1,18 @@
+[package]
+name = "nice-voxels-base"
+description = "The materials that basically every game has."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+nice-voxels-modding = { path = "../modding" }
+bevy = { version = "0.20.1", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+nice-voxels-world = { path = "../world" }
+
+[lints.clippy]
+too_many_arguments = "allow"
+type_complexity = "allow"
+nonstandard_macro_braces = "warn"

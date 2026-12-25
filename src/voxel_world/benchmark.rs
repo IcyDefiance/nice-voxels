@@ -35,10 +35,10 @@ use bevy::{
     },
 };
 use nice_voxels_multiplayer::{
-    client::{EditRequest, WorldSettings},
+    client::{EditRequest, SimMaterials, WorldSettings},
     server::{EditLimits, ServerConfig},
 };
-use nice_voxels_world::{EditCommand, EditOp, EditShape, Terrain, material};
+use nice_voxels_world::{EditCommand, EditOp, EditShape, Terrain};
 
 use super::streaming::EditTiming;
 use super::{
@@ -77,7 +77,7 @@ pub fn plugin(app: &mut App) {
         relief: 30.0,
         // It edits from far away.
         edit_limits: EditLimits::NONE,
-        ..default()
+        ..NewWorld::default().0
     };
     let mut size = UVec2::new(2560, 1440);
     let mut screenshots = None;
@@ -195,6 +195,7 @@ fn run(
     mut benchmark: ResMut<Benchmark>,
     streamer: Res<ChunkStreamer>,
     world: Res<WorldSettings>,
+    materials: Res<SimMaterials>,
     mut camera: Single<&mut Transform, With<Camera3d>>,
     diagnostics: Res<DiagnosticsStore>,
     mut exit: MessageWriter<AppExit>,
@@ -253,8 +254,9 @@ fn run(
             if edit_frame.is_multiple_of(EDIT_EVERY) {
                 let n = *edit_frame / EDIT_EVERY;
                 if n < EDITS {
+                    let brick = materials.0.number("base:brick").unwrap();
                     let op = if n.is_multiple_of(2) {
-                        EditOp::Place(material::BRICK)
+                        EditOp::Place(brick)
                     } else {
                         EditOp::Remove
                     };

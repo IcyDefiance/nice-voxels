@@ -9,7 +9,7 @@ use bevy::{
     prelude::*,
 };
 use binary_greedy_meshing::Face;
-use nice_voxels_world::{Quad, Voxel, material};
+use nice_voxels_world::{Quad, Voxel, WorldMaterials};
 
 /// A mesh ready to spawn. Positions are in voxels from the chunk's lowest corner.
 pub struct ChunkMesh {
@@ -24,7 +24,7 @@ pub struct ChunkMesh {
 ///
 /// Normals and colours go in already compressed, in the formats Bevy's `compress_normals` and
 /// `quantize_colors` would make, because those passes took more time than the meshing itself.
-pub fn build(quads: &[Vec<Quad>; 6]) -> Option<ChunkMesh> {
+pub fn build(quads: &[Vec<Quad>; 6], colors_by_voxel: &MaterialColors) -> Option<ChunkMesh> {
     let count: usize = quads.iter().map(Vec::len).sum();
     if count == 0 {
         return None;
@@ -34,8 +34,6 @@ pub fn build(quads: &[Vec<Quad>; 6]) -> Option<ChunkMesh> {
     let mut normals = Vec::with_capacity(count * 4);
     let mut colors = Vec::with_capacity(count * 4);
     let mut indices = Vec::with_capacity(count * 6);
-    // Converting colours to linear is slow, so do it once per material, not per quad.
-    let mut colors_by_voxel: Vec<(Voxel, [u8; 4])> = Vec::new();
     for (i, list) in quads.iter().enumerate() {
         let face = Face::from(i as u8);
         for quad in list {
@@ -44,15 +42,7 @@ pub fn build(quads: &[Vec<Quad>; 6]) -> Option<ChunkMesh> {
             let corners = face.vertices_packed(*quad);
             positions.extend(corners.map(|v| UVec3::from(v.xyz()).as_vec3()));
             normals.extend([face_normals[i]; 4]);
-            let voxel = quad.voxel_id() as Voxel;
-            let color = match colors_by_voxel.iter().find(|(v, _)| *v == voxel) {
-                Some(&(_, c)) => c,
-                None => {
-                    colors_by_voxel.push((voxel, color(voxel)));
-                    color(voxel)
-                }
-            };
-            colors.extend([color; 4]);
+            colors.extend([colors_by_voxel.get(quad.voxel_id() as Voxel); 4]);
         }
     }
     let (min, max) = positions
@@ -124,35 +114,48 @@ fn face_normals() -> [[i16; 2]; 6] {
     })
 }
 
-/// A material's colour, as linear RGBA bytes.
-fn color(voxel: Voxel) -> [u8; 4] {
-    let color = match voxel {
-        material::STONE => Color::srgb_u8(122, 122, 128),
-        material::DIRT => Color::srgb_u8(120, 86, 58),
-        material::GRASS => Color::srgb_u8(98, 148, 62),
-        material::SNOW => Color::srgb_u8(232, 238, 244),
-        material::WOOD => Color::srgb_u8(156, 112, 66),
-        material::BRICK => Color::srgb_u8(158, 66, 50),
-        material::WHITE => Color::srgb_u8(240, 240, 236),
-        material::DARK_GREY => Color::srgb_u8(52, 54, 58),
-        // An unmissable colour for materials that haven't been given one.
-        _ => Color::srgb_u8(255, 0, 255),
-    };
-    let c = color.to_linear();
+/// The colour of each of a world's materials, as linear RGBA bytes. Converting them is slow, so it's
+/// done once.
+pub struct MaterialColors(Vec<[u8; 4]>);
+
+impl MaterialColors {
+    pub fn new(materials: &WorldMaterials) -> Self {
+        // Air is first, to put each colour at its material's number.
+        let colors = std::iter::once([0; 3]).chain(materials.iter().map(|(_, m)| m.color));
+        Self(colors.map(linear).collect())
+    }
+
+    fn get(&self, voxel: Voxel) -> [u8; 4] {
+        // An unmissable colour for numbers that mean nothing, which would be a bug.
+        let missing = [255, 0, 255, 255];
+        self.0.get(usize::from(voxel)).copied().unwrap_or(missing)
+    }
+}
+
+fn linear([r, g, b]: [u8; 3]) -> [u8; 4] {
+    let c = Color::srgb_u8(r, g, b).to_linear();
     [c.red, c.green, c.blue, c.alpha].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
 }
 
 #[cfg(test)]
 mod tests {
     use bevy::mesh::VertexAttributeValues;
+    use nice_voxels_modding::RegisteredMaterials;
     use nice_voxels_world::{CHUNK_SIZE, Chunk, ChunkMesher, ChunkSource, Terrain, border_masks};
 
     use super::*;
 
+    fn materials() -> WorldMaterials {
+        let mut app = App::new();
+        app.add_plugins(nice_voxels_mods::plugin);
+        app.finish();
+        WorldMaterials::new(&app.world().resource::<RegisteredMaterials>().0)
+    }
+
     fn mesh(chunk: &Chunk, borders: &[[u64; CHUNK_SIZE]; 6]) -> Option<ChunkMesh> {
         let mut mesher = ChunkMesher::new();
         mesher.mesh_with_borders(chunk, borders);
-        build(mesher.quads())
+        build(mesher.quads(), &MaterialColors::new(&materials()))
     }
 
     #[test]
@@ -196,12 +199,15 @@ mod tests {
     fn matches_bevys_compression() {
         use bevy::mesh::AttributeQuantization;
 
+        let materials = materials();
         let terrain = Terrain::new(1, 30.0);
         let pos = IVec3::new(0, terrain.height(0, 0).div_euclid(CHUNK_SIZE as i32), 0);
         let mut mesher = ChunkMesher::new();
         let chunk = terrain.chunk(0, pos);
         mesher.mesh_with_borders(&chunk, &border_masks(&terrain, 0, pos, 2));
-        let fast = build(mesher.quads()).unwrap().mesh;
+        let fast = build(mesher.quads(), &MaterialColors::new(&materials))
+            .unwrap()
+            .mesh;
 
         let (mut positions, mut normals, mut colors, mut indices) =
             (vec![], vec![], vec![], vec![]);
@@ -213,12 +219,8 @@ mod tests {
                 let corners = face.vertices_packed(*quad);
                 positions.extend(corners.map(|v| UVec3::from(v.xyz()).as_vec3()));
                 normals.extend([IVec3::from(face.n()).as_vec3(); 4]);
-                let color = match quad.voxel_id() as Voxel {
-                    material::STONE => Color::srgb_u8(122, 122, 128),
-                    material::DIRT => Color::srgb_u8(120, 86, 58),
-                    material::GRASS => Color::srgb_u8(98, 148, 62),
-                    v => panic!("unexpected material {v}"),
-                };
+                let [r, g, b] = materials.get(quad.voxel_id() as Voxel).unwrap().color;
+                let color = Color::srgb_u8(r, g, b);
                 colors.extend([color.to_linear().to_f32_array(); 4]);
             }
         }

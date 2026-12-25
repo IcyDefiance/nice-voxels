@@ -258,7 +258,7 @@ mod tests {
         assert!(worlds.create(" ", 1, 1.0).is_err());
         assert!(worlds.create(&"x".repeat(MAX_NAME + 1), 1, 1.0).is_err());
 
-        let open = files::open(&a).unwrap();
+        let open = files::open(&a, &format::tests::registry()).unwrap();
         assert!(matches!(worlds.delete(&a), Err(SaveError::InUse)));
         drop(open);
         worlds.delete(&a).unwrap();

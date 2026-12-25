@@ -8,7 +8,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::chunk::{AIR, CHUNK_VOLUME, Chunk, Voxel};
-use crate::material::PLACEABLE;
+use crate::material::WorldMaterials;
 
 /// The voxels of a chunk that differ from the generated ones, as runs in
 /// [`index`](crate::index) order.
@@ -57,10 +57,14 @@ impl ChunkDiff {
     }
 
     /// Calls `f` with the start, end and material of each run, after checking them all.
-    fn for_each_run(&self, mut f: impl FnMut(usize, usize, Voxel)) -> Result<(), DiffError> {
+    fn for_each_run(
+        &self,
+        materials: &WorldMaterials,
+        mut f: impl FnMut(usize, usize, Voxel),
+    ) -> Result<(), DiffError> {
         let mut end = 0usize;
         for run in &self.runs {
-            if run.voxel != AIR && !PLACEABLE.contains(&run.voxel) {
+            if run.voxel != AIR && materials.get(run.voxel).is_none() {
                 return Err(DiffError::UnknownMaterial(run.voxel));
             }
             // Can't overflow: `end` is at most `CHUNK_VOLUME`, and `usize` has 64 bits.
@@ -74,12 +78,17 @@ impl ChunkDiff {
         Ok(())
     }
 
-    /// The edited chunk, given the generated one, and the indices of the voxels that differ.
-    pub fn apply_to(&self, generated: &Chunk) -> Result<(Chunk, Vec<usize>), DiffError> {
+    /// The edited chunk, given the generated one and the world's materials, and the indices of the
+    /// voxels that differ.
+    pub fn apply_to(
+        &self,
+        generated: &Chunk,
+        materials: &WorldMaterials,
+    ) -> Result<(Chunk, Vec<usize>), DiffError> {
         let mut voxels = vec![AIR; CHUNK_VOLUME];
         generated.unpack(&mut voxels);
         let mut changed = Vec::new();
-        self.for_each_run(|start, end, voxel| {
+        self.for_each_run(materials, |start, end, voxel| {
             voxels[start..end].fill(voxel);
             changed.extend(start..end);
         })?;
@@ -96,7 +105,7 @@ pub enum DiffError {
     OutsideWorld,
     /// The same chunk came twice.
     DuplicateChunk,
-    /// A material that doesn't exist.
+    /// A material the world doesn't have.
     UnknownMaterial(Voxel),
 }
 
@@ -116,7 +125,7 @@ impl std::error::Error for DiffError {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::material::{BRICK, STONE, WOOD};
+    use crate::material::testing::{BRICK, COUNT, STONE, WOOD, materials};
 
     fn run(skip: u32, length: u32, voxel: Voxel) -> Run {
         Run {
@@ -136,7 +145,7 @@ mod tests {
         }
         let diff = ChunkDiff::between(&generated, &edited);
         assert_eq!(diff.runs.len(), 4);
-        let (result, indices) = diff.apply_to(&generated).unwrap();
+        let (result, indices) = diff.apply_to(&generated, &materials()).unwrap();
         assert!((0..CHUNK_VOLUME).all(|i| result.get(i) == edited.get(i)));
         assert_eq!(indices, changed);
         assert!(ChunkDiff::between(&edited, &edited).is_empty());
@@ -150,13 +159,23 @@ mod tests {
             (vec![run(volume, 1, WOOD)], DiffError::OutsideChunk),
             (vec![run(u32::MAX, u32::MAX, WOOD)], DiffError::OutsideChunk),
             (vec![run(0, 0, WOOD)], DiffError::OutsideChunk),
-            (vec![run(0, 1, 999)], DiffError::UnknownMaterial(999)),
+            (
+                vec![run(0, 1, COUNT + 1)],
+                DiffError::UnknownMaterial(COUNT + 1),
+            ),
         ] {
-            assert_eq!(ChunkDiff { runs }.apply_to(&Chunk::AIR), Err(error));
+            assert_eq!(
+                ChunkDiff { runs }.apply_to(&Chunk::AIR, &materials()),
+                Err(error)
+            );
         }
+        // Players can't place the last material, but it exists.
         let all = ChunkDiff {
-            runs: vec![run(0, volume, WOOD)],
+            runs: vec![run(0, volume, COUNT)],
         };
-        assert_eq!(all.apply_to(&Chunk::AIR).unwrap().0, Chunk::Uniform(WOOD));
+        assert_eq!(
+            all.apply_to(&Chunk::AIR, &materials()).unwrap().0,
+            Chunk::Uniform(COUNT)
+        );
     }
 }

@@ -19,8 +19,10 @@ use bevy::{
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
 };
 use bevy_replicon::{prelude::*, shared::protocol::ProtocolHash};
+use nice_voxels_modding::RegisteredMaterials;
 use nice_voxels_world::{
-    Chunk, ChunkDiff, ChunkPos, EditCommand, EditedWorld, Terrain, player::spawn_point,
+    Chunk, ChunkDiff, ChunkPos, EditCommand, EditedWorld, MaterialRegistry, Terrain,
+    WorldMaterials, player::spawn_point,
 };
 
 use crate::{
@@ -62,6 +64,8 @@ const START_YAW: f32 = -0.75 * std::f32::consts::PI;
 /// What world to run, and who may join.
 #[derive(Clone, Debug)]
 pub struct ServerConfig {
+    /// The plugin that adds every mod. The clients need the same ones.
+    pub mods: fn(&mut App),
     /// The folder of the saved world to play in. `None` starts a new world that's never saved.
     pub saved_world: Option<PathBuf>,
     /// Only for a world that's not saved. A saved one has its own seed and relief.
@@ -76,9 +80,11 @@ pub struct ServerConfig {
     pub listen: Option<SocketAddr>,
 }
 
-impl Default for ServerConfig {
-    fn default() -> Self {
+impl ServerConfig {
+    /// A new world that's never saved, closed to the network, with these mods.
+    pub fn new(mods: fn(&mut App)) -> Self {
         Self {
+            mods,
             saved_world: None,
             seed: 1,
             relief: 300.0,
@@ -88,14 +94,7 @@ impl Default for ServerConfig {
             listen: None,
         }
     }
-}
 
-/// Every address of this computer, over IPv4.
-pub fn any_address(port: u16) -> SocketAddr {
-    SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port)
-}
-
-impl ServerConfig {
     /// Listens on the default port, on every address of this computer.
     pub fn open(self) -> Self {
         Self {
@@ -103,6 +102,11 @@ impl ServerConfig {
             ..self
         }
     }
+}
+
+/// Every address of this computer, over IPv4.
+pub fn any_address(port: u16) -> SocketAddr {
+    SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port)
 }
 
 /// What each player is held to when editing.
@@ -146,7 +150,6 @@ pub fn build(
     config: &ServerConfig,
     local: impl IntoIterator<Item = LocalEnd>,
 ) -> Result<App, String> {
-    let server_world = ServerWorld::open(config)?;
     let mut app = App::new();
     app.add_plugins((
         MinimalPlugins,
@@ -159,10 +162,10 @@ pub fn build(
             .disable::<ClientPlugin>()
             .disable::<ClientMessagePlugin>(),
         link::server_plugin,
+        config.mods,
     ));
     protocol::register(&mut app);
-    app.insert_resource(server_world)
-        .insert_resource(config.edit_limits)
+    app.insert_resource(config.edit_limits)
         .insert_resource(FlyingAllowed(config.flying))
         .insert_resource(PlayerLimit(config.max_players))
         .init_resource::<NextPlayerId>()
@@ -183,6 +186,9 @@ pub fn build(
     app.cleanup();
 
     let world = app.world_mut();
+    // The mods have registered everything by now.
+    let registry = world.resource::<RegisteredMaterials>().0.clone();
+    world.insert_resource(ServerWorld::open(config, &registry)?);
     world
         .resource_mut::<NextState<ServerState>>()
         .set(ServerState::Running);
@@ -386,6 +392,8 @@ fn cant_load(folder: &Path, error: &SaveError) -> String {
 pub struct ServerWorld {
     /// For reading. [`apply`](Self::apply) changes it, as only that saves the change.
     pub world: Arc<EditedWorld>,
+    /// What the numbers in `world` mean.
+    pub materials: Arc<WorldMaterials>,
     seed: u64,
     relief: f32,
     /// The number the next edit gets.
@@ -401,16 +409,18 @@ pub struct ServerWorld {
 
 impl ServerWorld {
     /// Loads the world, or makes a new one if it isn't to be saved.
-    fn open(config: &ServerConfig) -> Result<Self, String> {
+    fn open(config: &ServerConfig, registry: &MaterialRegistry) -> Result<Self, String> {
         let (saver, loaded) = match &config.saved_world {
             Some(folder) => {
-                let (saver, loaded) = Saver::open(folder).map_err(|e| cant_load(folder, &e))?;
+                let (saver, loaded) =
+                    Saver::open(folder, registry).map_err(|e| cant_load(folder, &e))?;
                 (Some(saver), loaded)
             }
             None => {
                 let (seed, relief) = (config.seed, config.relief);
                 let loaded = Loaded {
                     world: EditedWorld::new(Terrain::new(seed, relief)),
+                    materials: Arc::new(WorldMaterials::new(registry)),
                     seed,
                     relief,
                     owner: None,
@@ -421,6 +431,7 @@ impl ServerWorld {
         };
         Ok(Self {
             world: Arc::new(loaded.world),
+            materials: loaded.materials,
             seed: loaded.seed,
             relief: loaded.relief,
             next_edit: 0,
@@ -722,7 +733,7 @@ fn play(
         while let Some((id, command)) = joined.body.play(&*world, flying.0) {
             everyone[i].1 = joined.body.pose();
             let allowed = joined.may_edit(&limits)
-                && command.validate().is_ok()
+                && command.validate_request(&server.materials).is_ok()
                 && (!limits.reach || joined.body.state().can_reach(command.shape))
                 && !(limits.keep_clear && fills_anyone(&everyone, &command));
             let number = if allowed {

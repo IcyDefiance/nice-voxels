@@ -14,6 +14,7 @@ use crate::diff::{ChunkDiff, DiffError};
 use crate::edit::{EditCommand, chunk_in_limits};
 use crate::lod::coarse_voxel;
 use crate::lod_tree::Node;
+use crate::material::WorldMaterials;
 use crate::source::{ChunkSource, FaceMask, chunk_face_mask};
 use crate::world::{ChunkPos, FACES, LocalPos, VoxelPos, split};
 
@@ -110,6 +111,7 @@ impl EditedWorld {
     pub fn from_diffs(
         base: impl ChunkSource + 'static,
         diffs: impl IntoIterator<Item = (ChunkPos, ChunkDiff)>,
+        materials: &WorldMaterials,
     ) -> Result<Self, DiffError> {
         let threads = all_threads();
         let world = Self::new(base);
@@ -119,7 +121,7 @@ impl EditedWorld {
             if !chunk_in_limits(*pos) {
                 return Err(DiffError::OutsideWorld);
             }
-            let (chunk, indices) = diff.apply_to(&world.base.chunk(0, *pos))?;
+            let (chunk, indices) = diff.apply_to(&world.base.chunk(0, *pos), materials)?;
             Ok((*pos, Arc::new(chunk), indices))
         });
         // The voxels of the current level that differ from the generated terrain.
@@ -468,7 +470,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::chunk::{AIR, CHUNK_VOLUME};
     use crate::edit::{EditOp, EditShape};
-    use crate::material::{STONE, WHITE, WOOD};
+    use crate::material::testing::{self, STONE, WHITE, WOOD, materials};
     use crate::mesh::ChunkMesher;
     use crate::source::border_masks;
     use crate::terrain::Terrain;
@@ -596,7 +598,7 @@ pub(crate) mod tests {
                 if random.next(3) == 0 {
                     remove(shape)
                 } else {
-                    place(shape, crate::material::PLACEABLE[random.next(8) as usize])
+                    place(shape, 1 + random.next(8) as Voxel)
                 }
             })
             .collect()
@@ -682,7 +684,7 @@ pub(crate) mod tests {
         }
     }
 
-    const BRICK_FOR_TEST: Voxel = crate::material::BRICK;
+    const BRICK_FOR_TEST: Voxel = testing::BRICK;
 
     /// The coarse voxel the eight voxels under `p` make, at `level` − 1.
     fn from_below(source: &dyn ChunkSource, level: u32, p: VoxelPos) -> Voxel {
@@ -853,7 +855,7 @@ pub(crate) mod tests {
                 .collect();
             let bytes = postcard::to_stdvec(&diffs).unwrap();
             let diffs: Vec<(ChunkPos, ChunkDiff)> = postcard::from_bytes(&bytes).unwrap();
-            let rebuilt = EditedWorld::from_diffs(terrain(), diffs).unwrap();
+            let rebuilt = EditedWorld::from_diffs(terrain(), diffs, &materials()).unwrap();
             assert!(rebuilt.edited_count() > rebuilt.edited_full_detail().len());
             assert_same_voxels(&world, &rebuilt);
         }
@@ -863,7 +865,7 @@ pub(crate) mod tests {
     fn bad_diffs_are_refused() {
         let from = |diffs: Vec<ChunkPos>| {
             let diffs = diffs.into_iter().map(|pos| (pos, ChunkDiff::default()));
-            EditedWorld::from_diffs(Flat(0), diffs).err()
+            EditedWorld::from_diffs(Flat(0), diffs, &materials()).err()
         };
         assert_eq!(from(vec![IVec3::ZERO]), None);
         assert_eq!(

@@ -4337,10 +4337,38 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "binary-greedy-meshing",
+ "nice-voxels-modding",
+ "nice-voxels-mods",
  "nice-voxels-multiplayer",
  "nice-voxels-world",
  "tempfile",
  "tracing",
+]
+
+[[package]]
+name = "nice-voxels-base"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "nice-voxels-modding",
+ "nice-voxels-world",
+]
+
+[[package]]
+name = "nice-voxels-modding"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "nice-voxels-world",
+]
+
+[[package]]
+name = "nice-voxels-mods"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "nice-voxels-base",
+ "nice-voxels-modding",
 ]
 
 [[package]]
@@ -4354,6 +4382,8 @@ dependencies = [
  "crc",
  "dirs",
  "jiff",
+ "nice-voxels-base",
+ "nice-voxels-modding",
  "nice-voxels-world",
  "nix",
  "postcard",
@@ -4369,6 +4399,9 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "bytes",
+ "nice-voxels-base",
+ "nice-voxels-modding",
+ "nice-voxels-mods",
  "nice-voxels-multiplayer",
  "nice-voxels-world",
  "tempfile",
