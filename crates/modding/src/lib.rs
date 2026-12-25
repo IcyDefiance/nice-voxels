@@ -84,8 +84,8 @@ pub fn registered_by(mods: fn(&mut App)) -> Arc<Registry> {
 pub trait RegisterExt {
     /// Adds a material. Call it in a plugin's `build`.
     ///
-    /// The order decides the numbers in new worlds and the order players see. It doesn't matter for
-    /// worlds that exist.
+    /// The order decides the order players see, and the numbers in voxels. Worlds that exist are
+    /// adapted when it changes.
     ///
     /// # Panics
     ///
@@ -95,8 +95,8 @@ pub trait RegisterExt {
     /// Says that a material's id was `old` before it became `new`. Call it in a plugin's `build`, and
     /// keep it for as long as players may have worlds with the old id: it does nothing in others.
     ///
-    /// Worlds then keep the material. Without this, `old` becomes a placeholder and `new` is another
-    /// material. It also works for a world that already has both.
+    /// Worlds then keep the material. Without this, opening a world replaces `old` with a material
+    /// called "Missing", for good. It also works for a world that has both.
     ///
     /// ```
     /// # use bevy::prelude::*;
@@ -157,7 +157,7 @@ fn registering<'a>(app: &'a mut App, id: &str) -> Mut<'a, Registering> {
 
 #[cfg(test)]
 mod tests {
-    use nice_voxels_world::{Chunk, ChunkPos, ChunkSource, Voxel, WorldMaterials};
+    use nice_voxels_world::{Chunk, ChunkPos, ChunkSource, Voxel};
 
     use super::*;
 
@@ -205,11 +205,11 @@ mod tests {
             app.register_material(dirt());
         }
         let registry = registered_by(|app| _ = app.add_plugins((stone_mod, MODDING, dirt_mod)));
-        let materials = WorldMaterials::new(registry.materials());
-        assert_eq!(materials.get(1), Some(&stone()));
-        assert_eq!(materials.get(2), Some(&dirt()));
-        let terrain = registry.default_generator().build(0, 0.0, &materials);
-        assert_eq!(terrain.voxel(0, IVec3::ZERO), 2);
+        let materials = registry.materials();
+        assert_eq!(materials.get(2), Some(&stone()));
+        assert_eq!(materials.get(3), Some(&dirt()));
+        let terrain = registry.default_generator().build(0, 0.0, materials);
+        assert_eq!(terrain.voxel(0, IVec3::ZERO), 3);
     }
 
     #[test]

@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 use glam::IVec3;
 
 use crate::chunk::{AIR, CHUNK_SIZE, Voxel, index};
-use crate::material::{MaterialRegistry, RegisterError, WorldMaterials, is_valid_id};
+use crate::material::{MaterialRegistry, RegisterError, is_valid_id};
 use crate::source::ChunkSource;
 use crate::world::split;
 
@@ -35,7 +35,7 @@ impl Generator {
     /// A generator with an id such as `my_mod:islands`, and the ids of the materials it uses.
     ///
     /// `build` makes the terrain of one world, from its seed, the metres between the lowest and
-    /// highest possible ground, and the numbers its materials have there, in the order given here.
+    /// highest possible ground, and the numbers of its materials, in the order given here.
     pub fn new<const N: usize, S: ChunkSource + 'static>(
         id: impl Into<String>,
         materials: [&str; N],
@@ -56,23 +56,16 @@ impl Generator {
         &self.id
     }
 
-    /// Whether a world with these materials has all that it needs.
-    pub fn can_build(&self, materials: &WorldMaterials) -> bool {
-        self.materials
-            .iter()
-            .all(|id| materials.number(id).is_some())
-    }
-
-    /// The terrain of a world with these materials, which must include the generator's.
+    /// The terrain of a world. `materials` must be of the same [`Registry`].
     pub fn build(
         &self,
         seed: u64,
         relief: f32,
-        materials: &WorldMaterials,
+        materials: &MaterialRegistry,
     ) -> Box<dyn ChunkSource> {
         let number = |id: &String| {
             let number = materials.number(id);
-            number.unwrap_or_else(|| panic!("the world has no \"{id}\", which {} uses", self.id))
+            number.unwrap_or_else(|| panic!("there is no \"{id}\", which {} uses", self.id))
         };
         let numbers: Vec<Voxel> = self.materials.iter().map(number).collect();
         (self.build)(seed, relief, &numbers)
@@ -82,7 +75,7 @@ impl Generator {
     /// differently. It can miss a change to something rare.
     ///
     /// Materials count by their place in the generator's list, so neither their ids nor their
-    /// numbers in a world matter. Worked out the first time it's asked for.
+    /// numbers matter. Worked out the first time it's asked for.
     pub fn fingerprint(&self) -> u64 {
         *self.fingerprint.get_or_init(|| {
             let numbers: Vec<Voxel> = (AIR + 1..).take(self.materials.len()).collect();
@@ -92,22 +85,37 @@ impl Generator {
     }
 }
 
-/// FNV-1a over the bytes of chunks around the ground.
+/// The FNV-1a hash, which is the same on every computer.
+pub(crate) struct Fnv(pub u64);
+
+impl Default for Fnv {
+    fn default() -> Self {
+        Self(0xCBF2_9CE4_8422_2325)
+    }
+}
+
+impl Fnv {
+    pub fn add(&mut self, bytes: impl IntoIterator<Item = u8>) {
+        for byte in bytes {
+            self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(0x100_0000_01B3);
+        }
+    }
+}
+
+/// A hash of the bytes of chunks around the ground.
 fn hash_samples(source: &dyn ChunkSource) -> u64 {
     let size = CHUNK_SIZE as i32;
-    let mut hash = 0xCBF2_9CE4_8422_2325_u64;
+    let mut hash = Fnv::default();
     for level in 0..SAMPLE_LEVELS {
         for (x, z) in SAMPLE_COLUMNS {
             let ground = ground(source, (x * size) << level, (z * size) << level) >> level;
             for dy in -1..=1 {
                 let pos = IVec3::new(x, ground.div_euclid(size) + dy, z);
-                for byte in source.chunk(level, pos).to_bytes() {
-                    hash = (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01B3);
-                }
+                hash.add(source.chunk(level, pos).to_bytes());
             }
         }
     }
-    hash
+    hash.0
 }
 
 /// The height above the highest solid voxel in a column. Uses only whole chunks, as reading single
@@ -212,9 +220,9 @@ mod tests {
     }
 
     #[test]
-    fn worlds_get_their_own_numbers() {
+    fn generators_get_their_materials() {
         let ids = ["test:grass", "test:other", "test:stone", "test:dirt"];
-        let materials = WorldMaterials::new(&materials(&ids));
+        let materials = materials(&ids);
         let source = bumps("test:bumps").build(1, 30.0, &materials);
         let top = ground(&*source, 5, 9) - 1;
         let id = |y| {

@@ -14,7 +14,7 @@ use crate::diff::{ChunkDiff, DiffError};
 use crate::edit::{EditCommand, chunk_in_limits};
 use crate::lod::coarse_voxel;
 use crate::lod_tree::Node;
-use crate::material::WorldMaterials;
+use crate::material::MaterialRegistry;
 use crate::source::{ChunkSource, FaceMask, chunk_face_mask};
 use crate::world::{ChunkPos, FACES, LocalPos, VoxelPos, split};
 
@@ -111,7 +111,7 @@ impl EditedWorld {
     pub fn from_diffs(
         base: impl ChunkSource + 'static,
         diffs: impl IntoIterator<Item = (ChunkPos, ChunkDiff)>,
-        materials: &WorldMaterials,
+        materials: &MaterialRegistry,
     ) -> Result<Self, DiffError> {
         let threads = all_threads();
         let world = Self::new(base);
@@ -471,7 +471,7 @@ pub(crate) mod tests {
     use crate::bumps::Bumps;
     use crate::chunk::{AIR, CHUNK_VOLUME};
     use crate::edit::{EditOp, EditShape};
-    use crate::material::testing::{self, STONE, WHITE, WOOD, materials};
+    use crate::material::testing::{self, PLACEABLE, STONE, WHITE, WOOD, materials};
     use crate::mesh::ChunkMesher;
     use crate::source::border_masks;
 
@@ -598,7 +598,10 @@ pub(crate) mod tests {
                 if random.next(3) == 0 {
                     remove(shape)
                 } else {
-                    place(shape, 1 + random.next(8) as Voxel)
+                    place(
+                        shape,
+                        PLACEABLE.start + random.next(PLACEABLE.len() as i32) as Voxel,
+                    )
                 }
             })
             .collect()

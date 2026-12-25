@@ -4,9 +4,11 @@ mod common;
 
 use bevy::prelude::*;
 use common::*;
-use nice_voxels_modding::{Generator, Material, ModdingPlugin, RegisterExt, registered_by};
+use nice_voxels_modding::{
+    Generator, Material, ModdingPlugin, RegisterExt, Registered, registered_by,
+};
 use nice_voxels_multiplayer::{
-    client::{self, ConnectTo, SimMaterials, WorldSettings},
+    client::{self, ConnectTo, WorldSettings},
     link::local_link,
     movement::PredictedPlayer,
     protocol::{PlayerPose, VOXEL_SIZE},
@@ -105,10 +107,9 @@ fn a_world_that_cant_be_loaded_is_left_alone() {
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
 }
 
-/// A mod is removed between two sessions. Its material is numbered after the base ones, though the
-/// mod comes first.
+/// A mod is removed between two sessions, and its material becomes the one for what's missing.
 #[test]
-fn players_see_the_worlds_materials() {
+fn players_can_remove_missing_materials() {
     fn with_ore(app: &mut App) {
         app.register_material(Material::new("my_mod:ore", "Ore", [1, 2, 3]));
         mods(app);
@@ -120,9 +121,9 @@ fn players_see_the_worlds_materials() {
         shape: EditShape::Voxel(at),
         op,
     };
-    for (mods, name) in [
-        (with_ore as fn(&mut App), "Ore"),
-        (mods, "Missing: my_mod:ore"),
+    for (mods, before, after) in [
+        (with_ore as fn(&mut App), None, Some("Ore")),
+        (mods, Some("Missing"), None),
     ] {
         let config = ServerConfig {
             mods,
@@ -135,10 +136,12 @@ fn players_see_the_worlds_materials() {
         run_until("joining", &mut [&mut server, &mut app], |apps| {
             is_playing(apps[1])
         });
-        let materials = app.world().resource::<SimMaterials>().0.clone();
-        assert_eq!(materials.get(WOOD).unwrap().id, "base:wood");
-        let ore = materials.number("my_mod:ore").unwrap();
-        assert_eq!((ore, &*materials.get(ore).unwrap().name), (9, name));
+        let registry = app.world().resource::<Registered>().0.clone();
+        let name = |world: &EditedWorld| {
+            let material = registry.materials().get(world.voxel(0, at));
+            material.map(|material| &*material.name)
+        };
+        assert_eq!(name(&client_world(&app)), before);
 
         look_from(&mut app, at.as_vec3() * VOXEL_SIZE + Vec3::Y);
         run_until("moving", &mut [&mut server, &mut app], |apps| {
@@ -146,16 +149,10 @@ fn players_see_the_worlds_materials() {
             let mut poses = world.query::<&PlayerPose>();
             poses.iter(world).all(|p| p.eye().y > 49.0)
         });
-        let op = match name {
-            "Ore" => EditOp::Place(ore),
-            _ => EditOp::Remove,
-        };
-        let expected = if name == "Ore" { ore } else { AIR };
-        assert_ne!(client_world(&app).voxel(0, at), expected);
-        edit(&mut app, command(op));
+        let ore = registry.materials().number("my_mod:ore");
+        edit(&mut app, command(ore.map_or(EditOp::Remove, EditOp::Place)));
         run_until("editing", &mut [&mut server, &mut app], |apps| {
-            server_world(apps[0]).voxel(0, at) == expected
-                && client_world(apps[1]).voxel(0, at) == expected
+            name(&server_world(apps[0])) == after && name(&client_world(apps[1])) == after
         });
         server::shut_down(server).unwrap();
     }
@@ -217,10 +214,10 @@ fn a_world_keeps_its_generator() {
     run_until("joining", &mut [&mut server, &mut app], |apps| {
         is_playing(apps[1])
     });
-    let materials = app.world().resource::<SimMaterials>().0.clone();
+    let registry = app.world().resource::<Registered>().0.clone();
     for world in [server_world(&server), client_world(&app)] {
         let ground = world.voxel(0, IVec3::new(5, -1, 5));
-        assert_eq!(materials.get(ground).unwrap().id, "base:brick");
+        assert_eq!(registry.materials().get(ground).unwrap().id, "base:brick");
         assert_eq!(world.voxel(0, IVec3::new(5, 0, 5)), AIR);
     }
 }

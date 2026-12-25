@@ -21,8 +21,6 @@ pub mod worlds;
 
 use std::{fmt, io, path::Path};
 
-use nice_voxels_world::MAX_MATERIALS;
-
 /// Why a world can't be loaded or saved. Its text is for the player.
 #[derive(Debug)]
 pub enum SaveError {
@@ -36,8 +34,6 @@ pub enum SaveError {
     UnknownGenerator(String),
     /// The generator with this id makes other terrain than when the world was made.
     ChangedGenerator(String),
-    /// With the materials of all plugins, the world would have more than are allowed.
-    TooManyMaterials,
     /// The contents make no sense.
     Damaged(String),
     /// Another program has the world open.
@@ -73,11 +69,6 @@ impl fmt::Display for SaveError {
             SaveError::ChangedGenerator(id) => write!(
                 f,
                 "it was made with a version of the game whose \"{id}\" generates different terrain"
-            ),
-            SaveError::TooManyMaterials => write!(
-                f,
-                "it has no room for the game's new materials: a world can have {MAX_MATERIALS}, \
-                 including those of mods that are gone"
             ),
             SaveError::Damaged(what) => write!(f, "it's damaged: {what}"),
             SaveError::InUse => write!(f, "it's open in another game or server"),

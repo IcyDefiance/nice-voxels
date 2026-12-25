@@ -35,8 +35,9 @@ use bevy::{
     },
 };
 use nice_voxels_base::terrain::Hills;
+use nice_voxels_modding::Registered;
 use nice_voxels_multiplayer::{
-    client::{EditRequest, SimMaterials, WorldSettings},
+    client::{EditRequest, WorldSettings},
     server::{EditLimits, ServerConfig},
 };
 use nice_voxels_world::{EditCommand, EditOp, EditShape, Voxel};
@@ -202,7 +203,7 @@ fn run(
     mut benchmark: ResMut<Benchmark>,
     streamer: Res<ChunkStreamer>,
     world: Res<WorldSettings>,
-    materials: Res<SimMaterials>,
+    registered: Res<Registered>,
     mut camera: Single<&mut Transform, With<Camera3d>>,
     diagnostics: Res<DiagnosticsStore>,
     mut exit: MessageWriter<AppExit>,
@@ -261,7 +262,7 @@ fn run(
             if edit_frame.is_multiple_of(EDIT_EVERY) {
                 let n = *edit_frame / EDIT_EVERY;
                 if n < EDITS {
-                    let brick = materials.0.number("base:brick").unwrap();
+                    let brick = registered.0.materials().number("base:brick").unwrap();
                     let op = if n.is_multiple_of(2) {
                         EditOp::Place(brick)
                     } else {

@@ -62,7 +62,7 @@ impl Problem {
 
 impl Saver {
     /// Loads the world in `folder`, and starts saving what happens to it.
-    pub fn open(folder: &Path, registry: &Registry) -> Result<(Self, Loaded), SaveError> {
+    pub fn open(folder: &Path, registry: &Arc<Registry>) -> Result<(Self, Loaded), SaveError> {
         let (files, loaded) = files::open(folder, registry)?;
         Ok((Self::start(files)?, loaded))
     }

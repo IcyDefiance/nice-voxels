@@ -1,8 +1,9 @@
 //! What voxels can be made of.
 //!
-//! This crate has no materials of its own. The game's plugins register them in a
-//! [`MaterialRegistry`] under permanent text ids, and voxels hold numbers that only have a meaning
-//! in one world, given by its [`WorldMaterials`].
+//! The game's plugins register their materials in a [`MaterialRegistry`] under permanent text ids.
+//! Voxels hold numbers, which follow from the order of registering, so they only have a meaning
+//! within one build of the game. Saved worlds have a list of ids to go with their numbers, and
+//! [`renumber`](MaterialRegistry::renumber) brings them up to date.
 
 use std::fmt;
 
@@ -11,13 +12,18 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::chunk::{AIR, Voxel};
 use crate::diff::ChunkDiff;
 use crate::edit::{EditCommand, EditOp};
-use crate::generator::Registry;
+use crate::generator::Fnv;
 use crate::replay::ChunkDiffs;
 
 /// The most bytes in a material's id.
 pub const MAX_ID_BYTES: usize = 64;
-/// The most materials in a world.
-pub const MAX_MATERIALS: usize = 8192;
+/// The most materials there can be, including [`MISSING`]. Numbers up to here take at most two bytes
+/// in a message. With three, what changed in a single chunk might not fit in one.
+pub const MAX_MATERIALS: usize = (1 << 14) - 1;
+
+/// The number of the material that replaces those whose mod is gone. Every registry has it.
+pub const MISSING: Voxel = 1;
+const MISSING_ID: &str = "base:missing";
 
 /// Something voxels can be made of. All materials are opaque and solid.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,17 +40,8 @@ pub struct Material {
 }
 
 impl Material {
-    /// What stands in for a material whose mod is gone. Players can remove it.
-    fn placeholder(id: &str) -> Self {
-        Self {
-            id: id.into(),
-            name: format!("Missing: {id}"),
-            color: [255, 0, 255],
-            placeable: false,
-        }
-    }
-
-    /// A material that players can place.
+    /// A material that players can place. For one they can't, set [`placeable`](Self::placeable) to
+    /// false afterwards.
     pub fn new(id: impl Into<String>, name: impl Into<String>, color: [u8; 3]) -> Self {
         Self {
             id: id.into(),
@@ -55,21 +52,31 @@ impl Material {
     }
 }
 
-/// Every material this program knows, in the order they were registered.
-#[derive(Clone, Debug, Default)]
+/// Every material this program knows, and what the numbers in voxels mean. [`AIR`] isn't a material.
+#[derive(Clone, Debug)]
 pub struct MaterialRegistry {
+    /// Material `n` is at `n - 1`.
     materials: Vec<Material>,
+    numbers: FxHashMap<String, Voxel>,
     /// From old ids to new ones.
     renames: FxHashMap<String, String>,
 }
 
-impl MaterialRegistry {
-    /// Whether there's a material with this id.
-    pub fn contains(&self, id: &str) -> bool {
-        self.materials.iter().any(|m| m.id == id)
+/// Only has [`MISSING`].
+impl Default for MaterialRegistry {
+    fn default() -> Self {
+        let mut missing = Material::new(MISSING_ID, "Missing", [255, 0, 255]);
+        missing.placeable = false;
+        Self {
+            numbers: FxHashMap::from_iter([(missing.id.clone(), MISSING)]),
+            materials: vec![missing],
+            renames: FxHashMap::default(),
+        }
     }
+}
 
-    /// Adds a material. Its id must be well formed and new.
+impl MaterialRegistry {
+    /// Adds a material, with the next number. Its id must be well formed and new.
     pub fn register(&mut self, material: Material) -> Result<(), RegisterError> {
         if !is_valid_id(&material.id) {
             return Err(RegisterError::BadId(material.id));
@@ -80,12 +87,12 @@ impl MaterialRegistry {
         if self.materials.len() == MAX_MATERIALS {
             return Err(RegisterError::TooMany(material.id));
         }
+        let number = self.materials.len() as Voxel + 1;
+        self.numbers.insert(material.id.clone(), number);
         self.materials.push(material);
         Ok(())
     }
-}
 
-impl MaterialRegistry {
     /// Says that the material `new` used to be called `old`, so that saved worlds keep it. `new` may
     /// have been renamed again. A rename should stay for as long as there may be worlds with `old`.
     pub fn rename(&mut self, old: &str, new: &str) -> Result<(), RegisterError> {
@@ -123,6 +130,91 @@ impl MaterialRegistry {
         }
         self.renames = resolved;
         Ok(())
+    }
+
+    /// Whether there's a material with this id.
+    pub fn contains(&self, id: &str) -> bool {
+        self.numbers.contains_key(id)
+    }
+
+    /// The material with this number, if there is one. There is none for [`AIR`].
+    pub fn get(&self, voxel: Voxel) -> Option<&Material> {
+        self.materials.get(usize::from(voxel).checked_sub(1)?)
+    }
+
+    /// The number of the material with this id.
+    pub fn number(&self, id: &str) -> Option<Voxel> {
+        self.numbers.get(id).copied()
+    }
+
+    /// Every material with its number, in order.
+    pub fn iter(&self) -> impl Iterator<Item = (Voxel, &Material)> {
+        (AIR + 1..).zip(&self.materials)
+    }
+
+    /// The materials players can place, with their numbers, in order.
+    pub fn placeable(&self) -> impl Iterator<Item = (Voxel, &Material)> {
+        self.iter().filter(|(_, material)| material.placeable)
+    }
+
+    /// The ids of all materials in order, to save next to voxels for [`renumber`](Self::renumber).
+    pub fn ids(&self) -> Vec<String> {
+        self.materials.iter().map(|m| m.id.clone()).collect()
+    }
+
+    /// A hash of every material and its number, to notice a server or client with other mods.
+    pub fn fingerprint(&self) -> u64 {
+        let mut hash = Fnv::default();
+        for material in &self.materials {
+            for text in [&material.id, &material.name] {
+                hash.add(text.bytes());
+                // Marks the end, as it's never in a text.
+                hash.add([0xFF]);
+            }
+            hash.add(material.color);
+            hash.add([material.placeable.into()]);
+        }
+        hash.0
+    }
+
+    /// Changes the numbers in a saved world, and in the edits made to it since, to those of this
+    /// registry. `ids` is the list saved with the world: the first is what 1 meant, and an empty one
+    /// was unused.
+    ///
+    /// Renamed materials are found under their new ids. Those that aren't registered become
+    /// [`MISSING`], for good. Returns the ids of those that were in use.
+    ///
+    /// `None` if the list is too long, has an id that's badly formed or there twice, or lacks a
+    /// number that's in use. Some numbers may have changed by then.
+    pub fn renumber(
+        &self,
+        ids: &[String],
+        diffs: &mut ChunkDiffs,
+        edits: &mut [EditCommand],
+    ) -> Option<Vec<String>> {
+        let mut seen = FxHashSet::default();
+        let mut used = ids.iter().filter(|id| !id.is_empty());
+        if ids.len() > MAX_MATERIALS || !used.all(|id| is_valid_id(id) && seen.insert(id)) {
+            return None;
+        }
+        let number = |id: &String| {
+            let id = self.renames.get(id).unwrap_or(id);
+            (!id.is_empty()).then(|| self.number(id).unwrap_or(MISSING))
+        };
+        let numbers: Vec<Option<Voxel>> = ids.iter().map(number).collect();
+        let mut lost = vec![false; ids.len()];
+        let placed = edits.iter_mut().filter_map(|edit| match &mut edit.op {
+            EditOp::Place(voxel) => Some(voxel),
+            EditOp::Remove => None,
+        });
+        let in_chunks = diffs.values_mut().flat_map(ChunkDiff::voxels_mut);
+        for voxel in in_chunks.chain(placed).filter(|voxel| **voxel != AIR) {
+            let old = usize::from(*voxel) - 1;
+            *voxel = (*numbers.get(old)?)?;
+            lost[old] |= *voxel == MISSING && ids[old] != MISSING_ID;
+        }
+        let lost = ids.iter().zip(lost).filter(|(_, lost)| *lost);
+        Some(lost.map(|(id, _)| id.clone()).collect())
     }
 }
 
@@ -203,180 +295,28 @@ impl fmt::Display for RegisterError {
 
 impl std::error::Error for RegisterError {}
 
-/// What each number in a world's voxels means. [`AIR`] isn't a material.
-#[derive(Clone, Debug, Default)]
-pub struct WorldMaterials {
-    /// Material `n` is at `n - 1`. `None` if the number is no longer used, as its material was
-    /// renamed to another in the list.
-    materials: Vec<Option<Material>>,
-    numbers: FxHashMap<String, Voxel>,
-}
-
-impl WorldMaterials {
-    /// The materials of a new world: all that are registered, numbered from 1 in that order.
-    pub fn new(registry: &MaterialRegistry) -> Self {
-        Self::numbered(registry.materials.iter().cloned().map(Some).collect())
-    }
-
-    /// The materials of a world that exists, from its list of ids. Those that aren't registered get a
-    /// placeholder, and an empty id means that the number isn't used. `None` if the list is too long,
-    /// or has an id that's badly formed or there twice.
-    pub fn from_ids(registry: &MaterialRegistry, ids: &[String]) -> Option<Self> {
-        let mut seen = FxHashSet::default();
-        let mut used = ids.iter().filter(|id| !id.is_empty());
-        if ids.len() > MAX_MATERIALS || !used.all(|id| is_valid_id(id) && seen.insert(id)) {
-            return None;
-        }
-        let known: FxHashMap<&str, &Material> =
-            registry.materials.iter().map(|m| (&*m.id, m)).collect();
-        let material = |id: &String| match known.get(&**id) {
-            _ if id.is_empty() => None,
-            Some(material) => Some((*material).clone()),
-            None => Some(Material::placeholder(id)),
-        };
-        Some(Self::numbered(ids.iter().map(material).collect()))
-    }
-
-    /// Adds the registered materials that the world doesn't have yet, after those it has. Returns
-    /// how many, or an error if there's no room for them all.
-    pub fn add_registered(&mut self, registry: &MaterialRegistry) -> Result<usize, RegisterError> {
-        let before = self.materials.len();
-        let new = registry
-            .materials
-            .iter()
-            .filter(|m| self.number(&m.id).is_none());
-        let new: Vec<_> = new.cloned().collect();
-        if let Some(extra) = new.get(MAX_MATERIALS - before) {
-            return Err(RegisterError::TooMany(extra.id.clone()));
-        }
-        self.materials.extend(new.into_iter().map(Some));
-        *self = Self::numbered(std::mem::take(&mut self.materials));
-        Ok(self.materials.len() - before)
-    }
-
-    /// The ids of materials that aren't registered in `registry`.
-    pub fn missing<'a>(&'a self, registry: &MaterialRegistry) -> impl Iterator<Item = &'a str> {
-        let ids = self.iter().map(|(_, m)| &*m.id);
-        ids.filter(|id| !registry.contains(id))
-    }
-
-    /// Gives renamed materials their new ids. Do this before
-    /// [adding new ones](Self::add_registered), so that they keep their numbers.
-    pub fn rename(&mut self, registry: &Registry) -> Renamed {
-        let registered = registry.materials();
-        let mut renamed = Renamed::default();
-        for (slot, number) in self.materials.iter_mut().zip(AIR + 1..) {
-            let Some(new) = slot.as_ref().and_then(|m| registered.renames.get(&m.id)) else {
-                continue;
-            };
-            renamed.count += 1;
-            if let Some(&other) = self.numbers.get(new) {
-                renamed.numbers.insert(number, other);
-                *slot = None;
-            } else {
-                *slot = registered.materials.iter().find(|m| m.id == *new).cloned();
-                self.numbers.insert(new.clone(), number);
-            }
-        }
-        self.numbers
-            .retain(|id, _| !registered.renames.contains_key(id));
-        renamed
-    }
-
-    fn numbered(materials: Vec<Option<Material>>) -> Self {
-        let mut all = Self {
-            materials,
-            numbers: FxHashMap::default(),
-        };
-        all.numbers = all.iter().map(|(n, m)| (m.id.clone(), n)).collect();
-        all
-    }
-
-    /// The ids of all materials, for [`from_ids`](Self::from_ids).
-    pub fn ids(&self) -> Vec<String> {
-        let id = |m: &Option<Material>| m.as_ref().map(|m| m.id.clone());
-        self.materials
-            .iter()
-            .map(|m| id(m).unwrap_or_default())
-            .collect()
-    }
-
-    /// The material with this number, if there is one. There is none for [`AIR`].
-    pub fn get(&self, voxel: Voxel) -> Option<&Material> {
-        self.materials
-            .get(usize::from(voxel).checked_sub(1)?)?
-            .as_ref()
-    }
-
-    /// The number of the material with this id.
-    pub fn number(&self, id: &str) -> Option<Voxel> {
-        self.numbers.get(id).copied()
-    }
-
-    /// Every material with its number, in order.
-    pub fn iter(&self) -> impl Iterator<Item = (Voxel, &Material)> {
-        let numbered = (AIR + 1..).zip(&self.materials);
-        numbered.filter_map(|(number, material)| Some((number, material.as_ref()?)))
-    }
-
-    /// The materials players can place, with their numbers, in order.
-    pub fn placeable(&self) -> impl Iterator<Item = (Voxel, &Material)> {
-        self.iter().filter(|(_, material)| material.placeable)
-    }
-}
-
-/// What [`WorldMaterials::rename`] did.
-#[derive(Debug, Default)]
-pub struct Renamed {
-    /// How many materials have a new id.
-    pub count: usize,
-    /// If a world had both the old and the new id, voxels have to change from the first number to
-    /// the second.
-    numbers: FxHashMap<Voxel, Voxel>,
-}
-
-impl Renamed {
-    /// Brings a saved world, and the edits made to it since, in line with its renamed materials.
-    pub fn update(&self, diffs: &mut ChunkDiffs, edits: &mut [EditCommand]) {
-        if self.numbers.is_empty() {
-            return;
-        }
-        let placed = edits.iter_mut().filter_map(|edit| match &mut edit.op {
-            EditOp::Place(voxel) => Some(voxel),
-            EditOp::Remove => None,
-        });
-        for voxel in diffs
-            .values_mut()
-            .flat_map(ChunkDiff::voxels_mut)
-            .chain(placed)
-        {
-            if let Some(new) = self.numbers.get(voxel) {
-                *voxel = *new;
-            }
-        }
-    }
-}
-
 /// Materials for this crate's own tests.
 #[cfg(test)]
 pub(crate) mod testing {
     use super::*;
 
-    pub const STONE: Voxel = 1;
-    pub const WOOD: Voxel = 5;
-    pub const BRICK: Voxel = 6;
-    pub const WHITE: Voxel = 7;
-    /// How many there are. Players can place all but the last.
-    pub const COUNT: Voxel = 9;
+    pub const STONE: Voxel = 2;
+    pub const WOOD: Voxel = 6;
+    pub const BRICK: Voxel = 7;
+    pub const WHITE: Voxel = 8;
+    /// The materials players can place.
+    pub const PLACEABLE: std::ops::Range<Voxel> = 2..10;
+    /// The last material. Players can't place it.
+    pub const LOCKED: Voxel = 10;
 
-    pub fn materials() -> WorldMaterials {
+    pub fn materials() -> MaterialRegistry {
         let mut registry = MaterialRegistry::default();
-        for i in 1..=COUNT {
+        for i in STONE..=LOCKED {
             let mut material = Material::new(format!("test:m{i}"), format!("M{i}"), [0; 3]);
-            material.placeable = i < COUNT;
+            material.placeable = PLACEABLE.contains(&i);
             registry.register(material).unwrap();
         }
-        WorldMaterials::new(&registry)
+        registry
     }
 }
 
@@ -385,7 +325,7 @@ mod tests {
     use glam::IVec3;
 
     use super::{testing::*, *};
-    use crate::{Chunk, EditShape, Generator, bumps::Bumps};
+    use crate::{Chunk, EditShape, Generator, Registry, bumps::Bumps};
 
     fn register(ids: &[&str]) -> Result<MaterialRegistry, RegisterError> {
         let mut registry = MaterialRegistry::default();
@@ -410,66 +350,73 @@ mod tests {
                 RegisterError::BadId(bad.into())
             );
         }
-        assert_eq!(
-            register(&["a:b", "a:c", "a:b"]).unwrap_err(),
-            RegisterError::Duplicate("a:b".into())
-        );
-    }
-
-    #[test]
-    fn saved_lists_decide_the_numbers() {
-        let registry = register(&["a:a", "a:b", "a:c"]).unwrap();
-        let list = |ids: &[&str]| {
-            let ids: Vec<_> = ids.iter().map(|id| id.to_string()).collect();
-            WorldMaterials::from_ids(&registry, &ids)
-        };
-        let materials = list(&["a:c", "a:a"]).unwrap();
-        assert_eq!(materials.number("a:c"), Some(1));
-        assert_eq!(materials.number("a:a"), Some(2));
-        assert_eq!(materials.number("a:b"), None);
-        assert_eq!(materials.get(1).unwrap().id, "a:c");
-        assert!(materials.get(3).is_none());
-        assert_eq!(materials.ids(), ["a:c", "a:a"]);
-
-        let too_many: Vec<_> = (0..=MAX_MATERIALS).map(|i| format!("a:m{i}")).collect();
-        let too_many: Vec<_> = too_many.iter().map(|id| &**id).collect();
-        for impossible in [
-            &["a:a", "a:a"][..],
-            &["a:d", "a:d"],
-            &["a:a", "b"],
-            &too_many,
-        ] {
-            assert!(list(impossible).is_none());
+        for ids in [&["a:b", "a:c", "a:b"][..], &[MISSING_ID]] {
+            let last = ids.last().unwrap().to_string();
+            assert_eq!(register(ids).unwrap_err(), RegisterError::Duplicate(last));
         }
     }
 
     #[test]
-    fn worlds_outlive_mods() {
-        let ids = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
-        let registry = register(&["new:x", "a:a", "new:y"]).unwrap();
-        let mut materials = WorldMaterials::from_ids(&registry, &ids(&["a:a", "gone:b"])).unwrap();
-        let placeholder = materials.get(2).unwrap().clone();
-        assert_eq!(placeholder.name, "Missing: gone:b");
-        assert_eq!(
-            materials.placeable().map(|(n, _)| n).collect::<Vec<_>>(),
-            [1]
-        );
-        assert_eq!(materials.missing(&registry).collect::<Vec<_>>(), ["gone:b"]);
+    fn there_is_a_limit() {
+        let mut registry = MaterialRegistry::default();
+        let material = |i| Material::new(format!("a:m{i}"), "", [0; 3]);
+        for i in 1..MAX_MATERIALS {
+            registry.register(material(i)).unwrap();
+        }
+        assert!(matches!(
+            registry.register(material(MAX_MATERIALS)),
+            Err(RegisterError::TooMany(_))
+        ));
+        let last = registry.iter().last().unwrap().0;
+        assert_eq!(usize::from(last), MAX_MATERIALS);
+    }
 
-        assert_eq!(materials.add_registered(&registry), Ok(2));
-        assert_eq!(materials.ids(), ["a:a", "gone:b", "new:x", "new:y"]);
-        assert_eq!(materials.number("new:y"), Some(4));
-        assert_eq!(materials.get(2), Some(&placeholder));
-        assert_eq!(materials.add_registered(&registry), Ok(0));
+    #[test]
+    fn numbers_and_ids_match() {
+        let registry = register(&["b:x", "a:y", "b:a"]).unwrap();
+        for (number, id) in [(MISSING, MISSING_ID), (2, "b:x"), (3, "a:y"), (4, "b:a")] {
+            assert_eq!(registry.number(id), Some(number));
+            assert_eq!(registry.get(number).unwrap().id, id);
+            assert_eq!(registry.ids()[usize::from(number) - 1], id);
+        }
+        assert_eq!(registry.number("a:x"), None);
+        assert!(registry.get(AIR).is_none() && registry.get(5).is_none());
+        assert!(registry.get(Voxel::MAX).is_none());
+    }
 
-        // There's room for one of the two.
-        let full: Vec<_> = (1..MAX_MATERIALS).map(|i| format!("gone:m{i}")).collect();
-        let mut materials = WorldMaterials::from_ids(&registry, &full).unwrap();
-        let error = materials.add_registered(&registry).unwrap_err();
-        assert_eq!(error, RegisterError::TooMany("a:a".into()));
-        assert_eq!(materials.ids(), full);
-        let one = register(&["new:x"]).unwrap();
-        assert_eq!(materials.add_registered(&one), Ok(1));
+    #[test]
+    fn some_materials_are_not_for_players() {
+        let materials = materials();
+        assert_eq!(materials.iter().count(), usize::from(LOCKED));
+        assert!(materials.placeable().map(|(n, _)| n).eq(PLACEABLE));
+    }
+
+    #[test]
+    fn fingerprints_show_any_difference() {
+        let original = Material::new("a:b", "Name", [1, 2, 3]);
+        let other = Material::new("a:c", "Name", [1, 2, 3]);
+        let fingerprint = |materials: &[&Material]| {
+            let mut registry = MaterialRegistry::default();
+            for material in materials {
+                registry.register((*material).clone()).unwrap();
+            }
+            registry.fingerprint()
+        };
+        let mut changed = [(); 4].map(|_| original.clone());
+        changed[0].id = "a:d".into();
+        changed[1].name = "Other".into();
+        changed[2].color = [1, 2, 4];
+        changed[3].placeable = false;
+        let mut all: Vec<u64> = changed.iter().map(|m| fingerprint(&[m])).collect();
+        all.extend([
+            fingerprint(&[]),
+            fingerprint(&[&original]),
+            fingerprint(&[&original, &other]),
+            fingerprint(&[&other, &original]),
+        ]);
+        assert_eq!(fingerprint(&[&original]), all[5]);
+        let different: FxHashSet<u64> = all.iter().copied().collect();
+        assert_eq!(different.len(), all.len());
     }
 
     fn renaming(ids: &[&str], renames: &[(&str, &str)]) -> Result<Registry, RegisterError> {
@@ -510,116 +457,82 @@ mod tests {
         }
     }
 
-    #[test]
-    fn renamed_materials_keep_their_numbers() {
-        let renames = [("a:old", "a:mid"), ("a:mid", "a:new")];
-        let registry = renaming(&["a:new", "a:x"], &renames).unwrap();
-        let world = |ids: &[&str]| {
-            let ids: Vec<_> = ids.iter().map(|id| id.to_string()).collect();
-            let mut world = WorldMaterials::from_ids(registry.materials(), &ids).unwrap();
-            let renamed = world.rename(&registry);
-            (world, renamed)
-        };
-        let (materials, renamed) = world(&["a:x", "a:old"]);
-        assert_eq!((renamed.count, renamed.numbers.len()), (1, 0));
-        assert_eq!(materials.ids(), ["a:x", "a:new"]);
-        assert_eq!(materials.number("a:new"), Some(2));
-        assert_eq!(materials.number("a:old"), None);
-        assert_eq!(materials.get(2).unwrap().name, "Name");
-        assert_eq!(world(&["a:x", "a:new"]).1.count, 0);
-
-        // With several of the ids in one world, one number takes over from the others.
-        for (ids, after, numbers) in [
-            (
-                ["a:old", "a:x", "a:new"],
-                ["", "a:x", "a:new"],
-                &[(1, 3)][..],
-            ),
-            (["a:new", "a:x", "a:old"], ["a:new", "a:x", ""], &[(3, 1)]),
-            (["a:old", "a:x", "a:mid"], ["a:new", "a:x", ""], &[(3, 1)]),
-            (
-                ["a:mid", "a:old", "a:new"],
-                ["", "", "a:new"],
-                &[(1, 3), (2, 3)],
-            ),
-        ] {
-            let (mut materials, renamed) = world(&ids);
-            assert_eq!(materials.ids(), after);
-            assert_eq!(renamed.numbers, numbers.iter().copied().collect());
-            assert!(numbers.iter().all(|(old, _)| materials.get(*old).is_none()));
-            // The list can be read back, and unused numbers aren't given out again.
-            let ids = materials.ids();
-            let read = WorldMaterials::from_ids(registry.materials(), &ids).unwrap();
-            assert_eq!(read.ids(), after);
-            let added = materials.add_registered(registry.materials()).unwrap();
-            assert_eq!(materials.ids().len(), 3 + added);
-            assert_eq!(materials.ids()[..3], after);
+    /// Saves a world with `ids` and one voxel for each of `used`, renumbers it, and returns the ids
+    /// of those voxels and of what was lost. `None` if it's refused.
+    fn reopened(
+        registry: &MaterialRegistry,
+        ids: &[&str],
+        used: &[Voxel],
+    ) -> Option<(Vec<String>, Vec<String>)> {
+        let ids: Vec<_> = ids.iter().map(|id| id.to_string()).collect();
+        let mut chunk = Chunk::AIR;
+        for (i, &voxel) in used.iter().enumerate() {
+            chunk.set(i, voxel);
         }
-    }
-
-    #[test]
-    fn renaming_updates_voxels_and_edits() {
-        let mut edited = Chunk::Uniform(STONE);
-        for (i, voxel) in [(0, WOOD), (1, BRICK), (5, AIR)] {
-            edited.set(i, voxel);
-        }
-        let diff = ChunkDiff::between(&Chunk::Uniform(STONE), &edited);
+        let diff = ChunkDiff::between(&Chunk::AIR, &chunk);
         let mut diffs = ChunkDiffs::from_iter([(IVec3::ZERO, diff)]);
-        let edit = |op| EditCommand {
+        let place = |&voxel: &Voxel| EditCommand {
             shape: EditShape::Voxel(IVec3::ZERO),
-            op,
+            op: EditOp::Place(voxel),
         };
-        let mut edits = [EditOp::Place(WOOD), EditOp::Remove, EditOp::Place(WHITE)].map(edit);
-        let renamed = Renamed {
-            count: 1,
-            numbers: FxHashMap::from_iter([(WOOD, BRICK)]),
-        };
-        renamed.update(&mut diffs, &mut edits);
-        assert_eq!(
-            edits,
-            [EditOp::Place(BRICK), EditOp::Remove, EditOp::Place(WHITE)].map(edit)
-        );
-        let (chunk, _) = diffs[&IVec3::ZERO]
-            .apply_to(&Chunk::Uniform(STONE), &materials())
-            .unwrap();
-        assert_eq!(
-            [0, 1, 2, 5].map(|i| chunk.get(i)),
-            [BRICK, BRICK, STONE, AIR]
-        );
+        let mut edits: Vec<_> = used.iter().map(place).collect();
+        let lost = registry.renumber(&ids, &mut diffs, &mut edits)?;
+        let (chunk, _) = diffs[&IVec3::ZERO].apply_to(&Chunk::AIR, registry).unwrap();
+        let after: Vec<Voxel> = (0..used.len()).map(|i| chunk.get(i)).collect();
+        // Edits change in the same way.
+        assert_eq!(edits, after.iter().map(place).collect::<Vec<_>>());
+        let id = |voxel| registry.get(voxel).unwrap().id.clone();
+        Some((after.into_iter().map(id).collect(), lost))
     }
 
     #[test]
-    fn there_is_a_limit() {
-        let mut registry = MaterialRegistry::default();
-        let material = |i| Material::new(format!("a:m{i}"), "", [0; 3]);
-        for i in 0..MAX_MATERIALS {
-            registry.register(material(i)).unwrap();
+    fn worlds_get_the_registrys_numbers() {
+        let registry = register(&["a:a", "a:b", "a:c"]).unwrap();
+        let open = |ids: &[&str], used: &[Voxel]| reopened(&registry, ids, used);
+        let (after, lost) = open(&["a:c", "a:a", "", "a:b"], &[1, 2, 4, 1]).unwrap();
+        assert_eq!(after, ["a:c", "a:a", "a:b", "a:c"]);
+        assert!(lost.is_empty());
+
+        // Two mods are gone, but only one had materials in this world.
+        let gone = ["gone:x", "a:a", "gone:y"];
+        let (after, lost) = open(&gone, &[1, 2, 1]).unwrap();
+        assert_eq!(after, [MISSING_ID, "a:a", MISSING_ID]);
+        assert_eq!(lost, ["gone:x"]);
+        // What's missing already isn't lost again.
+        let (after, lost) = open(&[MISSING_ID, "a:a"], &[1, 2]).unwrap();
+        assert_eq!(after, [MISSING_ID, "a:a"]);
+        assert!(lost.is_empty());
+
+        let too_many: Vec<_> = (0..=MAX_MATERIALS).map(|i| format!("a:m{i}")).collect();
+        let too_many: Vec<_> = too_many.iter().map(|id| &**id).collect();
+        for (ids, used) in [
+            (&["a:a", "a:a"][..], &[1][..]),
+            (&["gone:x", "gone:x"], &[1]),
+            (&["a:a", "b"], &[1]),
+            (&too_many, &[1]),
+            // Numbers that aren't in the list.
+            (&["a:a", "a:b"], &[1, 3]),
+            (&["a:a", "", "a:b"], &[2]),
+            (&["a:a"], &[Voxel::MAX]),
+        ] {
+            assert_eq!(open(ids, used), None);
         }
-        assert!(matches!(
-            registry.register(material(MAX_MATERIALS)),
-            Err(RegisterError::TooMany(_))
-        ));
-        let last = WorldMaterials::new(&registry).iter().last().unwrap().0;
-        assert_eq!(usize::from(last), MAX_MATERIALS);
     }
 
     #[test]
-    fn numbers_and_ids_match() {
-        let registry = register(&["b:x", "a:y", "b:a"]).unwrap();
-        let world = WorldMaterials::new(&registry);
-        for (number, id) in [(1, "b:x"), (2, "a:y"), (3, "b:a")] {
-            assert_eq!(world.number(id), Some(number));
-            assert_eq!(world.get(number).unwrap().id, id);
+    fn worlds_keep_renamed_materials() {
+        let renames = [("a:old", "a:mid"), ("a:mid", "a:new")];
+        let registry = renaming(&["a:x", "a:new"], &renames).unwrap();
+        for ids in [
+            ["a:old", "a:x", "gone:x"],
+            // A world may have several of the ids. They become one material.
+            ["a:old", "a:x", "a:new"],
+            ["a:mid", "a:x", "a:old"],
+        ] {
+            let (after, lost) = reopened(registry.materials(), &ids, &[1, 2, 3]).unwrap();
+            assert_eq!(after[..2], ["a:new", "a:x"]);
+            assert_eq!(after[2] == MISSING_ID, ids[2] == "gone:x");
+            assert_eq!(lost.is_empty(), ids[2] != "gone:x");
         }
-        assert_eq!(world.number("a:x"), None);
-        assert!(world.get(AIR).is_none() && world.get(4).is_none());
-        assert!(world.get(Voxel::MAX).is_none());
-    }
-
-    #[test]
-    fn some_materials_are_not_for_players() {
-        let world = materials();
-        assert_eq!(world.iter().count(), usize::from(COUNT));
-        assert!(world.placeable().map(|(n, _)| n).eq(1..COUNT));
     }
 }

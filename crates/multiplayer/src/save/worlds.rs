@@ -10,7 +10,7 @@ use std::{
 };
 
 use jiff::Timestamp;
-use nice_voxels_world::{Registry, WorldMaterials};
+use nice_voxels_world::Registry;
 
 use super::{
     SaveError, backups,
@@ -148,7 +148,7 @@ impl Worlds {
                 number: 1,
                 saved_at: Timestamp::now().as_second(),
             },
-            materials: WorldMaterials::new(self.registry.materials()).ids(),
+            materials: self.registry.materials().ids(),
             chunks: Default::default(),
             owner: None,
         };

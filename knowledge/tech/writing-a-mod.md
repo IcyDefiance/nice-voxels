@@ -6,7 +6,7 @@ tags: [modding, materials, terrain]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/modding
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-25T03:46:57Z"
+  at: "2026-12-25T04:33:02Z"
 ---
 
 # Overview
@@ -90,7 +90,7 @@ To put it in the game:
 
 1. Add `"crates/plains"` to the workspace's members in the root `Cargo.toml`.
 2. In `crates/mods/Cargo.toml`, add `plains = { path = "../plains" }` to the dependencies, and raise the version.
-3. In `crates/mods/src/lib.rs`, add `plains::plugin` to the list of plugins. The order only decides the order of materials in new worlds.
+3. In `crates/mods/src/lib.rs`, add `plains::plugin` to the list of plugins. The order decides the order of materials in the game.
 4. To use its terrain for new worlds, set `default_generator` to `"plains:flat"` there. Worlds that exist keep theirs.
 
 The new material goes into worlds that exist too. There's no way yet to pick any but the first eight materials in the game.
@@ -107,7 +107,7 @@ Players' worlds refer to a mod's things by id, and hold only what differs from t
   ```
 
   Its name, its colour and whether players can place it can change at any time.
-* **Removing a material** leaves magenta placeholders in worlds that have it. Players can remove them, and they become the real material again if it returns.
+* **Removing a material** turns it into a magenta one called "Missing" in worlds that have it, for good. Players can remove that. The original world is kept with its backups.
 * **A generator must give the same voxels forever** for the same seed, relief and position, on every computer. To change it, register the new one under a new id and keep the old one. A world whose generator is gone or has changed can't be opened.
   * Use only basic arithmetic and `sqrt` on floats. Functions such as `sin` and `powf` may differ between computers.
   * Keep a test like the one above. To get the number, run it with a wrong one. If it fails later, the terrain has changed.
@@ -115,7 +115,7 @@ Players' worlds refer to a mod's things by id, and hold only what differs from t
 
 # Playing together
 
-* **Raise the version in `crates/mods/Cargo.toml` with every release that changes a mod.** A client can only join a server of the same game and version, and nothing else notices that their materials differ.
+* **Raise the version in `crates/mods/Cargo.toml` with every release that changes a mod.** A client can only join a server of the same game and version, and without a new version, players can't tell which build they have. Builds with other materials or terrain can't join each other in any case.
 * A game made from other mods needs a name of its own, in `crates/mods/src/lib.rs`. The name must not change afterwards.
 
 # Two apps

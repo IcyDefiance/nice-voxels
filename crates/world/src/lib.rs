@@ -5,7 +5,8 @@
 //!
 //! An [`EditedWorld`] is terrain generated from a seed, plus the chunks players have edited.
 //! Players change it only with [`EditCommand`]s. Saving or sending a world takes only what
-//! differs from the generated terrain. Voxels are numbers; [`WorldMaterials`] says what they mean.
+//! differs from the generated terrain. Voxels are numbers; a
+//! [`MaterialRegistry`] says what they mean.
 //!
 //! Materials and terrain generators come from the game's plugins, in a [`Registry`].
 //!
@@ -40,8 +41,7 @@ pub use generator::{Generator, Registry};
 pub use lod::downsample;
 pub use lod_tree::{Change, LodSettings, LodTree, Node};
 pub use material::{
-    MAX_ID_BYTES, MAX_MATERIALS, Material, MaterialRegistry, RegisterError, Renamed,
-    WorldMaterials, is_valid_id,
+    MAX_ID_BYTES, MAX_MATERIALS, MISSING, Material, MaterialRegistry, RegisterError, is_valid_id,
 };
 pub use mesh::{ChunkMesher, Quad};
 pub use raycast::{Hit, raycast};

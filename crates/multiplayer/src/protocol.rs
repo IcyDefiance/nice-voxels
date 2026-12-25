@@ -13,7 +13,7 @@ use nice_voxels_world::{
 use serde::{Deserialize, Serialize};
 
 /// Change this when messages or their meaning change, so that old clients are refused.
-pub const PROTOCOL_VERSION: u32 = 6;
+pub const PROTOCOL_VERSION: u32 = 7;
 /// The port a server listens on unless told otherwise.
 pub const DEFAULT_PORT: u16 = 24_250;
 /// The width of a voxel in metres. Positions of players are in metres, and of voxels in voxels.
@@ -22,7 +22,7 @@ pub const VOXEL_SIZE: f32 = 0.25;
 /// The largest message a server accepts, in bytes.
 pub const MAX_CLIENT_MESSAGE: usize = 1024;
 /// The largest message a client accepts, in bytes. A single chunk's differences take at most about
-/// 715 kB: three bytes for each voxel.
+/// 953 kB: four bytes for each voxel.
 pub const MAX_SERVER_MESSAGE: usize = 1024 * 1024;
 /// The most edited chunks a client accepts when joining.
 pub const MAX_JOIN_CHUNKS: u32 = 1 << 20;
@@ -199,8 +199,9 @@ pub enum WorldMessage {
         /// generator, as clients generate the terrain themselves.
         generator: String,
         fingerprint: u64,
-        /// The ids of the world's materials. The first has number 1. Unused numbers have an empty id.
-        materials: Vec<String>,
+        /// The [`fingerprint`](nice_voxels_world::MaterialRegistry::fingerprint) of the server's
+        /// materials. The client must have the same, as voxels only hold their numbers.
+        materials: u64,
         /// Where the player starts.
         start: PlayerPose,
         /// Whether players may fly.

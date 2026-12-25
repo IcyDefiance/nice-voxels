@@ -10,7 +10,7 @@ use glam::{DVec3, IVec3};
 use serde::{Deserialize, Serialize};
 
 use crate::chunk::{AIR, CHUNK_SIZE, Voxel};
-use crate::material::WorldMaterials;
+use crate::material::MaterialRegistry;
 use crate::world::{BLOCK, ChunkPos, VoxelPos};
 
 /// How far a player can reach, in voxels from their eye: 4.5 m.
@@ -97,9 +97,9 @@ pub struct EditCommand {
 }
 
 impl EditCommand {
-    /// Checks what must hold for any edit in a world with these materials, including those already
-    /// made. For what a player asks for, use [`validate_request`](Self::validate_request).
-    pub fn validate(&self, materials: &WorldMaterials) -> Result<(), EditError> {
+    /// Checks what must hold for any edit, including those already made. For what a
+    /// player asks for, use [`validate_request`](Self::validate_request).
+    pub fn validate(&self, materials: &MaterialRegistry) -> Result<(), EditError> {
         if !self.shape.in_limits() {
             return Err(EditError::OutsideWorld);
         }
@@ -112,7 +112,7 @@ impl EditCommand {
 
     /// [`validate`](Self::validate), and that players can place the material. Whether the player can
     /// reach the shape is for the caller to check.
-    pub fn validate_request(&self, materials: &WorldMaterials) -> Result<(), EditError> {
+    pub fn validate_request(&self, materials: &MaterialRegistry) -> Result<(), EditError> {
         self.validate(materials)?;
         match self.op {
             EditOp::Place(v) if !materials.get(v).is_some_and(|m| m.placeable) => {
@@ -130,7 +130,7 @@ pub enum EditError {
     OutsideWorld,
     /// Placing air; use [`EditOp::Remove`].
     PlaceAir,
-    /// A material the world doesn't have.
+    /// A number without a material.
     UnknownMaterial(Voxel),
     /// A material that players can't place.
     NotPlaceable(Voxel),
@@ -152,7 +152,7 @@ impl std::error::Error for EditError {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::material::testing::{COUNT, STONE, WOOD, materials};
+    use crate::material::testing::{LOCKED, STONE, WOOD, materials};
 
     #[test]
     fn place_fills_only_air() {
@@ -214,11 +214,11 @@ mod tests {
             cmd(EditOp::Place(999)).validate(&materials),
             Err(EditError::UnknownMaterial(999))
         );
-        let locked = cmd(EditOp::Place(COUNT));
+        let locked = cmd(EditOp::Place(LOCKED));
         assert_eq!(locked.validate(&materials), Ok(()));
         assert_eq!(
             locked.validate_request(&materials),
-            Err(EditError::NotPlaceable(COUNT))
+            Err(EditError::NotPlaceable(LOCKED))
         );
         for op in [EditOp::Place(STONE), EditOp::Remove] {
             assert_eq!(cmd(op).validate_request(&materials), Ok(()));

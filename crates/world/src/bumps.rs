@@ -23,7 +23,7 @@ pub(crate) struct Bumps {
 impl Bumps {
     /// Ground with at most `relief` metres between its lowest and highest places.
     pub fn new(seed: u64, relief: f32) -> Self {
-        Self::with_materials(seed, relief, [1, 2, 3])
+        Self::with_materials(seed, relief, [2, 3, 4])
     }
 
     pub fn with_materials(seed: u64, relief: f32, materials: [Voxel; 3]) -> Self {

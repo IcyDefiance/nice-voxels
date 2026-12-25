@@ -13,7 +13,7 @@ use crate::chunk::{CHUNK_SIZE, index};
 use crate::diff::{ChunkDiff, DiffError};
 use crate::edit::EditCommand;
 use crate::edited::{for_each_voxel, in_parallel};
-use crate::material::WorldMaterials;
+use crate::material::MaterialRegistry;
 use crate::source::ChunkSource;
 use crate::world::{ChunkPos, split};
 
@@ -28,7 +28,7 @@ pub fn replay(
     base: &dyn ChunkSource,
     diffs: &mut ChunkDiffs,
     commands: &[EditCommand],
-    materials: &WorldMaterials,
+    materials: &MaterialRegistry,
     threads: usize,
 ) -> Result<(), DiffError> {
     let mut by_chunk: FxHashMap<ChunkPos, Vec<&EditCommand>> = FxHashMap::default();

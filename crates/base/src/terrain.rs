@@ -284,12 +284,12 @@ impl ChunkSource for Hills {
 #[cfg(test)]
 mod tests {
     use nice_voxels_modding::MaterialRegistry;
-    use nice_voxels_world::{WorldMaterials, chunk_face_mask};
+    use nice_voxels_world::chunk_face_mask;
 
     use super::*;
 
     fn terrain(seed: u64, relief: f32) -> Hills {
-        Hills::new(seed, relief, [1, 2, 3, 4])
+        Hills::new(seed, relief, [2, 3, 4, 5])
     }
 
     /// Chunks around the surface at several levels.
@@ -317,12 +317,11 @@ mod tests {
 
     #[test]
     fn is_made_of_the_right_materials() {
-        let mut registry = MaterialRegistry::default();
+        let mut materials = MaterialRegistry::default();
         // Other numbers than usual.
         for material in crate::blocks::materials().into_iter().rev() {
-            registry.register(material).unwrap();
+            materials.register(material).unwrap();
         }
-        let materials = WorldMaterials::new(&registry);
         let ground = terrain(1, 300.0);
         let built = hills().build(1, 300.0, &materials);
         let id = |x: i32, z: i32, depth: i32| {

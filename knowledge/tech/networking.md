@@ -6,7 +6,7 @@ tags: [multiplayer, networking, architecture, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/multiplayer
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-25T03:46:57Z"
+  at: "2026-12-25T04:33:02Z"
 ---
 
 # Overview
@@ -41,7 +41,7 @@ The server program is a small crate of its own, `nice-voxels-server` (`crates/se
 # Joining
 
 1. The client says hello with the game's name and version, the protocol version and a hash of replicon's protocol. If the name differs, the player reads that the client wasn't made for this server; if anything else does, that it isn't the same version.
-2. The server sends the seed, the relief, the [id and fingerprint](/decisions/mods.md#generators) of the world's generator, the ids of [the world's materials](/decisions/mods.md#materials) in the order of their numbers, and every edited full-detail chunk as the voxels that differ from the generated terrain (`ChunkDiff`). It also says where the player starts: the owner, in the server's own process, at their last position, and everyone else near the origin. At most 4 MiB is on its way at once; the client confirms what it got. A client that doesn't have that generator, or whose own makes other terrain, leaves at once with the same message as for another version.
+2. The server sends the seed, the relief, the [id and fingerprint](/decisions/mods.md#generators) of the world's generator, a hash of all [materials](/decisions/mods.md#multiplayer), and every edited full-detail chunk as the voxels that differ from the generated terrain (`ChunkDiff`). It also says where the player starts: the owner, in the server's own process, at their last position, and everyone else near the origin. At most 4 MiB is on its way at once; the client confirms what it got. A client that doesn't have that generator, whose own makes other terrain, or that has other materials, leaves at once with the same message as for another version.
 3. Edits made meanwhile are sent straight away, on the same ordered channel. The client keeps them until the chunks are complete.
 4. The client rebuilds the coarse chunks on all threads, applies the kept edits, and starts playing.
 
