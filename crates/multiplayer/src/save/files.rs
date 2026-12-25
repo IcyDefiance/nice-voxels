@@ -9,10 +9,11 @@ use std::{
     time::Duration,
 };
 
-use bevy::log::warn;
+use bevy::log::{info, warn};
 use jiff::{SignedDuration, Timestamp};
 use nice_voxels_world::{
-    ChunkSource, EditCommand, EditedWorld, Registry, WorldMaterials, all_threads, replay,
+    ChunkSource, EditCommand, EditedWorld, MaterialListError, Registry, WorldMaterials,
+    all_threads, replay,
 };
 
 use super::{
@@ -52,6 +53,8 @@ pub struct Loaded {
     pub materials: Arc<WorldMaterials>,
     pub seed: u64,
     pub relief: f32,
+    /// The fingerprint of the generator that made the terrain.
+    pub fingerprint: u64,
     pub owner: Option<SavedPose>,
     /// Something about the files that the player should know.
     pub notice: Option<String>,
@@ -103,18 +106,25 @@ pub(super) fn replace(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
         let mut file = File::create(&unfinished)?;
         file.write_all(bytes)?;
         file.sync_all()?;
-        fs::rename(&unfinished, path)?;
-        // The new name has to reach the disk too. Windows can't open folders like this.
-        #[cfg(unix)]
-        if let Some(folder) = path.parent() {
-            File::open(folder)?.sync_all()?;
-        }
-        Ok(())
+        rename(&unfinished, path)
     };
     write().map_err(SaveError::io("Writing", path))
 }
 
+/// Renames a file or folder within its folder, and returns once that's on the disk.
+pub(super) fn rename(from: impl AsRef<Path>, to: &Path) -> std::io::Result<()> {
+    fs::rename(from, to)?;
+    // Windows can't open folders like this.
+    #[cfg(unix)]
+    if let Some(folder) = to.parent() {
+        File::open(folder)?.sync_all()?;
+    }
+    Ok(())
+}
+
 /// Opens a world to play in, for a program with these plugins. Uses all of the computer's threads.
+///
+/// A world from an older version of the game is converted, and the original goes into the backups.
 ///
 /// Changes nothing on the disk if it fails.
 pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), SaveError> {
@@ -127,7 +137,18 @@ pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), 
     let lock = lock(folder)?;
     let bytes = fs::read(&path).map_err(SaveError::io("Reading", &path))?;
     let mut save = format::read_save(&bytes, registry)?;
-    let materials = Arc::new(WorldMaterials::new(registry.materials()));
+    let materials = WorldMaterials::from_ids(registry.materials(), &save.materials);
+    let materials = Arc::new(materials.map_err(|error| match error {
+        MaterialListError::Impossible => SaveError::Damaged("impossible list of materials".into()),
+        MaterialListError::Unknown(id) => SaveError::UnknownMaterial(id),
+    })?);
+    let generator = registry.generator(&save.header.generator);
+    let generator = generator.expect("reading the save checked it");
+    let listed = |id: &String| materials.number(id).is_some();
+    if !generator.materials().iter().all(listed) {
+        let missing = "a material of the terrain isn't listed";
+        return Err(SaveError::Damaged(missing.into()));
+    }
     let journal = read_journal(folder, &materials)?;
 
     let number = save.header.number;
@@ -137,10 +158,7 @@ pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), 
         _ => &[],
     };
     let (seed, relief) = (save.header.seed, save.header.relief);
-    let generate = || {
-        let generator = registry.default_generator();
-        generator.build(seed, relief, &materials)
-    };
+    let generate = || generator.build(seed, relief, &materials);
     let terrain = generate();
     let damaged = |error| SaveError::Damaged(format!("{error}"));
     replay(
@@ -155,6 +173,15 @@ pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), 
         EditedWorld::from_diffs(generate(), save.chunks.clone(), &materials).map_err(damaged)?;
 
     // Everything is fine, so files may change from here on.
+    let old_version = format::version(&bytes).filter(|version| *version != format::VERSION);
+    if let Some(version) = old_version {
+        let kept = backups::keep_original(folder, &[SAVE, JOURNAL], version, Timestamp::now())?;
+        info!(
+            "Converting the world from save format {version} to {}. The original is in {}.",
+            format::VERSION,
+            kept.display()
+        );
+    }
     let mut files = WorldFiles {
         folder: folder.into(),
         _lock: lock,
@@ -183,6 +210,11 @@ pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), 
         // Everything in an older journal is in the save already.
         _ => {}
     }
+    if old_version.is_some() {
+        // The edits in the old journal are in `save.chunks` by now.
+        files.write_save(Timestamp::now())?;
+        files.start_journal()?;
+    }
     if let Some(notice) = &notice {
         warn!("{notice}");
     }
@@ -191,6 +223,7 @@ pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), 
         materials,
         seed,
         relief,
+        fingerprint: files.save.header.fingerprint,
         owner: files.save.owner,
         notice,
     };

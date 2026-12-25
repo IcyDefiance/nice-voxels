@@ -6,12 +6,12 @@ status: draft
 tags: [modding, materials, terrain, saving, multiplayer]
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-25T02:14:47Z"
+  at: "2026-12-25T03:02:50Z"
 ---
 
 # Status
 
-The first three pull requests under [the order of the work](#order-of-the-work) are done: the server program has its own crate, and plugins register materials and terrain generators. The rest isn't built. Until the fourth is, the base blocks must be registered first and keep their order, as saves hold their numbers, and every world uses the default generator. Decided by the maintainer on 2026-12-24:
+The first four pull requests under [the order of the work](#order-of-the-work) are done: the server program has its own crate, plugins register materials and terrain generators, and saves hold both by id. The rest isn't built. Until the sixth is, clients number the materials and pick the generator themselves. So the base blocks must be registered first and keep their order, and a world can only be played if its generator is the default one. Decided by the maintainer on 2026-12-24:
 
 * Mods are Bevy plugins compiled into the game, so there is no runtime loading or sandbox.
 * A world whose mod was removed still loads, shows a placeholder and keeps the data. Players can remove placeholders, and what is removed is gone even if the mod returns.
@@ -72,17 +72,19 @@ The server program moved because it needs every mod, and a mod with machines wil
 
 # Saving
 
-* Save format 2 adds a section with the material list, and the generator's id in the header.
+* Save format 2 (done) adds a section with the material list, and the generator's id in the header.
 * **New numbers reach the disk before they are used.** If opening a world adds materials to its list, the old save is backed up and a new one written before play starts. Otherwise a crash could leave a journal with numbers whose meaning is lost.
 
 # Migrations
+
+Done for the first step; [saving](/tech/saving.md#older-versions) says how it works and how to add another.
 
 * Each old format version keeps its own reader, and one function that turns its contents into the next version's. Opening an old world runs them in order, so a new format only needs one new step.
 * The steps run in memory, on the save and its journal together. Only if the whole world loads is the original backed up and the new save written. If anything fails, the files stay as they are.
 * The list of worlds reads old headers the same way. Old backups can be restored too, as they are converted when opened.
 * A small save and journal of every old version are kept in the repository, and a test opens each.
 * A save from a newer version of the game is still refused.
-* **The first step, 1 to 2:** numbers 1 to 8 get the ids of today's materials (`base:stone`, `base:dirt`, `base:grass`, `base:snow`, `base:wood`, `base:brick`, `base:white`, `base:dark_grey`), and today's fingerprint becomes `base:hills`. Version 1 saves from other generators are still refused.
+* **The first step, 1 to 2:** numbers 1 to 8 get the ids of today's materials (`base:stone`, `base:dirt`, `base:grass`, `base:snow`, `base:wood`, `base:brick`, `base:white`, `base:dark_grey`), and today's fingerprint becomes `base:hills`. Version 1 saves from earlier hills have another fingerprint, so they are still refused.
 
 # Renaming a material
 

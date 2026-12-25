@@ -10,7 +10,7 @@ use std::{
 };
 
 use jiff::Timestamp;
-use nice_voxels_world::Registry;
+use nice_voxels_world::{Registry, WorldMaterials};
 
 use super::{
     SaveError, backups,
@@ -137,15 +137,18 @@ impl Worlds {
         debug_assert!((0.0..=MAX_RELIEF).contains(&relief));
         fs::create_dir_all(&self.root).map_err(SaveError::io("Creating", &self.root))?;
         let folder = self.create_folder(&folder_name(name))?;
+        let generator = self.registry.default_generator();
         let save = Save {
             header: Header {
                 name: name.into(),
                 seed,
                 relief,
-                generator: self.registry.default_generator().fingerprint(),
+                generator: generator.id().into(),
+                fingerprint: generator.fingerprint(),
                 number: 1,
                 saved_at: Timestamp::now().as_second(),
             },
+            materials: WorldMaterials::new(self.registry.materials()).ids(),
             chunks: Default::default(),
             owner: None,
         };

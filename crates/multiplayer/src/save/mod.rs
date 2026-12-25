@@ -6,6 +6,7 @@
 //! `backups`. A crash at any point leaves files that still load.
 //!
 //! - [`mod@format`] turns worlds into bytes and back, and trusts nothing it reads.
+//! - `old` converts what older versions of the game wrote.
 //! - [`files`] reads and writes a world's files.
 //! - [`backups`] decides which backups to keep.
 //! - [`saver`] writes on a thread of its own, so the server never waits for the disk.
@@ -14,6 +15,7 @@
 pub mod backups;
 pub mod files;
 pub mod format;
+mod old;
 pub mod saver;
 pub mod worlds;
 
@@ -28,8 +30,12 @@ pub enum SaveError {
     NotASave,
     /// Written by a version of the game with another file format.
     Version(u32),
-    /// The world's terrain comes from another version of the terrain generator.
-    Generator,
+    /// The world's terrain comes from a generator that this program doesn't have.
+    UnknownGenerator(String),
+    /// The generator with this id makes other terrain than when the world was made.
+    ChangedGenerator(String),
+    /// The world has a material that this program doesn't have.
+    UnknownMaterial(String),
     /// The contents make no sense.
     Damaged(String),
     /// Another program has the world open.
@@ -58,9 +64,17 @@ impl fmt::Display for SaveError {
                 "it was saved by an older version of the game (save format {v}, this is {})",
                 format::VERSION
             ),
-            SaveError::Generator => write!(
+            SaveError::UnknownGenerator(id) => write!(
                 f,
-                "it was made with a version of the game that generates different terrain"
+                "its terrain comes from \"{id}\", which this version of the game doesn't have"
+            ),
+            SaveError::ChangedGenerator(id) => write!(
+                f,
+                "it was made with a version of the game whose \"{id}\" generates different terrain"
+            ),
+            SaveError::UnknownMaterial(id) => write!(
+                f,
+                "it has the material \"{id}\", which this version of the game doesn't"
             ),
             SaveError::Damaged(what) => write!(f, "it's damaged: {what}"),
             SaveError::InUse => write!(f, "it's open in another game or server"),

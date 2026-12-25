@@ -56,6 +56,11 @@ impl Generator {
         &self.id
     }
 
+    /// The ids of the materials it uses.
+    pub fn materials(&self) -> &[String] {
+        &self.materials
+    }
+
     /// The terrain of a world with these materials, which must include the generator's.
     pub fn build(
         &self,
@@ -161,7 +166,12 @@ impl Registry {
         &self.materials
     }
 
-    /// The generator of every world, until saves can name another.
+    /// The generator with this id.
+    pub fn generator(&self, id: &str) -> Option<&Generator> {
+        self.generators.iter().find(|g| g.id == id)
+    }
+
+    /// The generator of new worlds.
     pub fn default_generator(&self) -> &Generator {
         &self.generators[self.default_generator]
     }
@@ -239,6 +249,8 @@ mod tests {
         };
         let registered = registry(&["a:a", "a:b"], "a:b").unwrap();
         assert_eq!(registered.default_generator().id(), "a:b");
+        assert_eq!(registered.generator("a:b").unwrap().id(), "a:b");
+        assert!(registered.generator("a:x").is_none());
         for (generators, default, error) in [
             (&["Bad"][..], "Bad", RegisterError::BadId("Bad".into())),
             (

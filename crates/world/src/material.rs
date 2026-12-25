@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::chunk::{AIR, Voxel};
 
@@ -70,7 +70,7 @@ impl MaterialRegistry {
 }
 
 /// Whether `id` is `mod:name`, with lower-case letters, digits and `_` in both parts.
-pub(crate) fn is_valid_id(id: &str) -> bool {
+pub fn is_valid_id(id: &str) -> bool {
     let valid = |part: &str| {
         let mut bytes = part.bytes();
         !part.is_empty() && bytes.all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_'))
@@ -125,6 +125,15 @@ impl fmt::Display for RegisterError {
 
 impl std::error::Error for RegisterError {}
 
+/// Why a world's list of materials can't be used.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MaterialListError {
+    /// It's too long, or has an id that's badly formed or there twice.
+    Impossible,
+    /// This program has no material with this id.
+    Unknown(String),
+}
+
 /// What each number in a world's voxels means. [`AIR`] isn't a material.
 #[derive(Clone, Debug)]
 pub struct WorldMaterials {
@@ -136,12 +145,39 @@ pub struct WorldMaterials {
 impl WorldMaterials {
     /// The materials of a new world: all that are registered, numbered from 1 in that order.
     pub fn new(registry: &MaterialRegistry) -> Self {
-        let materials = registry.materials.clone();
+        Self::numbered(registry.materials.clone())
+    }
+
+    /// The materials of a saved world, from its list of ids. Trusts nothing in the list.
+    pub fn from_ids(
+        registry: &MaterialRegistry,
+        ids: &[String],
+    ) -> Result<Self, MaterialListError> {
+        let well_formed = ids.len() <= MAX_MATERIALS && ids.iter().all(|id| is_valid_id(id));
+        let mut seen = FxHashSet::default();
+        if !well_formed || !ids.iter().all(|id| seen.insert(id)) {
+            return Err(MaterialListError::Impossible);
+        }
+        let known: FxHashMap<&str, &Material> =
+            registry.materials.iter().map(|m| (&*m.id, m)).collect();
+        let materials = ids.iter().map(|id| match known.get(&**id) {
+            Some(material) => Ok((*material).clone()),
+            None => Err(MaterialListError::Unknown(id.clone())),
+        });
+        Ok(Self::numbered(materials.collect::<Result<_, _>>()?))
+    }
+
+    fn numbered(materials: Vec<Material>) -> Self {
         let numbers = (1..).zip(&materials).map(|(n, m)| (m.id.clone(), n));
         Self {
             numbers: numbers.collect(),
             materials,
         }
+    }
+
+    /// The ids of all materials, for [`from_ids`](Self::from_ids).
+    pub fn ids(&self) -> Vec<String> {
+        self.materials.iter().map(|m| m.id.clone()).collect()
     }
 
     /// The material with this number, if there is one. There is none for [`AIR`].
@@ -219,6 +255,35 @@ mod tests {
             register(&["a:b", "a:c", "a:b"]).unwrap_err(),
             RegisterError::Duplicate("a:b".into())
         );
+    }
+
+    #[test]
+    fn saved_lists_decide_the_numbers() {
+        let registry = register(&["a:a", "a:b", "a:c"]).unwrap();
+        let list = |ids: &[&str]| {
+            let ids: Vec<_> = ids.iter().map(|id| id.to_string()).collect();
+            WorldMaterials::from_ids(&registry, &ids)
+        };
+        let materials = list(&["a:c", "a:a"]).unwrap();
+        assert_eq!(materials.number("a:c"), Some(1));
+        assert_eq!(materials.number("a:a"), Some(2));
+        assert_eq!(materials.number("a:b"), None);
+        assert_eq!(materials.get(1).unwrap().id, "a:c");
+        assert!(materials.get(3).is_none());
+        assert_eq!(materials.ids(), ["a:c", "a:a"]);
+
+        let unknown = MaterialListError::Unknown("a:d".into());
+        assert_eq!(list(&["a:a", "a:d"]).unwrap_err(), unknown);
+        let too_many: Vec<_> = (0..=MAX_MATERIALS).map(|i| format!("a:m{i}")).collect();
+        let too_many: Vec<_> = too_many.iter().map(|id| &**id).collect();
+        for impossible in [
+            &["a:a", "a:a"][..],
+            &["a:d", "a:d"],
+            &["a:a", ""],
+            &too_many,
+        ] {
+            assert_eq!(list(impossible).unwrap_err(), MaterialListError::Impossible);
+        }
     }
 
     #[test]

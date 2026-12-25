@@ -1,10 +1,17 @@
 //! Copies of a world's save, one for each half hour of play.
 
-use std::{collections::HashSet, fs, path::Path};
+use std::{
+    collections::HashSet,
+    fs,
+    path::{Path, PathBuf},
+};
 
 use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
 
-use super::SaveError;
+use super::{
+    SaveError,
+    files::{rename, replace},
+};
 
 /// The folder of backups in a world's folder.
 pub const FOLDER: &str = "backups";
@@ -33,6 +40,36 @@ pub(super) fn add(world: &Path, save: &Path, now: Timestamp) -> Result<(), SaveE
         fs::remove_file(&path).map_err(SaveError::io("Deleting", &path))?;
     }
     Ok(())
+}
+
+/// Copies those of `files` that exist into a folder of their own, before a world is converted from
+/// an older `version` of the format. It's never deleted. Returns where it is.
+pub(super) fn keep_original(
+    world: &Path,
+    files: &[&str],
+    version: u32,
+    now: Timestamp,
+) -> Result<PathBuf, SaveError> {
+    let time = now.strftime("%Y-%m-%dT%H-%M-%SZ");
+    let names = (1..).map(|i| {
+        world
+            .join(FOLDER)
+            .join(format!("format-{version}-{time}-{i}"))
+    });
+    let kept = { names }.find(|path| !path.exists());
+    let kept = kept.expect("there's always another number");
+    // Gets its name once it's complete.
+    let unfinished = kept.with_extension("tmp");
+    fs::create_dir_all(&unfinished).map_err(SaveError::io("Creating", &unfinished))?;
+    for name in files {
+        let path = world.join(name);
+        if path.exists() {
+            let bytes = fs::read(&path).map_err(SaveError::io("Reading", &path))?;
+            replace(&unfinished.join(name), &bytes)?;
+        }
+    }
+    rename(&unfinished, &kept).map_err(SaveError::io("Writing", &kept))?;
+    Ok(kept)
 }
 
 /// When each of a world's backups was made. Leaves out files that aren't named like one.
