@@ -1,5 +1,9 @@
 # Directory Update Log
 
+## 2026-12-25
+
+* **Voxels**: `Voxel` is a type of its own instead of another name for `u16`, so material numbers can't be mixed up with others; see [materials](/decisions/mods.md#materials). Saves, messages and speed stay the same.
+
 ## 2026-12-24
 
 * **CI**: Tests run with light optimization, which makes them several times as fast; see [the measurements](/tech/dev-environment.md#ci-build-settings).

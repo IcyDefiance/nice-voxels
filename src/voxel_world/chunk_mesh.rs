@@ -42,7 +42,7 @@ pub fn build(quads: &[Vec<Quad>; 6], colors_by_voxel: &MaterialColors) -> Option
             let corners = face.vertices_packed(*quad);
             positions.extend(corners.map(|v| UVec3::from(v.xyz()).as_vec3()));
             normals.extend([face_normals[i]; 4]);
-            colors.extend([colors_by_voxel.get(quad.voxel_id() as Voxel); 4]);
+            colors.extend([colors_by_voxel.get(Voxel::from_number(quad.voxel_id() as u16)); 4]);
         }
     }
     let (min, max) = positions
@@ -126,8 +126,11 @@ impl MaterialColors {
 
     fn get(&self, voxel: Voxel) -> [u8; 4] {
         // A number without a material would be a bug, so it should stand out.
-        let missing = self.0[usize::from(MISSING)];
-        self.0.get(usize::from(voxel)).copied().unwrap_or(missing)
+        let missing = self.0[usize::from(MISSING.number())];
+        self.0
+            .get(usize::from(voxel.number()))
+            .copied()
+            .unwrap_or(missing)
     }
 }
 
@@ -156,7 +159,10 @@ mod tests {
         for (number, material) in materials.iter() {
             assert_eq!(colors.get(number), linear(material.color));
         }
-        assert_eq!(colors.get(Voxel::MAX), colors.get(MISSING));
+        assert_eq!(
+            colors.get(Voxel::from_number(u16::MAX)),
+            colors.get(MISSING)
+        );
     }
 
     fn mesh(chunk: &Chunk, borders: &[[u64; CHUNK_SIZE]; 6]) -> Option<ChunkMesh> {
@@ -173,7 +179,11 @@ mod tests {
     #[test]
     fn triangles_face_along_their_normals() {
         // A solid chunk with air all round: one quad on each side.
-        let mesh = mesh(&Chunk::Uniform(1), &[[0; CHUNK_SIZE]; 6]).unwrap();
+        let mesh = mesh(
+            &Chunk::Uniform(Voxel::from_number(1)),
+            &[[0; CHUNK_SIZE]; 6],
+        )
+        .unwrap();
         assert_eq!(mesh.quads, 6);
         let Some(VertexAttributeValues::Float32x3(positions)) =
             mesh.mesh.attribute(Mesh::ATTRIBUTE_POSITION)
@@ -191,7 +201,7 @@ mod tests {
 
     #[test]
     fn terrain_mesh_fits_its_chunk() {
-        let terrain = Hills::new(1, 30.0, [2, 3, 4, 5]);
+        let terrain = Hills::new(1, 30.0, [2, 3, 4, 5].map(Voxel::from_number));
         let pos = IVec3::new(0, terrain.height(0, 0).div_euclid(CHUNK_SIZE as i32), 0);
         let borders = border_masks(&terrain, 0, pos, 2);
         let mesh = mesh(&terrain.chunk(0, pos), &borders).unwrap();
@@ -207,7 +217,7 @@ mod tests {
         use bevy::mesh::AttributeQuantization;
 
         let materials = materials();
-        let terrain = Hills::new(1, 30.0, [2, 3, 4, 5]);
+        let terrain = Hills::new(1, 30.0, [2, 3, 4, 5].map(Voxel::from_number));
         let pos = IVec3::new(0, terrain.height(0, 0).div_euclid(CHUNK_SIZE as i32), 0);
         let mut mesher = ChunkMesher::new();
         let chunk = terrain.chunk(0, pos);
@@ -226,7 +236,10 @@ mod tests {
                 let corners = face.vertices_packed(*quad);
                 positions.extend(corners.map(|v| UVec3::from(v.xyz()).as_vec3()));
                 normals.extend([IVec3::from(face.n()).as_vec3(); 4]);
-                let [r, g, b] = materials.get(quad.voxel_id() as Voxel).unwrap().color;
+                let [r, g, b] = materials
+                    .get(Voxel::from_number(quad.voxel_id() as u16))
+                    .unwrap()
+                    .color;
                 let color = Color::srgb_u8(r, g, b);
                 colors.extend([color.to_linear().to_f32_array(); 4]);
             }

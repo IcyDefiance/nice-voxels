@@ -206,10 +206,10 @@ mod tests {
         }
         let registry = registered_by(|app| _ = app.add_plugins((stone_mod, MODDING, dirt_mod)));
         let materials = registry.materials();
-        assert_eq!(materials.get(2), Some(&stone()));
-        assert_eq!(materials.get(3), Some(&dirt()));
+        assert_eq!(materials.get(Voxel::from_number(2)), Some(&stone()));
+        assert_eq!(materials.get(Voxel::from_number(3)), Some(&dirt()));
         let terrain = registry.default_generator().build(0, 0.0, materials);
-        assert_eq!(terrain.voxel(0, IVec3::ZERO), 3);
+        assert_eq!(terrain.voxel(0, IVec3::ZERO), Voxel::from_number(3));
     }
 
     #[test]

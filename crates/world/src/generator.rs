@@ -78,7 +78,8 @@ impl Generator {
     /// numbers matter. Worked out the first time it's asked for.
     pub fn fingerprint(&self) -> u64 {
         *self.fingerprint.get_or_init(|| {
-            let numbers: Vec<Voxel> = (AIR + 1..).take(self.materials.len()).collect();
+            let numbers = (1..).map(Voxel::from_number);
+            let numbers: Vec<Voxel> = numbers.take(self.materials.len()).collect();
             let (seed, relief) = SAMPLE;
             hash_samples(&*(self.build)(seed, relief, &numbers))
         })

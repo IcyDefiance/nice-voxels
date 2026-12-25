@@ -26,14 +26,14 @@ use nice_voxels_multiplayer::{
     server::{self, EditLimits, ServerConfig, ServerThread, ServerWorld},
 };
 use nice_voxels_world::{
-    CHUNK_VOLUME, ChunkSource, EditCommand, EditOp, EditShape, EditedWorld, Registry, Voxel,
+    AIR, CHUNK_VOLUME, ChunkSource, EditCommand, EditOp, EditShape, EditedWorld, Registry, Voxel,
     player::{PlayerInput, feel},
 };
 
 pub const SEED: u64 = 7;
 pub const RELIEF: f32 = 30.0;
 /// The number of `base:wood`.
-pub const WOOD: Voxel = 6;
+pub const WOOD: Voxel = Voxel::from_number(6);
 
 pub const GAME: Game = Game {
     name: "Test",
@@ -188,14 +188,14 @@ pub fn terrain() -> Hills {
 }
 
 pub fn hills(relief: f32) -> Hills {
-    Hills::new(SEED, relief, [2, 3, 4, 5])
+    Hills::new(SEED, relief, [2, 3, 4, 5].map(Voxel::from_number))
 }
 
 /// The voxels of every chunk either world stores are the same in both, at every level of detail.
 pub fn same_worlds(a: &EditedWorld, b: &EditedWorld) -> bool {
     let nodes = [a.edited_nodes(), b.edited_nodes()].concat();
     nodes.into_iter().all(|node| {
-        let [mut x, mut y] = [(); 2].map(|_| vec![0; CHUNK_VOLUME]);
+        let [mut x, mut y] = [(); 2].map(|_| vec![AIR; CHUNK_VOLUME]);
         a.chunk(node.level, node.pos).unpack(&mut x);
         b.chunk(node.level, node.pos).unpack(&mut y);
         x == y
@@ -221,7 +221,7 @@ impl Random {
         };
         let op = match self.next(5) {
             0 | 1 => EditOp::Remove,
-            _ => EditOp::Place(2 + self.next(8) as Voxel),
+            _ => EditOp::Place(Voxel::from_number(2 + self.next(8) as u16)),
         };
         EditCommand { shape, op }
     }

@@ -542,8 +542,10 @@ fn other_terrain_or_materials_end_the_session() {
 /// highest numbers.
 #[test]
 fn any_chunk_fits_in_a_message() {
-    let high = MAX_MATERIALS as Voxel;
-    let voxels: Vec<Voxel> = (0..CHUNK_VOLUME).map(|i| high - (i % 2) as Voxel).collect();
+    let high = MAX_MATERIALS as u16;
+    let voxels: Vec<Voxel> = (0..CHUNK_VOLUME)
+        .map(|i| Voxel::from_number(high - (i % 2) as u16))
+        .collect();
     let diff = ChunkDiff::between(&Chunk::AIR, &Chunk::from_dense(&voxels));
     let message = WorldMessage::Chunks(vec![(IVec3::MIN, diff)]);
     let bytes = postcard::to_stdvec(&message).unwrap().len();

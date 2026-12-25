@@ -151,6 +151,7 @@ impl PackedIndices {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chunk::AIR;
 
     #[test]
     fn picks_the_narrowest_width() {
@@ -168,9 +169,10 @@ mod tests {
         for bits in [1, 2, 4, 8, 16] {
             assert_eq!(packed.bits(), bits);
             assert!((0..CHUNK_VOLUME).all(|i| packed.get(i) == i % 2));
-            let mut row = [0; CHUNK_SIZE];
-            packed.unpack_row(CHUNK_AREA - 1, &[7, 9], &mut row);
-            assert!(row.iter().enumerate().all(|(z, &v)| v == [7, 9][z % 2]));
+            let palette = [7, 9].map(Voxel::from_number);
+            let mut row = [AIR; CHUNK_SIZE];
+            packed.unpack_row(CHUNK_AREA - 1, &palette, &mut row);
+            assert!(row.iter().enumerate().all(|(z, &v)| v == palette[z % 2]));
             if bits < 16 {
                 packed.grow();
             }

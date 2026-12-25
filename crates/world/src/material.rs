@@ -22,7 +22,7 @@ pub const MAX_ID_BYTES: usize = 64;
 pub const MAX_MATERIALS: usize = (1 << 14) - 1;
 
 /// The number of the material that replaces those whose mod is gone. Every registry has it.
-pub const MISSING: Voxel = 1;
+pub const MISSING: Voxel = Voxel::from_number(1);
 const MISSING_ID: &str = "base:missing";
 
 /// Something voxels can be made of. All materials are opaque and solid.
@@ -87,7 +87,7 @@ impl MaterialRegistry {
         if self.materials.len() == MAX_MATERIALS {
             return Err(RegisterError::TooMany(material.id));
         }
-        let number = self.materials.len() as Voxel + 1;
+        let number = Voxel::from_number(self.materials.len() as u16 + 1);
         self.numbers.insert(material.id.clone(), number);
         self.materials.push(material);
         Ok(())
@@ -139,7 +139,8 @@ impl MaterialRegistry {
 
     /// The material with this number, if there is one. There is none for [`AIR`].
     pub fn get(&self, voxel: Voxel) -> Option<&Material> {
-        self.materials.get(usize::from(voxel).checked_sub(1)?)
+        self.materials
+            .get(usize::from(voxel.number()).checked_sub(1)?)
     }
 
     /// The number of the material with this id.
@@ -149,7 +150,7 @@ impl MaterialRegistry {
 
     /// Every material with its number, in order.
     pub fn iter(&self) -> impl Iterator<Item = (Voxel, &Material)> {
-        (AIR + 1..).zip(&self.materials)
+        (1..).map(Voxel::from_number).zip(&self.materials)
     }
 
     /// The materials players can place, with their numbers, in order.
@@ -209,7 +210,7 @@ impl MaterialRegistry {
         });
         let in_chunks = diffs.values_mut().flat_map(ChunkDiff::voxels_mut);
         for voxel in in_chunks.chain(placed).filter(|voxel| **voxel != AIR) {
-            let old = usize::from(*voxel) - 1;
+            let old = usize::from(voxel.number()) - 1;
             *voxel = (*numbers.get(old)?)?;
             lost[old] |= *voxel == MISSING && ids[old] != MISSING_ID;
         }
@@ -300,18 +301,18 @@ impl std::error::Error for RegisterError {}
 pub(crate) mod testing {
     use super::*;
 
-    pub const STONE: Voxel = 2;
-    pub const WOOD: Voxel = 6;
-    pub const BRICK: Voxel = 7;
-    pub const WHITE: Voxel = 8;
-    /// The materials players can place.
-    pub const PLACEABLE: std::ops::Range<Voxel> = 2..10;
+    pub const STONE: Voxel = Voxel::from_number(2);
+    pub const WOOD: Voxel = Voxel::from_number(6);
+    pub const BRICK: Voxel = Voxel::from_number(7);
+    pub const WHITE: Voxel = Voxel::from_number(8);
+    /// The numbers of the materials players can place.
+    pub const PLACEABLE: std::ops::Range<u16> = 2..10;
     /// The last material. Players can't place it.
-    pub const LOCKED: Voxel = 10;
+    pub const LOCKED: Voxel = Voxel::from_number(10);
 
     pub fn materials() -> MaterialRegistry {
         let mut registry = MaterialRegistry::default();
-        for i in STONE..=LOCKED {
+        for i in STONE.number()..=LOCKED.number() {
             let mut material = Material::new(format!("test:m{i}"), format!("M{i}"), [0; 3]);
             material.placeable = PLACEABLE.contains(&i);
             registry.register(material).unwrap();
@@ -368,27 +369,28 @@ mod tests {
             Err(RegisterError::TooMany(_))
         ));
         let last = registry.iter().last().unwrap().0;
-        assert_eq!(usize::from(last), MAX_MATERIALS);
+        assert_eq!(usize::from(last.number()), MAX_MATERIALS);
     }
 
     #[test]
     fn numbers_and_ids_match() {
         let registry = register(&["b:x", "a:y", "b:a"]).unwrap();
-        for (number, id) in [(MISSING, MISSING_ID), (2, "b:x"), (3, "a:y"), (4, "b:a")] {
-            assert_eq!(registry.number(id), Some(number));
-            assert_eq!(registry.get(number).unwrap().id, id);
+        for (number, id) in [(1, MISSING_ID), (2, "b:x"), (3, "a:y"), (4, "b:a")] {
+            let voxel = Voxel::from_number(number);
+            assert_eq!(registry.number(id), Some(voxel));
+            assert_eq!(registry.get(voxel).unwrap().id, id);
             assert_eq!(registry.ids()[usize::from(number) - 1], id);
         }
         assert_eq!(registry.number("a:x"), None);
-        assert!(registry.get(AIR).is_none() && registry.get(5).is_none());
-        assert!(registry.get(Voxel::MAX).is_none());
+        assert!(registry.get(AIR).is_none() && registry.get(Voxel::from_number(5)).is_none());
+        assert!(registry.get(Voxel::from_number(u16::MAX)).is_none());
     }
 
     #[test]
     fn some_materials_are_not_for_players() {
         let materials = materials();
-        assert_eq!(materials.iter().count(), usize::from(LOCKED));
-        assert!(materials.placeable().map(|(n, _)| n).eq(PLACEABLE));
+        assert_eq!(materials.iter().count(), usize::from(LOCKED.number()));
+        assert!(materials.placeable().map(|(n, _)| n.number()).eq(PLACEABLE));
     }
 
     #[test]
@@ -462,9 +464,10 @@ mod tests {
     fn reopened(
         registry: &MaterialRegistry,
         ids: &[&str],
-        used: &[Voxel],
+        used: &[u16],
     ) -> Option<(Vec<String>, Vec<String>)> {
         let ids: Vec<_> = ids.iter().map(|id| id.to_string()).collect();
+        let used: Vec<_> = used.iter().copied().map(Voxel::from_number).collect();
         let mut chunk = Chunk::AIR;
         for (i, &voxel) in used.iter().enumerate() {
             chunk.set(i, voxel);
@@ -488,7 +491,7 @@ mod tests {
     #[test]
     fn worlds_get_the_registrys_numbers() {
         let registry = register(&["a:a", "a:b", "a:c"]).unwrap();
-        let open = |ids: &[&str], used: &[Voxel]| reopened(&registry, ids, used);
+        let open = |ids: &[&str], used: &[u16]| reopened(&registry, ids, used);
         let (after, lost) = open(&["a:c", "a:a", "", "a:b"], &[1, 2, 4, 1]).unwrap();
         assert_eq!(after, ["a:c", "a:a", "a:b", "a:c"]);
         assert!(lost.is_empty());
@@ -513,7 +516,7 @@ mod tests {
             // Numbers that aren't in the list.
             (&["a:a", "a:b"], &[1, 3]),
             (&["a:a", "", "a:b"], &[2]),
-            (&["a:a"], &[Voxel::MAX]),
+            (&["a:a"], &[u16::MAX]),
         ] {
             assert_eq!(open(ids, used), None);
         }

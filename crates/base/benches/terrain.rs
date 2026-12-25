@@ -7,7 +7,7 @@ use divan::Bencher;
 use nice_voxels_base::terrain::Hills;
 use nice_voxels_world::{CHUNK_SIZE, ChunkMesher, ChunkSource, Voxel};
 
-const STONE: Voxel = 1;
+const STONE: Voxel = Voxel::from_number(1);
 
 fn main() {
     divan::main();
@@ -15,7 +15,7 @@ fn main() {
 
 /// Terrain with 30 m of relief.
 fn hills() -> Hills {
-    Hills::new(1, 30.0, [STONE, 2, 3, 4])
+    Hills::new(1, 30.0, [1, 2, 3, 4].map(Voxel::from_number))
 }
 
 /// Edits as the game makes them: through [`EditCommand`]s on terrain plus edits, remeshing the

@@ -183,7 +183,7 @@ fn start(
 
 /// The untouched ground, only to know how high it is.
 fn hills(world: &WorldSettings) -> Hills {
-    const ANY: Voxel = 1;
+    const ANY: Voxel = Voxel::from_number(1);
     Hills::new(world.seed, world.relief, [ANY; 4])
 }
 

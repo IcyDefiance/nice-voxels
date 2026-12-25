@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use bevy::{app::App, math::IVec3};
 use nice_voxels_modding::{Game, Material, ModdingPlugin, RegisterExt, registered_by};
 use nice_voxels_world::{
@@ -14,7 +16,7 @@ use crate::save::{
 const SEED: u64 = 7;
 const RELIEF: f32 = 30.0;
 /// The number of `base:wood`.
-const WOOD: Voxel = 6;
+const WOOD: Voxel = Voxel::from_number(6);
 
 /// [`super::open`] with the base blocks.
 fn open(folder: &Path) -> Result<(WorldFiles, Loaded), SaveError> {
@@ -51,7 +53,7 @@ fn edits(seed: u64, count: usize, spread: i32) -> Vec<EditCommand> {
             },
             op: match next(3) {
                 0 => EditOp::Remove,
-                _ => EditOp::Place(2 + next(8) as Voxel),
+                _ => EditOp::Place(Voxel::from_number(2 + next(8) as u16)),
             },
         }
     };
@@ -71,7 +73,7 @@ fn played(edits: &[EditCommand]) -> EditedWorld {
 #[track_caller]
 fn assert_same(a: &EditedWorld, b: &EditedWorld) {
     for node in [a.edited_nodes(), b.edited_nodes()].concat() {
-        let [mut x, mut y] = [(); 2].map(|_| vec![0; CHUNK_VOLUME]);
+        let [mut x, mut y] = [(); 2].map(|_| vec![AIR; CHUNK_VOLUME]);
         a.chunk(node.level, node.pos).unpack(&mut x);
         b.chunk(node.level, node.pos).unpack(&mut y);
         assert!(x == y, "{node:?} differs");
@@ -471,12 +473,10 @@ fn assert_same_materials(a: (&EditedWorld, &Registry), b: (&EditedWorld, &Regist
     let chunks = a.0.edited_full_detail();
     assert_eq!(chunks.len(), b.0.edited_full_detail().len());
     for (node, chunk) in chunks {
-        let [mut x, mut y] = [(); 2].map(|_| vec![0; CHUNK_VOLUME]);
+        let [mut x, mut y] = [(); 2].map(|_| vec![AIR; CHUNK_VOLUME]);
         chunk.unpack(&mut x);
         b.0.chunk(0, node.pos).unpack(&mut y);
-        let mut pairs: Vec<_> = x.into_iter().zip(y).collect();
-        pairs.sort_unstable();
-        pairs.dedup();
+        let pairs: HashSet<_> = x.into_iter().zip(y).collect();
         for (x, y) in pairs {
             assert_eq!(a.1.materials().get(x), b.1.materials().get(y));
         }

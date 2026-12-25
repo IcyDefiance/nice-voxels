@@ -5,6 +5,7 @@
 //! they stay air. Every non-air voxel counts as opaque; there is no transparency yet.
 
 use binary_greedy_meshing as bgm;
+use bytemuck::TransparentWrapper;
 use glam::IVec3;
 
 use crate::chunk::{AIR, CHUNK_SIZE, Chunk, Voxel, index};
@@ -136,8 +137,9 @@ impl ChunkMesher {
     /// Meshes the gathered buffer.
     pub fn mesh(&mut self) {
         self.mesher.clear();
+        let numbers = Voxel::peel_slice(&self.voxels);
         self.mesher
-            .fast_mesh(&self.voxels, &self.opaque, &self.transparent);
+            .fast_mesh(numbers, &self.opaque, &self.transparent);
     }
 }
 
@@ -156,12 +158,13 @@ fn has_no_faces(world: &World, pos: ChunkPos) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::material::testing::STONE;
     use crate::world::Dirty;
 
     #[test]
     fn single_cube_has_six_quads() {
         let mut world = World::new();
-        world.set_voxel(IVec3::new(10, 20, 30), 1, &mut Dirty::default());
+        world.set_voxel(IVec3::new(10, 20, 30), STONE, &mut Dirty::default());
         let mut mesher = ChunkMesher::new();
         assert_eq!(mesher.mesh_chunk(&world, IVec3::ZERO), 6);
     }
@@ -171,8 +174,8 @@ mod tests {
         let mut world = World::new();
         let mut dirty = Dirty::default();
         // Two cubes touching across the border at x = 62.
-        world.set_voxel(IVec3::new(61, 5, 5), 1, &mut dirty);
-        world.set_voxel(IVec3::new(62, 5, 5), 1, &mut dirty);
+        world.set_voxel(IVec3::new(61, 5, 5), STONE, &mut dirty);
+        world.set_voxel(IVec3::new(62, 5, 5), STONE, &mut dirty);
         let mut mesher = ChunkMesher::new();
         assert_eq!(mesher.mesh_chunk(&world, IVec3::ZERO), 5);
         assert_eq!(mesher.mesh_chunk(&world, IVec3::X), 5);
@@ -198,7 +201,12 @@ mod tests {
     #[test]
     fn flat_slab_merges_into_few_quads() {
         let mut world = World::new();
-        world.fill_box(IVec3::ZERO, IVec3::new(62, 4, 62), 1, &mut Dirty::default());
+        world.fill_box(
+            IVec3::ZERO,
+            IVec3::new(62, 4, 62),
+            STONE,
+            &mut Dirty::default(),
+        );
         let mut mesher = ChunkMesher::new();
         // Top, bottom and four sides, each merged into one quad.
         assert_eq!(mesher.mesh_chunk(&world, IVec3::ZERO), 6);
@@ -210,7 +218,7 @@ mod tests {
         for x in -1..=1 {
             for y in -1..=1 {
                 for z in -1..=1 {
-                    world.insert(IVec3::new(x, y, z), Chunk::Uniform(1));
+                    world.insert(IVec3::new(x, y, z), Chunk::Uniform(STONE));
                 }
             }
         }

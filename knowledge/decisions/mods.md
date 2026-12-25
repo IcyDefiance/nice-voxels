@@ -5,7 +5,7 @@ description: "Bevy plugins register materials and terrain generators under perma
 tags: [modding, materials, terrain, saving, multiplayer]
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-25T04:33:02Z"
+  at: "2026-12-25T05:13:20Z"
 ---
 
 # Status
@@ -26,7 +26,7 @@ The rest was proposed in this page, and merged with those pull requests.
 # Materials
 
 * A plugin registers each material with a permanent text id such as `my_mod:copper_ore`, a display name, a colour, and whether players can place it.
-* Voxels stay `u16`. **A material's number is its place in the registry,** so it follows from the plugins and their order. 0 is air, and 1 is [Missing](#missing-materials).
+* Voxels stay 16 bits, in a type of their own, `Voxel`, so a plain number can't be used as a material by accident. **A material's number is its place in the registry,** so it follows from the plugins and their order. 0 is air, and 1 is [Missing](#missing-materials).
 * A save has the list of ids that its numbers stood for. If that differs from the registry when the world is opened, [every number in it is changed](/tech/saving.md#changed-materials).
 * An id is `mod:name`, in lower-case letters, digits and `_`, at most 64 bytes. There can be at most 16,383 materials. Their numbers take two bytes in a message, and with three, the changes in a single chunk might not fit in one.
 
