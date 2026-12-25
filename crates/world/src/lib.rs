@@ -40,8 +40,8 @@ pub use generator::{Generator, Registry};
 pub use lod::downsample;
 pub use lod_tree::{Change, LodSettings, LodTree, Node};
 pub use material::{
-    MAX_ID_BYTES, MAX_MATERIALS, Material, MaterialRegistry, RegisterError, WorldMaterials,
-    is_valid_id,
+    MAX_ID_BYTES, MAX_MATERIALS, Material, MaterialRegistry, RegisterError, Renamed,
+    WorldMaterials, is_valid_id,
 };
 pub use mesh::{ChunkMesher, Quad};
 pub use raycast::{Hit, raycast};

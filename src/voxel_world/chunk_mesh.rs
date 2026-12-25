@@ -114,21 +114,26 @@ fn face_normals() -> [[i16; 2]; 6] {
     })
 }
 
+/// An unmissable colour for numbers that mean nothing, which would be a bug.
+const MISSING: [u8; 4] = [255, 0, 255, 255];
+
 /// The colour of each of a world's materials, as linear RGBA bytes. Converting them is slow, so it's
 /// done once.
 pub struct MaterialColors(Vec<[u8; 4]>);
 
 impl MaterialColors {
     pub fn new(materials: &WorldMaterials) -> Self {
-        // Air is first, to put each colour at its material's number.
-        let colors = std::iter::once([0; 3]).chain(materials.iter().map(|(_, m)| m.color));
-        Self(colors.map(linear).collect())
+        let mut colors = Vec::new();
+        for (number, material) in materials.iter() {
+            // Air and numbers that aren't used any more have no colour of their own.
+            colors.resize(usize::from(number), MISSING);
+            colors.push(linear(material.color));
+        }
+        Self(colors)
     }
 
     fn get(&self, voxel: Voxel) -> [u8; 4] {
-        // An unmissable colour for numbers that mean nothing, which would be a bug.
-        let missing = [255, 0, 255, 255];
-        self.0.get(usize::from(voxel)).copied().unwrap_or(missing)
+        self.0.get(usize::from(voxel)).copied().unwrap_or(MISSING)
     }
 }
 
@@ -145,6 +150,20 @@ mod tests {
     use nice_voxels_world::{CHUNK_SIZE, Chunk, ChunkMesher, ChunkSource, border_masks};
 
     use super::*;
+
+    #[test]
+    fn colors_are_at_their_numbers() {
+        let registry = registered_by(nice_voxels_mods::plugin);
+        let ids = ["", "base:snow", "", "base:wood"].map(String::from);
+        let materials = WorldMaterials::from_ids(registry.materials(), &ids).unwrap();
+        let colors = MaterialColors::new(&materials);
+        for (number, id) in [(2, "base:snow"), (4, "base:wood")] {
+            let material = materials.get(number).unwrap();
+            assert_eq!(material.id, id);
+            assert_eq!(colors.get(number), linear(material.color));
+        }
+        assert_eq!(colors.get(3), MISSING);
+    }
 
     fn materials() -> WorldMaterials {
         WorldMaterials::new(registered_by(nice_voxels_mods::plugin).materials())

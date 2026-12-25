@@ -105,7 +105,7 @@ impl SavedPose {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Save {
     pub header: Header,
-    /// The ids of the world's materials. The first has number 1.
+    /// The ids of the world's materials. The first has number 1. Unused numbers have an empty id.
     pub materials: Vec<String>,
     pub chunks: ChunkDiffs,
     /// Where the player who runs the world was.
@@ -129,21 +129,6 @@ pub struct JournalContents {
     pub owner: Option<SavedPose>,
     /// How many bytes are complete. Less than all of them if writing the last batch was cut short.
     pub complete: usize,
-}
-
-impl JournalContents {
-    /// Checks the edits against the materials of the world they belong to. They may have any of
-    /// them, not only those that players can place now.
-    pub fn check_edits(&self, materials: &WorldMaterials) -> Result<(), SaveError> {
-        match self
-            .edits
-            .iter()
-            .all(|edit| edit.validate(materials).is_ok())
-        {
-            true => Ok(()),
-            false => Err(damaged("the journal has an impossible edit")),
-        }
-    }
 }
 
 fn damaged(what: impl Into<String>) -> SaveError {
@@ -333,12 +318,21 @@ fn complete_batch(bytes: &[u8]) -> Option<&[u8]> {
     (u32_at(bytes, 8)? == CRC.checksum(contents)).then_some(contents)
 }
 
+/// Checks a journal's edits against the materials of the world they belong to. They may have any of
+/// them, not only those that players can place now.
+pub fn check_edits(edits: &[EditCommand], materials: &WorldMaterials) -> Result<(), SaveError> {
+    match edits.iter().all(|edit| edit.validate(materials).is_ok()) {
+        true => Ok(()),
+        false => Err(damaged("the journal has an impossible edit")),
+    }
+}
+
 /// Reads a journal. All versions so far have the same layout.
 ///
 /// Each batch reaches the disk before the next is written, so only the last can
 /// be incomplete, after a crash. Anything wrong before a good batch is damage.
 ///
-/// Doesn't check the edits; see [`JournalContents::check_edits`].
+/// Doesn't check the edits; see [`check_edits`].
 pub fn read_journal(bytes: &[u8]) -> Result<JournalContents, SaveError> {
     check_start(bytes, JOURNAL_MARKER)?;
     let number = u64_at(bytes, START).ok_or_else(|| damaged("the journal is cut short"))?;
@@ -600,7 +594,7 @@ pub(super) mod tests {
         };
         let bytes = [start_journal(1), write_batch(&batch)].concat();
         assert!(matches!(
-            read_journal(&bytes).unwrap().check_edits(&materials()),
+            check_edits(&read_journal(&bytes).unwrap().edits, &materials()),
             Err(SaveError::Damaged(_))
         ));
     }
@@ -616,10 +610,10 @@ pub(super) mod tests {
         let bytes = [start_journal(1), write_batch(&batch(0..8))].concat();
         let read = read_journal(&bytes).unwrap();
         assert_eq!(read.edits.len(), 8);
-        read.check_edits(&WorldMaterials::new(&registry)).unwrap();
+        check_edits(&read.edits, &WorldMaterials::new(&registry)).unwrap();
         let unknown = WorldMaterials::new(&MaterialRegistry::default());
         assert!(matches!(
-            read.check_edits(&unknown),
+            check_edits(&read.edits, &unknown),
             Err(SaveError::Damaged(_))
         ));
     }

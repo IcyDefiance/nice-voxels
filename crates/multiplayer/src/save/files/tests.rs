@@ -1,6 +1,8 @@
-use bevy::math::IVec3;
+use bevy::{app::App, math::IVec3};
 use nice_voxels_modding::{Material, ModdingPlugin, RegisterExt, registered_by};
-use nice_voxels_world::{AIR, CHUNK_VOLUME, ChunkSource, EditOp, EditShape, MAX_MATERIALS, Voxel};
+use nice_voxels_world::{
+    AIR, CHUNK_VOLUME, ChunkSource, EditOp, EditShape, MAX_MATERIALS, Voxel, split,
+};
 use tempfile::TempDir;
 
 use super::*;
@@ -444,17 +446,21 @@ fn a_worlds_materials_must_fit() {
     assert!(matches!(error, Err(SaveError::TooManyMaterials)));
 }
 
+fn base(app: &mut App) {
+    app.add_plugins((
+        ModdingPlugin {
+            default_generator: "base:hills",
+        },
+        nice_voxels_base::blocks::plugin,
+        nice_voxels_base::terrain::plugin,
+    ));
+}
+
 /// The base blocks, and a mod that comes before them.
 fn with_ore() -> Arc<Registry> {
     registered_by(|app| {
         app.register_material(Material::new("my_mod:ore", "Ore", [1, 2, 3]));
-        app.add_plugins((
-            ModdingPlugin {
-                default_generator: "base:hills",
-            },
-            nice_voxels_base::blocks::plugin,
-            nice_voxels_base::terrain::plugin,
-        ));
+        base(app);
     })
 }
 
@@ -517,6 +523,94 @@ fn mods_can_come_and_go() {
     let ore = loaded.world.voxel(0, at(61));
     assert_eq!(loaded.materials.get(ore).unwrap().name, "Ore");
     assert_eq!(originals(&folder).len(), 1);
+}
+
+/// The registry of [`with_ore`], after the ore was renamed twice.
+fn with_renamed_ore() -> Arc<Registry> {
+    registered_by(|app| {
+        app.rename_material("my_mod:ore", "my_mod:raw_ore");
+        app.rename_material("my_mod:raw_ore", "my_mod:copper");
+        app.register_material(Material::new("my_mod:copper", "Copper", [1, 2, 3]));
+        base(app);
+    })
+}
+
+/// The same, but its author forgot to say that it was renamed.
+fn with_new_copper() -> Arc<Registry> {
+    registered_by(|app| {
+        app.register_material(Material::new("my_mod:copper", "Copper", [1, 2, 3]));
+        base(app);
+    })
+}
+
+/// Voxels in the air: of `material` in the save and in the journal, at the returned places.
+fn place_in_both(files: &mut WorldFiles, material: Voxel, x: i32) -> [IVec3; 2] {
+    let places = [200, 210].map(|y| IVec3::new(x, y, 0));
+    let edits = places.map(|at| EditCommand {
+        shape: EditShape::Voxel(at),
+        op: EditOp::Place(material),
+    });
+    write(files, &edits[..1]);
+    files.merge(time(0)).unwrap();
+    write(files, &edits[1..]);
+    places
+}
+
+#[test]
+fn a_renamed_material_stays() {
+    let (_temp, folder) = create();
+    let (mut files, loaded) = super::open(&folder, &with_ore()).unwrap();
+    let ore = loaded.materials.number("my_mod:ore").unwrap();
+    let places = place_in_both(&mut files, ore, 0);
+    drop(files);
+    let kept = originals(&folder).len();
+    for _ in 0..2 {
+        let (_files, loaded) = super::open(&folder, &with_renamed_ore()).unwrap();
+        assert_eq!(loaded.materials.number("my_mod:copper"), Some(ore));
+        assert_eq!(places.map(|at| loaded.world.voxel(0, at)), [ore; 2]);
+        assert_eq!(materials_on_disk(&folder)[8..], ["my_mod:copper"]);
+        assert_eq!(originals(&folder).len(), kept + 1);
+    }
+}
+
+#[test]
+fn a_rename_declared_too_late_joins_both_materials() {
+    let (_temp, folder) = create();
+    let (mut files, _) = super::open(&folder, &with_ore()).unwrap();
+    let old = place_in_both(&mut files, 9, 0);
+    drop(files);
+    let (mut files, loaded) = super::open(&folder, &with_new_copper()).unwrap();
+    assert_eq!(loaded.materials.number("my_mod:copper"), Some(10));
+    assert_eq!(loaded.world.voxel(0, old[0]), 9);
+    let new = place_in_both(&mut files, 10, 5);
+    // The last of the old ore is only in the journal.
+    write(
+        &mut files,
+        &[EditCommand {
+            shape: EditShape::Voxel(IVec3::new(9, 200, 0)),
+            op: EditOp::Place(9),
+        }],
+    );
+    drop(files);
+
+    let places = [&old[..], &new, &[IVec3::new(9, 200, 0)]].concat();
+    for _ in 0..2 {
+        let (_files, loaded) = super::open(&folder, &with_renamed_ore()).unwrap();
+        assert!(places.iter().all(|at| loaded.world.voxel(0, *at) == 10));
+        assert_eq!(
+            loaded.world.edited_full_detail().len(),
+            chunk_count(&places)
+        );
+        assert_eq!(materials_on_disk(&folder)[8..], ["", "my_mod:copper"]);
+    }
+}
+
+/// How many chunks these voxels are in.
+fn chunk_count(places: &[IVec3]) -> usize {
+    let mut chunks: Vec<_> = places.iter().map(|at| split(*at).0.to_array()).collect();
+    chunks.sort_unstable();
+    chunks.dedup();
+    chunks.len()
 }
 
 /// The journal set aside has a material that the older save doesn't know.

@@ -6,12 +6,12 @@ status: draft
 tags: [modding, materials, terrain, saving, multiplayer]
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-25T03:25:25Z"
+  at: "2026-12-25T03:36:27Z"
 ---
 
 # Status
 
-The first five pull requests under [the order of the work](#order-of-the-work) are done: plugins register materials and terrain generators, saves hold both by id, and a mod's materials can come and go. Renames and the changes to joining aren't built. Until the last one is, clients pick the generator themselves, so a world can only be played if its generator is the default one. Decided by the maintainer on 2026-12-24:
+All but the last pull request under [the order of the work](#order-of-the-work) are done: plugins register materials and terrain generators, saves hold both by id, and a mod's materials can come, go and be renamed. The changes to joining aren't built. Until they are, clients pick the generator themselves, so a world can only be played if its generator is the default one. Decided by the maintainer on 2026-12-24:
 
 * Mods are Bevy plugins compiled into the game, so there is no runtime loading or sandbox.
 * A world whose mod was removed still loads, shows a placeholder and keeps the data. Players can remove placeholders, and what is removed is gone even if the mod returns.
@@ -88,10 +88,10 @@ Done for the first step; [saving](/tech/saving.md#older-versions) says how it wo
 
 # Renaming a material
 
-A plugin says `app.rename_material("my_mod:old", "my_mod:new")`. When a world is opened, the old id in its list is replaced, and the world is saved again after a backup, as for any migration. Chunks and edits hold only numbers, so they usually stay as they are.
+Done. A plugin says `app.rename_material("my_mod:old", "my_mod:new")`. When a world is opened, the old id in its list is replaced, and the world is saved again after a backup, as for any migration. Chunks and edits hold only numbers, so they usually stay as they are.
 
 * **No version number is needed.** The rename does nothing if the old id isn't in the list, so it can run every time and stay in the plugin for good. The save format's version belongs to the game, and mods come and go independently of it.
-* **Both ids may be in the list,** if the world was opened with the new material before the plugin declared the rename. Then the old number is changed to the new one in every chunk and journaled edit. The old number stays in the list, unused, because later numbers can't move.
+* **Both ids may be in the list,** if the world was opened with the new material before the plugin declared the rename. Then the old number is changed to the new one in every chunk and journaled edit. The old number stays in the list with an empty id, unused, because later numbers can't move. It isn't given to another material later.
 * Renames can follow each other, as in a to b to c. A circle, a new id that isn't registered, or an old id that still is stops the program at startup.
 * Everything saved later, such as items and machines, should refer to materials by number too. Then one rename covers all of it.
 * A mod that saves data of its own will need numbered migrations for that data. That can wait until one does.
@@ -117,7 +117,7 @@ Seven pull requests, each working by itself and building on the one before. Mods
 3. **Terrain:** generators are registered, hills move to `crates/base`, and the fingerprint is worked out while running.
 4. **Save format 2:** the material list, the generator's id, and the migration from version 1. An unknown id is still refused.
 5. **Changing mods:** placeholders, and adding new materials to existing worlds. The server also sends the world's material list, as clients would show the wrong materials otherwise, even when playing alone.
-6. **Renames.**
+6. **Renames** of materials.
 7. **Joining:** the game's name and version, and the generator. Also a page on writing a mod.
 
 # Open questions

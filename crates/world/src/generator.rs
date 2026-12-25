@@ -136,10 +136,11 @@ pub struct Registry {
 impl Registry {
     /// `default_generator` is the id of the one that worlds use.
     pub fn new(
-        materials: MaterialRegistry,
+        mut materials: MaterialRegistry,
         generators: Vec<Generator>,
         default_generator: &str,
     ) -> Result<Self, RegisterError> {
+        materials.resolve_renames()?;
         for (i, generator) in generators.iter().enumerate() {
             let id = &generator.id;
             if !is_valid_id(id) {

@@ -6,7 +6,7 @@ tags: [saving, architecture, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/multiplayer/src/save
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-25T03:25:25Z"
+  at: "2026-12-25T03:36:27Z"
 ---
 
 # Overview
@@ -32,7 +32,7 @@ Worlds are in `nice-voxels/worlds` in the user's data folder: `~/.local/share` o
 | `world.journal` | What happened since: `EditCommand`s in order, and the owner's position. |
 | `backups/<UTC time>.save` | Earlier versions of `world.save`. |
 | `backups/format-<version>-<UTC time>-1/` | The save and journal as they were before [converting](#older-versions) them. Never deleted by the game. |
-| `backups/materials-<UTC time>-1/` | The same, from before [new materials](#new-and-missing-materials) were added. |
+| `backups/materials-<UTC time>-1/` | The same, from before [materials were added or renamed](#new-renamed-and-missing-materials). |
 | `lock` | Locked while a program has the world open, so a second one can't open it. The system releases it after a crash. |
 
 Coarse chunks aren't saved; `EditedWorld::from_diffs` rebuilds them.
@@ -79,9 +79,10 @@ To add a version:
 2. Raise `format::VERSION`, move the old types to `old`, and write their conversion to the next version.
 3. Copy the tests for version 1 in `files/tests.rs`: opening, stopping halfway, and damaged files.
 
-# New and missing materials
+# New, renamed and missing materials
 
 * **Materials that plugins added** since the world was last opened go at the end of its list, so existing numbers keep their meaning. This is saved the same way as a conversion, before play starts, so a journal never holds a number that its save doesn't explain.
+* **Materials that plugins [renamed](/decisions/mods.md#renaming-a-material)** get their new id in the list before any are added, and that is saved in the same step. Only if the world has both ids do chunks and edits change.
 * **Materials whose plugin is gone** get a [placeholder](/decisions/mods.md#placeholder). Nothing is written for that.
 * If the list would grow beyond 8,192, the world is refused.
 * Edits in a journal are only checked if it continues the save. Otherwise an older save couldn't be put back next to a journal with newer materials.
