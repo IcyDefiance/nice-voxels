@@ -6,7 +6,7 @@ tags: [saving, architecture, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/multiplayer/src/save
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-25T02:14:47Z"
+  at: "2026-12-25T03:02:50Z"
 ---
 
 # Overview
@@ -16,6 +16,7 @@ The server saves its world; [the decision](/decisions/saving.md) says why it wor
 | Module | Purpose |
 | --- | --- |
 | `format` | Turns a save and a journal into bytes and back, and checks them. |
+| `old` | What older versions of the format held, and how to convert it. |
 | `files` | One world's folder: opening, adding to the journal, merging. |
 | `backups` | Making backups and choosing which to delete. |
 | `saver` | The thread that does the writing while the server runs. |
@@ -27,9 +28,10 @@ Worlds are in `nice-voxels/worlds` in the user's data folder: `~/.local/share` o
 
 | File | Contents |
 | --- | --- |
-| `world.save` | The whole world at one moment: name, seed, relief, [generator fingerprint](/decisions/mods.md#generators), the edited full-detail chunks as `ChunkDiff`s, and the owner's position. Never changed, only replaced. |
+| `world.save` | The whole world at one moment: name, seed, relief, [the generator's id and fingerprint](/decisions/mods.md#generators), the ids of [its materials](/decisions/mods.md#materials) in the order of their numbers, the edited full-detail chunks as `ChunkDiff`s, and the owner's position. Never changed, only replaced. |
 | `world.journal` | What happened since: `EditCommand`s in order, and the owner's position. |
 | `backups/<UTC time>.save` | Earlier versions of `world.save`. |
+| `backups/format-<version>-<UTC time>-1/` | The save and journal as they were before [converting](#older-versions) them. Never deleted by the game. |
 | `lock` | Locked while a program has the world open, so a second one can't open it. The system releases it after a crash. |
 
 Coarse chunks aren't saved; `EditedWorld::from_diffs` rebuilds them.
@@ -52,8 +54,29 @@ Coarse chunks aren't saved; `EditedWorld::from_diffs` rebuilds them.
 
 * Every part has a checksum, and every value is checked before use, as files may come from someone else.
 * Damage anywhere but in an unfinished last batch is an error. Nothing on the disk is changed, and the message says where the backups are.
-* The format version is `format::VERSION`. Other versions and unknown sections are refused, so an older game can't drop data it doesn't know.
+* The format version is `format::VERSION`. Newer versions and unknown sections are refused, so an older game can't drop data it doesn't know.
+* A world is also refused, with a message naming the cause, if the game doesn't have its generator or one of its materials, or if the generator makes different terrain now.
 * **Raise the version when the layout changes, or when `EditedWorld::apply` does something else with the same edit,** as journals are replayed with it. The test `the_layout_stays_the_same` compares the written bytes with a stored checksum, and says what to do when it fails. It doesn't notice a change in `EditedWorld::apply`.
+
+# Older versions
+
+A world in an older format is converted when it's opened, which is safe to interrupt at any point:
+
+1. The save and journal are read, converted in memory and checked by building the world. If anything is wrong, the files stay as they are.
+2. The originals are copied to a folder in `backups`.
+3. The new save is written, with the journal's edits in it. Then a new journal starts.
+
+The list of worlds reads old headers without converting anything.
+
+| Version | What the next one changed |
+| --- | --- |
+| 1 | It had the eight base materials and one generator, known only by its fingerprint. Version 2 added the list of materials and the generator's id. |
+
+To add a version:
+
+1. Before changing the layout, let the game write a small world with a journal. Store it in `crates/multiplayer/src/save/old/version_<n>`.
+2. Raise `format::VERSION`, move the old types to `old`, and write their conversion to the next version.
+3. Copy the tests for version 1 in `files/tests.rs`: opening, stopping halfway, and damaged files.
 
 # Restoring a backup
 
@@ -62,6 +85,8 @@ This is done by hand:
 1. Close the game or stop the server.
 2. Copy the chosen file from `backups` over `world.save`.
 3. Start again. The journal belongs to a newer save, so it is set aside under another name rather than used.
+
+To undo a conversion, for example to go back to an older version of the game, copy both files from the `format-` folder instead.
 
 # Running it
 
@@ -103,7 +128,7 @@ cargo run --release -p nice-voxels-multiplayer --example measure_saving
 * All edited chunks stay in memory, twice: once in the server's world and once as differences for the saver.
 * Leaving during a merge waits for it to finish.
 * A world hosted for others keeps only its owner's position.
-* The owner's position is stored as the eye, in `f32`, as it was before players could walk. That kept the format at version 1. Far from the origin it is rounded, and the player is moved to the nearest free place when the world opens. Whether they were flying isn't saved.
+* The owner's position is stored as the eye, in `f32`, as it was before players could walk. Far from the origin it is rounded, and the player is moved to the nearest free place when the world opens. Whether they were flying isn't saved.
 
 # Not tested
 

@@ -1,30 +1,32 @@
 //! The bytes of saves and journals.
 //!
-//! Both start with a marker and [`VERSION`]. A save then has three sections in a fixed order:
-//! header, chunks and owner. A journal has the number of the save it continues, then batches.
+//! Both start with a marker and [`VERSION`]. A save then has four sections in a fixed order:
+//! header, materials, chunks and owner. A journal has the number of the save it continues, then batches.
 //! Everything has a checksum.
 //!
 //! **Raise [`VERSION`] when anything here changes,** including the types it holds, such as
-//! `ChunkDiff` and `EditCommand`, and what applying an edit does. A test notices
-//! when the layout does. Files with another version are refused, so an older game never drops what it doesn't
-//! know.
+//! `ChunkDiff` and `EditCommand`, and what applying an edit does. A test notices when the layout
+//! does. Then add to `old` how to convert the previous version. Files with a newer version are
+//! refused, so an older game never drops what it doesn't know.
 
 use bevy::math::{DVec3, Vec3};
 use crc::{CRC_32_ISO_HDLC, Crc, Table};
 use nice_voxels_world::{
     ChunkDiff, ChunkDiffs, ChunkPos, EditCommand, Registry, WORLD_LIMIT, WorldMaterials,
-    player::feel::EYE_HEIGHT,
+    is_valid_id, player::feel::EYE_HEIGHT,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use super::SaveError;
+use super::{SaveError, old::version_1};
 use crate::protocol::{MAX_RELIEF, PlayerPose, VOXEL_SIZE};
 
 /// The usual CRC-32, as in zip files.
 pub(super) static CRC: Crc<u32, Table<16>> = Crc::<u32, Table<16>>::new(&CRC_32_ISO_HDLC);
 
 /// The version of the file format.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
+/// The oldest version that can still be read.
+const OLDEST: u32 = 1;
 /// The most characters in a world's name.
 pub const MAX_NAME: usize = 60;
 
@@ -48,9 +50,10 @@ pub struct Header {
     pub seed: u64,
     /// Metres between the lowest and highest possible ground.
     pub relief: f32,
-    /// The [`fingerprint`](nice_voxels_world::Generator::fingerprint) of the generator the edits
-    /// belong to.
-    pub generator: u64,
+    /// The id of the generator the edits belong to.
+    pub generator: String,
+    /// Its [`fingerprint`](nice_voxels_world::Generator::fingerprint) when the world was made.
+    pub fingerprint: u64,
     /// Counts up with every save of this world, so a journal can name the one it continues.
     pub number: u64,
     /// When it was saved, in seconds since 1970.
@@ -102,6 +105,8 @@ impl SavedPose {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Save {
     pub header: Header,
+    /// The ids of the world's materials. The first has number 1.
+    pub materials: Vec<String>,
     pub chunks: ChunkDiffs,
     /// Where the player who runs the world was.
     pub owner: Option<SavedPose>,
@@ -153,12 +158,13 @@ fn start(marker: [u8; 8]) -> Vec<u8> {
     [&marker[..], &VERSION.to_le_bytes()].concat()
 }
 
-fn check_start(bytes: &[u8], marker: [u8; 8]) -> Result<(), SaveError> {
+/// Returns the version of the file, which is one that can be read.
+fn check_start(bytes: &[u8], marker: [u8; 8]) -> Result<u32, SaveError> {
     if !bytes.starts_with(&marker) {
         return Err(SaveError::NotASave);
     }
     match u32_at(bytes, marker.len()) {
-        Some(VERSION) => Ok(()),
+        Some(version @ OLDEST..=VERSION) => Ok(version),
         Some(other) => Err(SaveError::Version(other)),
         None => Err(SaveError::NotASave),
     }
@@ -204,36 +210,57 @@ pub fn write_save(save: &Save) -> Vec<u8> {
     chunks.sort_unstable_by_key(|(pos, _)| pos.to_array());
     let mut out = start(SAVE_MARKER);
     write_section(&mut out, *b"HEAD", &save.header);
+    write_section(&mut out, *b"MATL", &save.materials);
     write_section(&mut out, *b"CHNK", &chunks);
     write_section(&mut out, *b"OWNR", &save.owner);
     out
 }
 
-/// Reads the header from the first [`HEADER_BYTES`] of a save, or all of it. Checks that this
-/// version of the game can load the world, with what its plugins registered.
-pub fn read_header(bytes: &[u8], registry: &Registry) -> Result<Header, SaveError> {
-    header_and_rest(bytes, registry).map(|(header, _)| header)
+/// The version of a save that was read before.
+pub fn version(save: &[u8]) -> Option<u32> {
+    u32_at(save, SAVE_MARKER.len())
 }
 
-fn header_and_rest<'a>(
+/// Reads the header from the first [`HEADER_BYTES`] of a save, or all of it. Checks that the game's
+/// plugins still generate the world's terrain.
+pub fn read_header(bytes: &[u8], registry: &Registry) -> Result<Header, SaveError> {
+    start_of_save(bytes, registry).map(|(_, header, _)| header)
+}
+
+/// The version, the header, and the sections after it.
+fn start_of_save<'a>(
     bytes: &'a [u8],
     registry: &Registry,
-) -> Result<(Header, &'a [u8]), SaveError> {
-    check_start(bytes, SAVE_MARKER)?;
+) -> Result<(u32, Header, &'a [u8]), SaveError> {
+    let version = check_start(bytes, SAVE_MARKER)?;
     let mut rest = &bytes[START..];
-    let header: Header = read_section(&mut rest, *b"HEAD")?;
-    if header.generator != registry.default_generator().fingerprint() {
-        return Err(SaveError::Generator);
-    }
-    if !(0.0..=MAX_RELIEF).contains(&header.relief) || header.name.chars().count() > MAX_NAME {
+    let header: Header = match version {
+        1 => read_section::<version_1::Header>(&mut rest, *b"HEAD")?.into(),
+        _ => read_section(&mut rest, *b"HEAD")?,
+    };
+    if !(0.0..=MAX_RELIEF).contains(&header.relief)
+        || header.name.chars().count() > MAX_NAME
+        || !is_valid_id(&header.generator)
+    {
         return Err(damaged("impossible settings"));
     }
-    Ok((header, rest))
+    match registry.generator(&header.generator) {
+        None => Err(SaveError::UnknownGenerator(header.generator)),
+        Some(generator) if generator.fingerprint() != header.fingerprint => {
+            Err(SaveError::ChangedGenerator(header.generator))
+        }
+        Some(_) => Ok((version, header, rest)),
+    }
 }
 
-/// Doesn't check the chunks' contents, which `ChunkDiff` does when it's applied.
+/// Reads a save of any version, as today's. Doesn't check the list of materials, which
+/// `WorldMaterials` does, or the chunks' contents, which `ChunkDiff` does when it's applied.
 pub fn read_save(bytes: &[u8], registry: &Registry) -> Result<Save, SaveError> {
-    let (header, mut rest) = header_and_rest(bytes, registry)?;
+    let (version, header, mut rest) = start_of_save(bytes, registry)?;
+    let materials = match version {
+        1 => version_1::materials(),
+        _ => read_section(&mut rest, *b"MATL")?,
+    };
     let list: Vec<(ChunkPos, ChunkDiff)> = read_section(&mut rest, *b"CHNK")?;
     let owner = read_section(&mut rest, *b"OWNR")?;
     if !rest.is_empty() {
@@ -247,6 +274,7 @@ pub fn read_save(bytes: &[u8], registry: &Registry) -> Result<Save, SaveError> {
     }
     Ok(Save {
         header,
+        materials,
         chunks,
         owner,
     })
@@ -290,7 +318,9 @@ fn complete_batch(bytes: &[u8]) -> Option<&[u8]> {
     (u32_at(bytes, 8)? == CRC.checksum(contents)).then_some(contents)
 }
 
-/// Reads a journal. Each batch reaches the disk before the next is written, so only the last can
+/// Reads a journal. All versions so far have the same layout.
+///
+/// Each batch reaches the disk before the next is written, so only the last can
 /// be incomplete, after a crash. Anything wrong before a good batch is damage.
 ///
 /// Edits may hold any of the world's materials, not only those that players can place now.
@@ -337,7 +367,7 @@ pub(super) mod tests {
     use bevy::math::IVec3;
     use nice_voxels_base::terrain::Hills;
     use nice_voxels_modding::{ModdingPlugin, registered_by};
-    use nice_voxels_world::{EditOp, EditShape, MaterialRegistry, Voxel, replay};
+    use nice_voxels_world::{EditOp, EditShape, MAX_ID_BYTES, MaterialRegistry, Voxel, replay};
 
     use super::*;
 
@@ -397,25 +427,27 @@ pub(super) mod tests {
                 name: "Tëst".into(),
                 seed: 3,
                 relief: 30.0,
-                generator: registry().default_generator().fingerprint(),
+                generator: "base:hills".into(),
+                fingerprint: registry().default_generator().fingerprint(),
                 number: 4,
                 saved_at: 1_766_500_000,
             },
+            materials: materials().ids(),
             chunks,
             owner: Some(pose(1.0)),
         }
     }
 
     /// If this fails, the layout has changed and saves that players have can't be loaded any more:
-    /// raise [`VERSION`], convert or refuse the old ones, and store the new checksum here.
+    /// raise [`VERSION`], convert the old ones as `old` says, and store the new checksum here.
     #[test]
     fn the_layout_stays_the_same() {
         let mut save = save();
         // Changes with the terrain, not the layout.
-        save.header.generator = 0;
+        save.header.fingerprint = 0;
         let journal = [start_journal(4), write_batch(&batch(0..20))].concat();
         let sums = [write_save(&save), journal].map(|bytes| CRC.checksum(&bytes));
-        assert_eq!((VERSION, sums), (1, [4_240_272_070, 1_614_458_628]));
+        assert_eq!((VERSION, sums), (2, [422_879_597, 613_751_347]));
     }
 
     #[test]
@@ -438,6 +470,7 @@ pub(super) mod tests {
             &registry(),
         )
         .unwrap();
+        save.header.generator = "x".repeat(MAX_ID_BYTES);
         assert!(START + SECTION_START + to_bytes(&save.header).len() < HEADER_BYTES as usize);
     }
 
@@ -463,9 +496,12 @@ pub(super) mod tests {
             assert!(error.to_string().contains(word), "{error}");
         }
         let mut other = save();
-        other.header.generator ^= 1;
+        other.header.fingerprint ^= 1;
         let error = read_save(&write_save(&other), &registry()).unwrap_err();
-        assert!(matches!(error, SaveError::Generator));
+        assert!(matches!(error, SaveError::ChangedGenerator(id) if id == "base:hills"));
+        other.header.generator = "my_mod:islands".into();
+        let error = read_save(&write_save(&other), &registry()).unwrap_err();
+        assert!(matches!(error, SaveError::UnknownGenerator(id) if id == "my_mod:islands"));
     }
 
     #[test]
@@ -473,6 +509,7 @@ pub(super) mod tests {
         for change in [
             |s: &mut Save| s.header.relief = f32::NAN,
             |s: &mut Save| s.header.relief = -1.0,
+            |s: &mut Save| s.header.generator = "\u{1b}[2J".into(),
             |s: &mut Save| s.header.name = "x".repeat(MAX_NAME + 1),
             |s: &mut Save| s.owner = Some(pose(f32::INFINITY)),
         ] {

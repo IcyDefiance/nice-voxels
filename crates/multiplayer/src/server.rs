@@ -396,6 +396,8 @@ pub struct ServerWorld {
     pub materials: Arc<WorldMaterials>,
     seed: u64,
     relief: f32,
+    /// The fingerprint of the generator that made the terrain.
+    fingerprint: u64,
     /// The number the next edit gets.
     next_edit: u64,
     /// Where the player in this process is, or was when the world was last played.
@@ -425,6 +427,7 @@ impl ServerWorld {
                     materials,
                     seed,
                     relief,
+                    fingerprint: generator.fingerprint(),
                     owner: None,
                     notice: None,
                 };
@@ -436,6 +439,7 @@ impl ServerWorld {
             materials: loaded.materials,
             seed: loaded.seed,
             relief: loaded.relief,
+            fingerprint: loaded.fingerprint,
             next_edit: 0,
             owner: loaded.owner,
             saved_owner: loaded.owner,
@@ -541,7 +545,6 @@ fn accept_hellos(
     clients: Query<(Has<Joined>, Has<LocalClient>), With<ConnectedClient>>,
     joined: Query<(), With<Joined>>,
     protocol: Res<ProtocolHash>,
-    registered: Res<Registered>,
     limit: Res<PlayerLimit>,
     flying: Res<FlyingAllowed>,
     server: Res<ServerWorld>,
@@ -550,7 +553,6 @@ fn accept_hellos(
     mut messages: MessageWriter<ToClients<WorldMessage>>,
 ) {
     let mut players = joined.iter().count();
-    let terrain = registered.0.default_generator().fingerprint();
     // Clients handled in this update, whose components aren't there yet.
     let mut handled: Vec<Entity> = Vec::new();
     for hello in hellos.read() {
@@ -565,7 +567,8 @@ fn accept_hellos(
         }
         handled.push(client);
         let targets = SendTargets::Single(hello.client_id);
-        let refusal = Hello::new(*protocol, terrain)
+        // Clients use their default generator, so it has to be the world's.
+        let refusal = Hello::new(*protocol, server.fingerprint)
             .mismatch(&hello.message)
             .or((players >= limit.0).then_some(Goodbye::Full));
         if let Some(message) = refusal {

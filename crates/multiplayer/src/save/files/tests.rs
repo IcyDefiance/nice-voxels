@@ -294,18 +294,157 @@ fn a_world_opens_only_once() {
     assert!(open(&folder.join("missing")).is_err());
 }
 
-/// Damages the files at random, half of the time with the checksums made right again. The result
-/// has to be an error that leaves the files alone, or a world.
-fn check_damaged_files(seed: u64) {
-    let (_temp, folder) = create();
-    let (mut files, _) = open(&folder).unwrap();
-    write(&mut files, &edits(7, 40, 40));
-    files.merge(time(0)).unwrap();
-    files.write(&batch(0..10)).unwrap();
-    files.write(&batch(10..20)).unwrap();
-    drop(files);
-    fs::remove_dir_all(folder.join(backups::FOLDER)).unwrap();
+/// The world in `old/version_1`, which the game wrote before version 2 existed: 40 edits in the
+/// save, and 20 in the journal with a position.
+fn create_version_1() -> (TempDir, PathBuf) {
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().join("Old world");
+    fs::create_dir(&folder).unwrap();
+    let [save, journal]: [&[u8]; 2] = [
+        include_bytes!("../old/version_1/world.save"),
+        include_bytes!("../old/version_1/world.journal"),
+    ];
+    fs::write(folder.join(SAVE), save).unwrap();
+    fs::write(folder.join(JOURNAL), journal).unwrap();
+    (temp, folder)
+}
+
+/// The edits in that world.
+fn edits_of_version_1() -> Vec<EditCommand> {
+    edits(9, 60, 40)
+}
+
+/// The folders with originals of converted worlds.
+fn originals(folder: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(folder.join(backups::FOLDER)) else {
+        return Vec::new();
+    };
+    let paths = entries.map(|entry| entry.unwrap().path());
+    paths.filter(|path| path.is_dir()).collect()
+}
+
+fn version_on_disk(folder: &Path) -> Option<u32> {
+    format::version(&fs::read(folder.join(SAVE)).unwrap())
+}
+
+#[test]
+fn a_version_1_world_is_converted_and_kept() {
+    let (temp, folder) = create_version_1();
     let original = contents(&folder);
+    let listed = Worlds::new(temp.path(), registry()).list().unwrap();
+    assert_eq!(listed[0].name, "Old world");
+    assert_eq!(listed[0].header.as_ref().unwrap().seed, SEED);
+    assert_eq!(contents(&folder), original, "listing changes nothing");
+
+    let edits = edits_of_version_1();
+    let (mut files, loaded) = open(&folder).unwrap();
+    assert_eq!(loaded.notice, None);
+    assert_eq!((loaded.seed, loaded.relief), (SEED, RELIEF));
+    assert_eq!(loaded.owner, Some(pose(5.0)));
+    assert_same(&loaded.world, &played(&edits));
+    assert_eq!(version_on_disk(&folder), Some(format::VERSION));
+    let [kept] = &originals(&folder)[..] else {
+        panic!("the original is kept once");
+    };
+    let bytes = |files: Vec<(PathBuf, Vec<u8>)>| files.into_iter().map(|f| f.1).collect::<Vec<_>>();
+    assert_eq!(bytes(contents(kept)), bytes(original.clone()));
+
+    // It goes on like any other world, and isn't converted again.
+    let more = self::edits(10, 20, 40);
+    write(&mut files, &more);
+    drop(files);
+    let all = [&edits[..], &more].concat();
+    let loaded = load(&folder);
+    assert_eq!(loaded.owner, Some(pose(5.0)));
+    assert_same(&loaded.world, &played(&all));
+    assert_eq!(originals(&folder).len(), 1);
+
+    // The original can be put back.
+    for (path, bytes) in &original {
+        fs::write(path, bytes).unwrap();
+    }
+    assert_same(&load(&folder).world, &played(&edits));
+    assert_eq!(originals(&folder).len(), 2);
+}
+
+/// A version 1 save from `backups` is put back, next to the journal of the converted world.
+#[test]
+fn an_old_backup_can_replace_a_converted_world() {
+    let (_temp, folder) = create_version_1();
+    let old_save = fs::read(folder.join(SAVE)).unwrap();
+    let (mut files, _) = open(&folder).unwrap();
+    write(&mut files, &edits(10, 5, 40));
+    drop(files);
+    fs::write(folder.join(SAVE), old_save).unwrap();
+    let loaded = load(&folder);
+    assert!(loaded.notice.unwrap().contains("newer save"));
+    assert_same(&loaded.world, &played(&edits_of_version_1()[..40]));
+    assert_eq!(load(&folder).notice, None);
+}
+
+#[test]
+fn converting_can_stop_at_every_step() {
+    let edits = edits_of_version_1();
+    let (_temp, folder) = create_version_1();
+    let journal = fs::read(folder.join(JOURNAL)).unwrap();
+    let before = contents(&folder);
+
+    // The original can't be kept, so nothing changes.
+    fs::write(folder.join(backups::FOLDER), "in the way").unwrap();
+    assert!(matches!(open(&folder), Err(SaveError::Io { .. })));
+    fs::remove_file(folder.join(backups::FOLDER)).unwrap();
+    assert_eq!(contents(&folder), before);
+
+    // The new save can't be written.
+    fs::create_dir(folder.join("world.save.tmp")).unwrap();
+    assert!(matches!(open(&folder), Err(SaveError::Io { .. })));
+    fs::remove_dir(folder.join("world.save.tmp")).unwrap();
+    assert_eq!(contents(&folder), before);
+
+    // The new save is there, but the journal is still the old one.
+    assert_same(&load(&folder).world, &played(&edits));
+    fs::write(folder.join(JOURNAL), journal).unwrap();
+    let loaded = load(&folder);
+    assert_eq!((loaded.notice, loaded.owner), (None, Some(pose(5.0))));
+    assert_same(&loaded.world, &played(&edits));
+}
+
+#[test]
+fn a_worlds_materials_must_fit() {
+    let (_temp, folder) = create();
+    let good = open(&folder).unwrap().0.save;
+    let open_with = |change: fn(&mut Vec<String>)| {
+        let mut save = good.clone();
+        change(&mut save.materials);
+        fs::write(folder.join(SAVE), format::write_save(&save)).unwrap();
+        let before = contents(&folder);
+        let result = open(&folder).map(|(_, loaded)| loaded);
+        assert_eq!(contents(&folder), before);
+        result
+    };
+    // The world decides the numbers, not the order in which plugins register.
+    let loaded = open_with(|m| m.reverse()).unwrap();
+    assert_eq!(loaded.materials.number("base:stone"), Some(8));
+    let deep = loaded.world.voxel(0, IVec3::new(0, -1000, 0));
+    assert_eq!(loaded.materials.get(deep).unwrap().id, "base:stone");
+
+    let error = open_with(|m| m.push("my_mod:ore".into())).err().unwrap();
+    assert!(matches!(&error, SaveError::UnknownMaterial(id) if id == "my_mod:ore"));
+    assert!(error.to_string().contains("my_mod:ore"));
+    for change in [
+        |m: &mut Vec<String>| m.push("base:wood".into()),
+        |m: &mut Vec<String>| m.push("Not an id".into()),
+        // The hills are made of it.
+        |m: &mut Vec<String>| drop(m.remove(0)),
+    ] {
+        assert!(matches!(open_with(change), Err(SaveError::Damaged(_))));
+    }
+}
+
+/// Damages a world's files at random, half of the time with the checksums made right again. The
+/// result has to be an error that leaves the files alone, or a world.
+fn check_damaged_files(folder: &Path, seed: u64) {
+    let original = contents(folder);
     let mut state = seed;
     let mut random = |n: usize| {
         state = state.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(1);
@@ -328,15 +467,15 @@ fn check_damaged_files(seed: u64) {
             fix_checksums(&mut bytes);
         }
         fs::write(path, &bytes).unwrap();
-        let before = contents(&folder);
-        match open(&folder) {
+        let before = contents(folder);
+        match open(folder) {
             Err(_) => {
                 errors += 1;
-                assert_eq!(contents(&folder), before, "round {round}");
+                assert_eq!(contents(folder), before, "round {round}");
             }
             Ok(_) => worlds += 1,
         }
-        for (path, _) in contents(&folder) {
+        for (path, _) in contents(folder) {
             fs::remove_file(path).unwrap();
         }
         for (path, bytes) in &original {
@@ -350,21 +489,40 @@ fn check_damaged_files(seed: u64) {
     );
 }
 
+/// The same, for a world of today's version.
+fn check_damaged_new_files(seed: u64) {
+    let (_temp, folder) = create();
+    let (mut files, _) = open(&folder).unwrap();
+    write(&mut files, &edits(7, 40, 40));
+    files.merge(time(0)).unwrap();
+    files.write(&batch(0..10)).unwrap();
+    files.write(&batch(10..20)).unwrap();
+    drop(files);
+    fs::remove_dir_all(folder.join(backups::FOLDER)).unwrap();
+    check_damaged_files(&folder, seed);
+}
+
 // Several tests, so they run at the same time.
 
 #[test]
+fn damaged_old_files_never_panic_or_get_overwritten() {
+    let (_temp, folder) = create_version_1();
+    check_damaged_files(&folder, 4);
+}
+
+#[test]
 fn damaged_files_never_panic_or_get_overwritten_1() {
-    check_damaged_files(1);
+    check_damaged_new_files(1);
 }
 
 #[test]
 fn damaged_files_never_panic_or_get_overwritten_2() {
-    check_damaged_files(2);
+    check_damaged_new_files(2);
 }
 
 #[test]
 fn damaged_files_never_panic_or_get_overwritten_3() {
-    check_damaged_files(3);
+    check_damaged_new_files(3);
 }
 
 /// Makes the checksums match the contents again, as far as the lengths still make sense.
