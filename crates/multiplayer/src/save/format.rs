@@ -12,13 +12,13 @@
 use bevy::math::{DVec3, Vec3};
 use crc::{CRC_32_ISO_HDLC, Crc, Table};
 use nice_voxels_world::{
-    ChunkDiff, ChunkDiffs, ChunkPos, EditCommand, MaterialRegistry, Registry, WORLD_LIMIT,
-    is_valid_id, player::feel::EYE_HEIGHT,
+    ChunkDiff, ChunkDiffs, ChunkPos, EditCommand, MaterialRegistry, Registry, VOXEL_SIZE_F32,
+    WORLD_LIMIT, is_valid_id, player::feel::EYE_HEIGHT,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use super::{SaveError, old::version_1};
-use crate::protocol::{MAX_RELIEF, PlayerPose, VOXEL_SIZE};
+use crate::protocol::{MAX_RELIEF, PlayerPose};
 
 /// The usual CRC-32, as in zip files.
 pub(super) static CRC: Crc<u32, Table<16>> = Crc::<u32, Table<16>>::new(&CRC_32_ISO_HDLC);
@@ -95,7 +95,7 @@ impl From<SavedPose> for PlayerPose {
 impl SavedPose {
     fn is_valid(&self) -> bool {
         self.eye.is_finite()
-            && self.eye.abs().max_element() <= WORLD_LIMIT as f32 * VOXEL_SIZE
+            && self.eye.abs().max_element() <= WORLD_LIMIT as f32 * VOXEL_SIZE_F32
             && self.yaw.is_finite()
             && self.pitch.is_finite()
     }

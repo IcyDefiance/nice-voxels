@@ -8,25 +8,25 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 
 ## World crate: storage
 
-- [x] crates/world/src/lib.rs @ a0cf46f7c058
+- [x] crates/world/src/lib.rs @ a0b95719877b
 - [x] crates/world/src/material.rs @ f88712fcb36a
 - [x] crates/world/src/packed.rs @ 495ed4400c2b
 - [x] crates/world/src/chunk.rs @ 702a28c490e8
-- [x] crates/world/src/positions.rs @ a412cee22985
+- [x] crates/world/src/positions.rs @ bc5c713130c4
 
 ## World crate: generators and meshing
 
 - [x] crates/world/src/face_mask.rs @ 1c05b8ec479f
-- [x] crates/world/src/source.rs @ c29ac57da29a
-- [ ] crates/world/src/generator.rs
-- [ ] crates/world/src/bumps.rs
-- [ ] crates/world/src/mesh.rs
-- [ ] crates/world/src/lod.rs
-- [ ] crates/world/src/lod_tree.rs
+- [x] crates/world/src/source.rs @ 133f8b41330b
+- [x] crates/world/src/generator.rs @ 06402af5c3fe
+- [x] crates/world/src/bumps.rs @ be97ae9d0d54
+- [x] crates/world/src/mesh.rs @ 3ccba6b6d66b
+- [x] crates/world/src/lod.rs @ a3a0759264b7
+- [x] crates/world/src/lod_tree.rs @ b4fc957b4bea
 
 ## World crate: editing
 
-- [ ] crates/world/src/edit.rs
+- [~] crates/world/src/edit.rs, next: the first item
 - [ ] crates/world/src/diff.rs
 - [ ] crates/world/src/edited.rs
 - [ ] crates/world/src/replay.rs
@@ -141,3 +141,4 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 
 - `crates/multiplayer/src/save/old.rs`: drop the conversion of version 1 saves, its stored world and its tests, as worlds needn't keep opening before 1.0. Decide it when reviewing the saving files.
 - `crates/world/src/face_mask.rs`: once `u64::deposit_bits` and `extract_bits` are stable in Rust, they can replace `spread_bits` and `compact_bits`.
+- `crates/world/src/mesh.rs`: `ChunkMesher::quads` returns its lists in the order of the meshing library. Asking for the quads of a `Face` would be clearer. Decide it when reviewing `src/voxel_world/chunk_mesh.rs`, which uses them most.

@@ -16,7 +16,7 @@ use nice_voxels_multiplayer::{
     client::WorldChanged,
     server::{self, ServerConfig, ServerWorld},
 };
-use nice_voxels_world::{ChunkSource, EditCommand, EditOp, EditShape, EditedWorld};
+use nice_voxels_world::{ChunkSource, EditCommand, EditOp, EditShape, EditedWorld, VOXEL_SIZE_F32};
 
 fn main() {
     joins();
@@ -76,7 +76,7 @@ fn joins() {
         println!(
             "  {edits} edits over {:.0} m: {} chunks, {:.0} KiB; joined after {:.0} ms \
              (worst of 5: {:.0} ms), of which {:.0} ms rebuilding",
-            spread as f32 / 4.0,
+            spread as f32 * VOXEL_SIZE_F32,
             chunks.len(),
             size as f64 / 1024.0,
             times[2].as_secs_f64() * 1e3,

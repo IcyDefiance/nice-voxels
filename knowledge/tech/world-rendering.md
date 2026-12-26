@@ -22,7 +22,7 @@ The `voxel_world` module draws the world during gameplay. It uses one ordinary B
 * Chunks nest: one chunk covers exactly 2×2×2 chunks of the next finer level. The drawn chunks are the leaves of octrees, so they never overlap. `LodTree` in the `nice-voxels-world` crate holds this logic, with no Bevy dependency.
 * Level k is used out to 128 m × 2ᵏ, so 16.4 km needs levels 0 to 7. Distance is measured in 3D.
 * Chunks merge 15% further out than they split, so hovering at a boundary doesn't reload anything.
-* Drawn chunks that touch differ by at most one level. The full-detail radius must be at least 64 m for this to hold.
+* Drawn chunks that touch differ by at most one level. A chunk that loads too late to fit its neighbours counts as split right away, and its finer chunks are drawn instead. The full-detail radius must be at least 64 m for this to hold.
 
 ## No gaps between levels
 

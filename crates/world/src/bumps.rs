@@ -2,10 +2,10 @@
 
 use std::ops::Range;
 
-use glam::{IVec3, Vec2};
+use glam::Vec2;
 
-use crate::chunk::{AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, Voxel, index};
-use crate::positions::{ChunkPos, VoxelPos};
+use crate::chunk::{AIR, CHUNK_AREA, CHUNK_VOLUME, Chunk, Voxel, position};
+use crate::positions::{ChunkPos, VOXEL_SIZE_F32, VoxelPos};
 use crate::source::ChunkSource;
 
 /// Depth of dirt over stone, in voxels.
@@ -29,7 +29,8 @@ impl Bumps {
     pub fn with_materials(seed: u64, relief: f32, materials: [Voxel; 3]) -> Self {
         Self {
             phase: seed as f32 * 1.7,
-            max_height: relief * 4.0 / 2.0,
+            // Half of the relief is above zero, and half below.
+            max_height: relief / 2.0 / VOXEL_SIZE_F32,
             materials,
         }
     }
@@ -37,7 +38,7 @@ impl Bumps {
     /// The first air voxel above the ground at column `(x, z)`, at full detail.
     pub fn height(&self, x: i32, z: i32) -> i32 {
         let p = Vec2::new(x as f32, z as f32);
-        // Longer waves for higher ground, so that it doesn't get steeper.
+        // Longer waves for higher ground, so that it doesn't get much steeper.
         let length = 100.0 + self.max_height;
         let wave = |direction: Vec2, share: f32| {
             (p.dot(direction) / (length * share) + self.phase).sin() * share
@@ -70,31 +71,17 @@ fn centre(level: u32, p: VoxelPos) -> VoxelPos {
 
 impl ChunkSource for Bumps {
     fn chunk(&self, level: u32, pos: ChunkPos) -> Chunk {
-        let (size, step) = (CHUNK_SIZE as i32, 1 << level);
         let origin = pos.origin();
-        let column = |i: i32| centre(level, origin + IVec3::new(i / size, 0, i % size));
-        let columns = (0..size * size).map(column);
-        let heights: Vec<i32> = columns.map(|p| self.height(p.x, p.z)).collect();
-        // Most chunks are only air or stone, and tests read many.
-        let (bottom, top) = (centre(level, origin).y, centre(level, origin + size - 1).y);
-        if heights.iter().all(|&height| height <= bottom) {
-            return Chunk::AIR;
-        }
-        if heights
-            .iter()
-            .all(|&height| height - top > DIRT_DEPTH.max(step))
-        {
-            return Chunk::Uniform(self.materials[0]);
-        }
-        let mut dense = vec![AIR; CHUNK_VOLUME];
-        for y in 0..CHUNK_SIZE {
-            let at = bottom + y as i32 * step;
-            let layer = &mut dense[index(0, y, 0)..];
-            for (voxel, &height) in layer.iter_mut().zip(&heights) {
-                *voxel = self.material_at(at, height, step);
-            }
-        }
-        Chunk::from_dense(&dense)
+        let at = |i| centre(level, origin + position(i).as_ivec3());
+        // The ground is as high in every layer, and working it out is slow.
+        let heights: Vec<i32> = (0..CHUNK_AREA)
+            .map(|i| self.height(at(i).x, at(i).z))
+            .collect();
+        let voxels: Vec<Voxel> = (0..CHUNK_VOLUME)
+            .map(|i| self.material_at(at(i).y, heights[i % CHUNK_AREA], 1 << level))
+            .collect();
+
+        Chunk::from_dense(&voxels)
     }
 
     fn voxel(&self, level: u32, p: VoxelPos) -> Voxel {
@@ -105,5 +92,26 @@ impl ChunkSource for Bumps {
     fn surface_range(&self) -> Range<i32> {
         let max = self.max_height.ceil() as i32;
         -max - 1..max + 1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn single_voxels_match_chunks() {
+        let bumps = Bumps::new(7, 30.0);
+        for level in 0..4 {
+            for y in -2..=1 {
+                let pos = ChunkPos::new(3, y, -2);
+                let chunk = bumps.chunk(level, pos);
+                for i in 0..CHUNK_VOLUME {
+                    let local = position(i);
+                    let p = pos.origin() + local.as_ivec3();
+                    assert_eq!(chunk.get(local), bumps.voxel(level, p), "{level} {p}");
+                }
+            }
+        }
     }
 }

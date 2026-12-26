@@ -7,7 +7,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::chunk::CHUNK_SIZE;
 
-/// A voxel's position, in voxels of its level of detail. At level 0, they're 0.25 m wide.
+/// The width of a full-detail voxel, in metres. Positions of voxels are in voxels, and those of
+/// players in metres.
+pub const VOXEL_SIZE: f64 = 0.25;
+/// [`VOXEL_SIZE`] for calculations that don't need as much precision, such as drawing.
+pub const VOXEL_SIZE_F32: f32 = VOXEL_SIZE as f32;
+
+/// A voxel's position, in voxels of its level of detail. At level 0, they're
+/// [`VOXEL_SIZE`] wide.
 pub type VoxelPos = IVec3;
 /// A position within a chunk, in voxels from its lowest corner.
 pub type LocalPos = USizeVec3;

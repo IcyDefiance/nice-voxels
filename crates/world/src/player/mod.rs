@@ -11,7 +11,7 @@ pub mod feel;
 mod place;
 mod walk;
 
-pub use collision::{Body, Solids, VOXEL_METRES};
+pub use collision::{Body, Solids};
 pub use place::{free_spot, spawn_point};
 pub use walk::{PlayerInput, PlayerState, WalkInput, eye_height, step};
 

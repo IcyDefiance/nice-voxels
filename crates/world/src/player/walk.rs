@@ -4,11 +4,11 @@ use glam::{DVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    collision::{Body, Solids, VOXEL_METRES},
+    collision::{Body, Solids},
     feel::*,
     place::free_spot,
 };
-use crate::{EditShape, WORLD_LIMIT};
+use crate::{EditShape, VOXEL_SIZE, WORLD_LIMIT};
 
 /// How close, in metres, players get to the edge of the world.
 const EDGE: f64 = 16.0;
@@ -64,12 +64,12 @@ impl PlayerState {
     /// Whether a player can really be like this. Must hold before calling [`step`] on a state from an
     /// untrusted peer.
     pub fn is_valid(&self) -> bool {
-        let limit = f64::from(WORLD_LIMIT) * VOXEL_METRES;
+        let limit = f64::from(WORLD_LIMIT) * VOXEL_SIZE;
         self.feet.is_finite()
             && self.feet.abs().max_element() <= limit
             && self.velocity.is_finite()
             && self.velocity.abs().max_element() <= MAX_FLY_SPEED * 2.0
-            && self.climbed.abs() <= STEP_HEIGHT + VOXEL_METRES
+            && self.climbed.abs() <= STEP_HEIGHT + VOXEL_SIZE
     }
 
     pub fn body(&self) -> Body {
@@ -85,7 +85,7 @@ impl PlayerState {
     ///
     /// [`EditCommand::validate`]: crate::EditCommand::validate
     pub fn can_reach(&self, shape: EditShape) -> bool {
-        shape.within_reach(self.eye() / VOXEL_METRES)
+        shape.within_reach(self.eye() / VOXEL_SIZE)
     }
 
     fn moved(self, by: DVec3) -> Self {
@@ -111,7 +111,7 @@ pub fn step(state: PlayerState, input: &PlayerInput, solids: &impl Solids) -> Pl
         PlayerInput::Walk(input) => walk(state, input, solids),
         PlayerInput::Fly(velocity) => fly(state, *velocity),
     };
-    let limit = DVec3::splat(f64::from(WORLD_LIMIT) * VOXEL_METRES - EDGE);
+    let limit = DVec3::splat(f64::from(WORLD_LIMIT) * VOXEL_SIZE - EDGE);
     PlayerState {
         feet: next.feet.clamp(-limit, limit),
         ..next
@@ -227,9 +227,9 @@ fn walk_on_ground(state: PlayerState, solids: &impl Solids) -> PlayerState {
 /// starts to fall.
 fn follow_ground(mut state: PlayerState, solids: &impl Solids) -> PlayerState {
     // A little further, to tell ground exactly a step lower from none.
-    let reach = -STEP_HEIGHT - VOXEL_METRES / 2.0;
+    let reach = -STEP_HEIGHT - VOXEL_SIZE / 2.0;
     let down = state.body().sweep(solids, 1, reach);
-    let is_step = down < -VOXEL_METRES / 2.0;
+    let is_step = down < -VOXEL_SIZE / 2.0;
     state.grounded = down != reach && !(is_step && state.climbed < 0.0);
     if state.grounded {
         state.feet.y += down;

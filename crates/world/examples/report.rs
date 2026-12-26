@@ -17,12 +17,12 @@ use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::time::{Duration, Instant};
 
-use nice_voxels_world::{CHUNK_SIZE, Chunk, ChunkMesher};
+use nice_voxels_world::{CHUNK_SIZE, Chunk, ChunkMesher, VOXEL_SIZE};
 use rayon::prelude::*;
 use scenes::{Centre, Scene};
 
 const LEVELS: u32 = 4;
-const CHUNK_M: f64 = CHUNK_SIZE as f64 * 0.25;
+const CHUNK_M: f64 = CHUNK_SIZE as f64 * VOXEL_SIZE;
 
 struct Args {
     radius: f64,

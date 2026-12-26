@@ -6,16 +6,16 @@ use glam::{DVec3, IVec3};
 use rustc_hash::FxHashMap;
 
 use super::{
-    collision::{Body, Solids, VOXEL_METRES},
+    collision::{Body, Solids},
     walk::PlayerState,
 };
-use crate::{CHUNK_SIZE, ChunkSource, EditedWorld};
+use crate::{CHUNK_SIZE, ChunkSource, EditedWorld, VOXEL_SIZE};
 
 /// How far to look for the nearest free spot, in metres.
 const SEARCH: f64 = 1.5;
 /// Distance between the spots tried sideways, in metres. Less than the room the body has in the
 /// narrowest gap it fits in.
-const SEARCH_STEP: f64 = VOXEL_METRES / 2.0;
+const SEARCH_STEP: f64 = VOXEL_SIZE / 2.0;
 
 /// How far from the origin to look for a place to start, in voxels: 64 m.
 const SPAWN_RADIUS: i32 = 256;
@@ -37,15 +37,15 @@ pub fn free_spot(state: PlayerState, solids: &impl Solids) -> PlayerState {
         return at(state.feet, true);
     }
     // Whole voxels up and down, as that's where floors are.
-    let bottom = (state.feet.y / VOXEL_METRES - 1e-5).ceil();
-    let base = state.feet.with_y(bottom * VOXEL_METRES);
+    let bottom = (state.feet.y / VOXEL_SIZE - 1e-5).ceil();
+    let base = state.feet.with_y(bottom * VOXEL_SIZE);
     let near = NEAR_SPOTS.iter().map(|offset| base + offset);
     if let Some(feet) = near.into_iter().find(|&feet| free(feet, false)) {
         return at(feet, false);
     }
     let mut height = bottom.max(f64::from(solids.solid_below()));
     loop {
-        let feet = base.with_y(height * VOXEL_METRES);
+        let feet = base.with_y(height * VOXEL_SIZE);
         if free(feet, false) {
             return at(feet, false);
         }
@@ -56,13 +56,13 @@ pub fn free_spot(state: PlayerState, solids: &impl Solids) -> PlayerState {
 /// Places to try around a stuck player, nearest first.
 static NEAR_SPOTS: LazyLock<Vec<DVec3>> = LazyLock::new(|| {
     let sideways = (SEARCH / SEARCH_STEP) as i32;
-    let upwards = (SEARCH / VOXEL_METRES) as i32;
+    let upwards = (SEARCH / VOXEL_SIZE) as i32;
     let mut spots = Vec::new();
     for y in -upwards..=upwards {
         for x in -sideways..=sideways {
             for z in -sideways..=sideways {
                 let across = DVec3::new(f64::from(x), 0.0, f64::from(z)) * SEARCH_STEP;
-                spots.push(across + DVec3::Y * f64::from(y) * VOXEL_METRES);
+                spots.push(across + DVec3::Y * f64::from(y) * VOXEL_SIZE);
             }
         }
     }
@@ -91,7 +91,7 @@ pub fn spawn_point(world: &EditedWorld) -> DVec3 {
         top(world, x, z, tops.copied().fold(sky, i32::max))
     };
     let feet = |x: i32, y: i32, z: i32| {
-        (IVec3::new(x, y, z).as_dvec3() + DVec3::new(0.5, 0.0, 0.5)) * VOXEL_METRES
+        (IVec3::new(x, y, z).as_dvec3() + DVec3::new(0.5, 0.0, 0.5)) * VOXEL_SIZE
     };
     for ring in 0..=SPAWN_RADIUS / SPAWN_STEP {
         for a in -ring..=ring {

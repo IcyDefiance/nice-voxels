@@ -191,7 +191,7 @@ mod tests {
     fn drawn_faces(source: &dyn ChunkSource, level: u32, pos: ChunkPos, face: Face) -> FaceMask {
         let mut mesher = ChunkMesher::new();
         let borders = border_masks(source, level, pos, 9);
-        mesher.mesh_with_borders(&source.chunk(level, pos), &borders);
+        mesher.mesh(&source.chunk(level, pos), &borders);
         // The mesher has names of its own.
         let drawn = match face {
             Face::NegX => binary_greedy_meshing::Face::Left,

@@ -8,9 +8,7 @@ mod scenes;
 use std::sync::LazyLock;
 
 use divan::{Bencher, black_box, counter::ItemsCount};
-use nice_voxels_world::{
-    AIR, CHUNK_VOLUME, Chunk, ChunkMesher, ChunkPos, LocalPos, Voxel, downsample, position,
-};
+use nice_voxels_world::{AIR, CHUNK_VOLUME, ChunkMesher, LocalPos, Voxel, position};
 use scenes::{Centre, Scene, material::STONE};
 
 fn main() {
@@ -99,7 +97,7 @@ mod mesh {
         let mut mesher = ChunkMesher::new();
         centre(scene).mesh(&mut mesher);
         bencher.bench_local(|| {
-            mesher.mesh();
+            mesher.mesh_buffers();
             mesher.quad_count()
         });
     }
@@ -109,19 +107,5 @@ mod mesh {
     fn mesh_chunk(bencher: Bencher, scene: Scene) {
         let mut mesher = ChunkMesher::new();
         bencher.bench_local(|| centre(scene).mesh(&mut mesher));
-    }
-}
-
-mod lod {
-    use super::*;
-
-    /// Downsampling the eight chunks at (0..2)³ into one chunk of the next level.
-    #[divan::bench(args = Scene::ALL)]
-    fn downsample_8(bencher: Bencher, scene: Scene) {
-        let children: [Chunk; 8] = std::array::from_fn(|i| {
-            let [x, y, z] = [i & 1, i >> 1 & 1, i >> 2].map(|c| c as i32);
-            scene.chunk(0, ChunkPos::new(x, y, z))
-        });
-        bencher.bench_local(|| downsample(black_box(children.each_ref())));
     }
 }

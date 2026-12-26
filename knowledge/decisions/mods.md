@@ -5,7 +5,7 @@ description: "Bevy plugins register materials and terrain generators under perma
 tags: [modding, materials, terrain, saving, multiplayer]
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-25T21:28:13Z"
+  at: "2026-12-26T01:20:14Z"
 ---
 
 # Status
@@ -49,7 +49,7 @@ The risk is opening a world by mistake with a build that lacks a mod. The copy h
 
 * A plugin registers a generator with a text id such as `base:hills`, the ids of the materials it uses, and a function that builds it from the seed, the relief and the numbers of those materials.
 * **An id promises the same output forever.** A generator that changes after a release gets a new id, and the old one stays in the code. This fits the fixed shapes in [the generator draft](/decisions/generator-changes.md); its additions are not part of this work, and would be a new section in the save.
-* **The fingerprint is worked out while running,** from the voxels of sample chunks around the ground, instead of being typed in. How chunks are stored makes no difference. It covers the generator's own order of materials, not their ids or numbers, so renaming a material doesn't change it. It can't be forgotten, and it also notices two computers that calculate differently. It can miss a change to something rare that isn't in the samples. For today's hills it takes about 30 ms, once, when it's first needed.
+* **The fingerprint is worked out while running,** from the voxels of sample chunks around the ground, instead of being typed in. How chunks are stored makes no difference. It covers the generator's own order of materials, not their ids or numbers, so renaming a material doesn't change it. It can't be forgotten, and it also notices two computers that calculate differently. It can miss a change to something rare that isn't in the samples. For today's hills it takes about 23 ms, once, when it's first needed.
 * A world records its generator's id and fingerprint. If the generator is missing or its fingerprint differs, the world is refused with a message naming it, and its files stay as they are. A replacement can't help here: the save holds only what differs from the terrain.
 * New worlds use the default generator, set in the list of mods. Choosing one in the menu can wait until there are several.
 

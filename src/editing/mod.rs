@@ -11,9 +11,11 @@ use nice_voxels_multiplayer::{
     movement::PredictedPlayer,
     protocol::{Player, PlayerPose},
 };
-use nice_voxels_world::{AIR, ChunkSource, EditCommand, EditOp, EditShape, REACH, Voxel, raycast};
+use nice_voxels_world::{
+    AIR, ChunkSource, EditCommand, EditOp, EditShape, REACH, VOXEL_SIZE_F32, Voxel, raycast,
+};
 
-use crate::{AppSystems, PausableSystems, screens::Screen, theme::widget, voxel_world::VOXEL_SIZE};
+use crate::{AppSystems, PausableSystems, screens::Screen, theme::widget};
 
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<BuildMode>()
@@ -116,7 +118,7 @@ fn find_target(
     players: Query<(&Player, &PlayerPose)>,
     mut target: ResMut<Target>,
 ) {
-    let origin = camera.translation / VOXEL_SIZE;
+    let origin = camera.translation / VOXEL_SIZE_F32;
     let solid = |p| world.0.voxel(0, p) != AIR;
     let hit = raycast(origin, *camera.forward(), REACH, solid);
     target.0 = hit.and_then(|hit| {
@@ -183,10 +185,13 @@ fn draw_target(target: Res<Target>, mut gizmos: Gizmos) {
     };
     let outline = |gizmos: &mut Gizmos, shape: EditShape, color: Color, grow: f32| {
         let (min, max) = shape.bounds();
-        let (min, max) = (min.as_vec3() * VOXEL_SIZE, max.as_vec3() * VOXEL_SIZE);
+        let (min, max) = (
+            min.as_vec3() * VOXEL_SIZE_F32,
+            max.as_vec3() * VOXEL_SIZE_F32,
+        );
         // A little larger than the voxels, so the lines aren't hidden in their faces.
         let transform = Transform::from_translation((min + max) / 2.0)
-            .with_scale(max - min + grow * VOXEL_SIZE);
+            .with_scale(max - min + grow * VOXEL_SIZE_F32);
         gizmos.cube(transform, color);
     };
     outline(&mut gizmos, aim.remove, Color::srgb(1.0, 1.0, 1.0), 0.04);
@@ -317,7 +322,7 @@ mod tests {
         let registry = app.world().resource::<Registered>().0.clone();
         let id = |at| &*registry.materials().get(world.voxel(0, at)).unwrap().id;
         // 2 m above the ground, looking straight down.
-        let eye = Vec3::new(10.5, ground as f32 + 8.5, 10.5) * VOXEL_SIZE;
+        let eye = Vec3::new(10.5, ground as f32 + 8.5, 10.5) * VOXEL_SIZE_F32;
         app.world_mut().spawn((
             Camera3d::default(),
             Transform::from_translation(eye).looking_to(Vec3::NEG_Y, Vec3::Z),
@@ -382,7 +387,7 @@ mod tests {
 
         // Right in front of the camera, but not of the body.
         let ground = ground(&app, 100, 100);
-        let eye = Vec3::new(100.5, ground as f32 + 4.5, 100.5) * VOXEL_SIZE;
+        let eye = Vec3::new(100.5, ground as f32 + 4.5, 100.5) * VOXEL_SIZE_F32;
         let world = app.world_mut();
         let mut cameras = world.query_filtered::<&mut Transform, With<Camera3d>>();
         cameras.single_mut(world).unwrap().translation = eye;

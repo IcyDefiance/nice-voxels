@@ -185,11 +185,11 @@ impl EditedWorld {
     /// [`restore`](Self::restore).
     ///
     /// Full-detail voxels change first. Then each coarser level recomputes the voxels above the
-    /// edit, and stops at the first level where nothing changes. A coarse voxel takes
-    /// [`downsample`](crate::downsample)'s rule of the eight voxels under it, unless that gives the
-    /// same as it would for the untouched terrain; then it keeps the terrain as generated at its
-    /// level. So every coarse voxel depends only on the voxels under it, whatever the order of the
-    /// commands that made them.
+    /// edit, and stops at the first level where nothing changes. A coarse voxel is solid if at
+    /// least half of the eight voxels under it are, and takes their most common material. If that
+    /// gives the same as it would for the untouched terrain, it keeps the terrain as generated at
+    /// its level instead. So every coarse voxel depends only on the voxels under it, whatever the
+    /// order of the commands that made them.
     pub fn apply(&self, command: &EditCommand) -> EditResult {
         self.apply_recording(command).0
     }
@@ -262,7 +262,7 @@ impl EditedWorld {
 
     /// The voxel at `p` of coarse `level`, from the voxels under it.
     ///
-    /// [`downsample`](crate::downsample)'s rule makes one voxel of the eight under it. If that
+    /// [`coarse_voxel`]'s rule makes one voxel of the eight under it. If that
     /// gives the same as it would for the terrain as generated, the voxel is the terrain as
     /// generated at this level; otherwise it is that result. Generating a level directly and
     /// downsampling the level below can differ by a voxel, so using the generated value wherever
@@ -440,10 +440,7 @@ pub fn affected_meshes(changed: &[ChangedChunk]) -> Vec<Node> {
             if c.faces >> face as u8 & 1 == 0 {
                 continue;
             }
-            let next = Node {
-                pos: node.pos + face.direction(),
-                ..node
-            };
+            let next = node.neighbour(face);
             push(next);
             if next.parent() != node.parent() {
                 push(next.parent());
@@ -917,7 +914,7 @@ pub(crate) mod tests {
                         pos: around + IVec3::new(dx, dy, dz),
                     };
                     let borders = border_masks(world, level, node.pos, top_level);
-                    mesher.mesh_with_borders(&world.chunk(level, node.pos), &borders);
+                    mesher.mesh(&world.chunk(level, node.pos), &borders);
                     out.push((node, mesher.quads().to_vec()));
                 }
             }

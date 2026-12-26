@@ -12,8 +12,8 @@ use std::{
 
 use bevy::prelude::*;
 use common::*;
-use nice_voxels_multiplayer::{client::EditRequest, protocol::VOXEL_SIZE, save::worlds::Worlds};
-use nice_voxels_world::{ChunkSource, EditShape};
+use nice_voxels_multiplayer::{client::EditRequest, save::worlds::Worlds};
+use nice_voxels_world::{ChunkSource, EditShape, VOXEL_SIZE_F32};
 
 /// The real server program, on a free port.
 struct Program {
@@ -65,7 +65,7 @@ impl Drop for Program {
 fn build_for(time: Duration, to: &str, next: i32) -> Vec<Instant> {
     // The same game as the program, or it would refuse them.
     let [mut app, mut witness] = [(); 2].map(|_| join_with(to, nice_voxels_mods::plugin));
-    let eye = pillar().as_vec3() * VOXEL_SIZE + Vec3::Y;
+    let eye = pillar().as_vec3() * VOXEL_SIZE_F32 + Vec3::Y;
     look_from(&mut app, eye);
     run_until("joining", &mut [&mut app, &mut witness], |apps| {
         apps.iter().all(|c| is_playing(c))

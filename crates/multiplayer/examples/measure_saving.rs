@@ -20,7 +20,7 @@ use nice_voxels_multiplayer::{
     save::{files::WorldFiles, format::Batch, worlds::Worlds},
     server::{self, ServerConfig, ServerWorld},
 };
-use nice_voxels_world::EditCommand;
+use nice_voxels_world::{EditCommand, VOXEL_SIZE_F32};
 
 /// Updates to time for each case, at 60 a second.
 const UPDATES: u32 = 600;
@@ -78,7 +78,7 @@ fn measure_files(worlds: &Worlds, count: usize, spread: i32) -> PathBuf {
         "  {count} edits over {:.0} m: save {:.0} KiB, journal {journal:.0} KiB; loading {from_save:.0} ms, \
          or {from_journal:.0} ms if all are in the journal; \
          writing 20 edits {:.2} ms (worst of 100: {:.2} ms)",
-        spread as f32 / 4.0,
+        spread as f32 * VOXEL_SIZE_F32,
         kib("world.save"),
         flushes[50],
         flushes[99],

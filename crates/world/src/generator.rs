@@ -1,5 +1,6 @@
 //! Terrain generators, and everything the game's plugins registered.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
@@ -7,15 +8,18 @@ use glam::IVec3;
 
 use crate::chunk::{AIR, CHUNK_SIZE, CHUNK_VOLUME, Voxel};
 use crate::material::{MaterialRegistry, RegisterError, is_valid_id};
-use crate::positions::{ChunkPos, LocalPos, split};
+use crate::positions::ChunkPos;
 use crate::source::ChunkSource;
 
-/// Seed and relief of the terrain that fingerprints are made from.
-const SAMPLE: (u64, f32) = (42, 300.0);
-/// Columns of chunks to sample at each level, and how many levels.
-const SAMPLE_COLUMNS: [(i32, i32); 3] = [(0, 0), (-3, 2), (40, -17)];
+/// The terrain that fingerprints are made from.
+const SAMPLE_SEED: u64 = 42;
+const SAMPLE_RELIEF: f32 = 300.0;
+/// How many LOD levels to sample.
 const SAMPLE_LEVELS: u32 = 6;
+/// Columns of chunks to sample at each level.
+const SAMPLE_COLUMNS: [(i32, i32); 3] = [(0, 0), (-3, 2), (40, -17)];
 
+/// Makes terrain from a seed, the relief in metres, and the voxels of the generator's materials.
 type Build = dyn Fn(u64, f32, &[Voxel]) -> Box<dyn ChunkSource> + Send + Sync;
 
 /// A way to make terrain.
@@ -35,7 +39,7 @@ impl Generator {
     /// A generator with an id such as `my_mod:islands`, and the ids of the materials it uses.
     ///
     /// `build` makes the terrain of one world, from its seed, the metres between the lowest and
-    /// highest possible ground, and the numbers of its materials, in the order given here.
+    /// highest possible ground (0 or more), and the voxels of its materials, in the order given here.
     pub fn new<const N: usize, S: ChunkSource + 'static>(
         id: impl Into<String>,
         materials: [&str; N],
@@ -44,9 +48,9 @@ impl Generator {
         Self {
             id: id.into(),
             materials: materials.map(String::from).into(),
-            build: Arc::new(move |seed, relief, numbers| {
-                let numbers = numbers.try_into().expect("there's a number for each id");
-                Box::new(build(seed, relief, numbers))
+            build: Arc::new(move |seed, relief, voxels| {
+                let voxels = voxels.try_into().expect("there's a voxel for each id");
+                Box::new(build(seed, relief, voxels))
             }),
             fingerprint: OnceLock::new(),
         }
@@ -56,19 +60,26 @@ impl Generator {
         &self.id
     }
 
-    /// The terrain of a world. `materials` must be of the same [`Registry`].
+    /// The terrain of a world.
+    ///
+    /// # Panics
+    ///
+    /// If one of the generator's materials isn't in `materials`. All of them are in those of the same
+    /// [`Registry`].
     pub fn build(
         &self,
         seed: u64,
         relief: f32,
         materials: &MaterialRegistry,
     ) -> Box<dyn ChunkSource> {
-        let number = |id: &String| {
-            let number = materials.number(id);
-            number.unwrap_or_else(|| panic!("there is no \"{id}\", which {} uses", self.id))
+        let voxel_of = |id: &String| {
+            materials
+                .number(id)
+                .unwrap_or_else(|| panic!("there is no \"{id}\", which \"{}\" uses", self.id))
         };
-        let numbers: Vec<Voxel> = self.materials.iter().map(number).collect();
-        (self.build)(seed, relief, &numbers)
+        let voxels: Vec<Voxel> = self.materials.iter().map(voxel_of).collect();
+
+        (self.build)(seed, relief, &voxels)
     }
 
     /// A hash of sample terrain, to notice a generator that changed, or a computer that calculates
@@ -78,10 +89,11 @@ impl Generator {
     /// numbers matter. Worked out the first time it's asked for.
     pub fn fingerprint(&self) -> u64 {
         *self.fingerprint.get_or_init(|| {
-            let numbers = (1..).map(Voxel::from_number);
-            let numbers: Vec<Voxel> = numbers.take(self.materials.len()).collect();
-            let (seed, relief) = SAMPLE;
-            hash_samples(&*(self.build)(seed, relief, &numbers))
+            let voxels = (1..).map(Voxel::from_number);
+            let voxels: Vec<Voxel> = voxels.take(self.materials.len()).collect();
+            let source = (self.build)(SAMPLE_SEED, SAMPLE_RELIEF, &voxels);
+
+            hash_samples(&*source)
         })
     }
 }
@@ -126,58 +138,62 @@ fn hash_samples(source: &dyn ChunkSource) -> u64 {
     hash.0
 }
 
-/// The height above the highest solid voxel in a column. Uses only whole chunks, as reading single
-/// voxels is slow for sources that don't have their own way to do it.
+/// The height above the highest solid voxel in a column.
 fn ground(source: &dyn ChunkSource, x: i32, z: i32) -> i32 {
     let range = source.surface_range();
-    let (mut pos, l) = split(IVec3::new(x, range.end, z));
-    while (pos.y + 1) * CHUNK_SIZE as i32 > range.start {
-        let chunk = source.chunk(0, pos);
-        let solid = |y: &usize| chunk.get(LocalPos::new(l.x, *y, l.z)) != AIR;
-        if let Some(y) = (0..CHUNK_SIZE).rev().find(solid) {
-            return pos.origin().y + y as i32 + 1;
-        }
-        pos = pos - IVec3::Y;
-    }
-    range.start
+    let solid = |&y: &i32| source.voxel(0, IVec3::new(x, y, z)) != AIR;
+
+    range
+        .clone()
+        .rev()
+        .find(solid)
+        .map_or(range.start, |y| y + 1)
 }
 
 /// Everything the game's plugins registered. It no longer changes.
 pub struct Registry {
     materials: MaterialRegistry,
-    generators: Vec<Generator>,
-    default_generator: usize,
+    /// By id.
+    generators: BTreeMap<String, Generator>,
+    default_generator: String,
 }
 
 impl Registry {
-    /// `default_generator` is the id of the one that worlds use.
+    /// `default_generator` is the id of the one for new worlds.
     pub fn new(
         mut materials: MaterialRegistry,
         generators: Vec<Generator>,
         default_generator: &str,
     ) -> Result<Self, RegisterError> {
         materials.resolve_renames()?;
-        for (i, generator) in generators.iter().enumerate() {
-            let id = &generator.id;
-            if !is_valid_id(id) {
-                return Err(RegisterError::BadId(id.clone()));
+
+        let mut by_id = BTreeMap::new();
+        for generator in generators {
+            let id = generator.id.clone();
+            if !is_valid_id(&id) {
+                return Err(RegisterError::BadId(id));
             }
-            if generators[..i].iter().any(|g| g.id == *id) {
-                return Err(RegisterError::Duplicate(id.clone()));
-            }
+
             if let Some(missing) = generator.materials.iter().find(|m| !materials.contains(m)) {
                 return Err(RegisterError::UnknownMaterial {
-                    generator: id.clone(),
+                    generator: id,
                     material: missing.clone(),
                 });
             }
+
+            if by_id.insert(id.clone(), generator).is_some() {
+                return Err(RegisterError::Duplicate(id));
+            }
         }
-        let default = generators.iter().position(|g| g.id == default_generator);
+
+        if !by_id.contains_key(default_generator) {
+            return Err(RegisterError::UnknownGenerator(default_generator.into()));
+        }
+
         Ok(Self {
-            default_generator: default
-                .ok_or_else(|| RegisterError::UnknownGenerator(default_generator.into()))?,
             materials,
-            generators,
+            generators: by_id,
+            default_generator: default_generator.into(),
         })
     }
 
@@ -187,22 +203,21 @@ impl Registry {
 
     /// The generator with this id.
     pub fn generator(&self, id: &str) -> Option<&Generator> {
-        self.generators.iter().find(|g| g.id == id)
+        self.generators.get(id)
     }
 
     /// The generator of new worlds.
     pub fn default_generator(&self) -> &Generator {
-        &self.generators[self.default_generator]
+        &self.generators[&self.default_generator]
     }
 }
 
 impl fmt::Debug for Registry {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let generators: Vec<_> = self.generators.iter().map(Generator::id).collect();
         f.debug_struct("Registry")
             .field("materials", &self.materials)
-            .field("generators", &generators)
-            .field("default_generator", &self.default_generator().id)
+            .field("generators", &self.generators.keys())
+            .field("default_generator", &self.default_generator)
             .finish()
     }
 }
@@ -213,7 +228,7 @@ mod tests {
     use crate::bumps::Bumps;
     use crate::chunk::Chunk;
     use crate::material::Material;
-    use crate::positions::VoxelPos;
+    use crate::positions::{LocalPos, VoxelPos};
 
     const IDS: [&str; 3] = ["test:stone", "test:dirt", "test:grass"];
 
@@ -293,31 +308,33 @@ mod tests {
         assert_eq!(other.fingerprint(), original);
     }
 
+    fn registry(generators: &[&str], default: &str) -> Result<Registry, RegisterError> {
+        let generators = generators.iter().map(|id| bumps(id)).collect();
+        Registry::new(materials(&IDS), generators, default)
+    }
+
     #[test]
-    fn registries_are_checked() {
-        let registry = |generators: &[&str], default: &str| {
-            let generators = generators.iter().map(|id| bumps(id)).collect();
-            Registry::new(materials(&IDS), generators, default)
-        };
-        let registered = registry(&["a:a", "a:b"], "a:b").unwrap();
-        assert_eq!(registered.default_generator().id(), "a:b");
-        assert_eq!(registered.generator("a:b").unwrap().id(), "a:b");
-        assert!(registered.generator("a:x").is_none());
-        for (generators, default, error) in [
-            (&["Bad"][..], "Bad", RegisterError::BadId("Bad".into())),
-            (
-                &["a:a", "a:a"],
-                "a:a",
-                RegisterError::Duplicate("a:a".into()),
-            ),
-            (
-                &["a:a"],
-                "a:b",
-                RegisterError::UnknownGenerator("a:b".into()),
-            ),
-        ] {
-            assert_eq!(registry(generators, default).unwrap_err(), error);
-        }
+    fn registries_find_generators_by_id() {
+        let registry = registry(&["a:a", "a:b"], "a:b").unwrap();
+
+        assert_eq!(registry.default_generator().id(), "a:b");
+        assert_eq!(registry.generator("a:a").unwrap().id(), "a:a");
+        assert!(registry.generator("a:x").is_none());
+    }
+
+    #[test]
+    fn registries_refuse_mistakes() {
+        let error = |generators, default| registry(generators, default).unwrap_err();
+
+        assert_eq!(error(&["Bad"], "Bad"), RegisterError::BadId("Bad".into()));
+        assert_eq!(
+            error(&["a:a", "a:a"], "a:a"),
+            RegisterError::Duplicate("a:a".into())
+        );
+        assert_eq!(
+            error(&["a:a"], "a:b"),
+            RegisterError::UnknownGenerator("a:b".into())
+        );
         assert_eq!(
             Registry::new(materials(&IDS[..2]), vec![bumps("a:a")], "a:a").unwrap_err(),
             RegisterError::UnknownMaterial {
