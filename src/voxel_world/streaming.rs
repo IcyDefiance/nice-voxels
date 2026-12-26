@@ -22,8 +22,8 @@ use bevy::{
 use nice_voxels_modding::Registered;
 use nice_voxels_multiplayer::client::{SimWorld, WorldChanged};
 use nice_voxels_world::{
-    AIR, Change, ChunkMesher, ChunkSource, LodSettings, LodTree, Node, affected_meshes,
-    border_masks,
+    AIR, Change, ChunkMesher, ChunkSource, LodSettings, LodTree, Node, VOXEL_SIZE, VOXEL_SIZE_F32,
+    affected_meshes, border_masks,
 };
 
 use super::{
@@ -32,8 +32,6 @@ use super::{
 };
 use crate::{AppSystems, screens::Screen};
 
-/// The width of a full-detail voxel, in metres.
-pub const VOXEL_SIZE: f32 = 0.25;
 /// How far the camera moves before the wanted chunks are worked out again, in voxels.
 const UPDATE_DISTANCE: f64 = 8.0;
 /// Jobs queued for each worker thread. Many chunks turn out to be all air or stone and finish at
@@ -143,7 +141,7 @@ fn start(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let source: Arc<dyn ChunkSource> = world.0.clone();
-    let voxels = |metres: f32| f64::from(metres / VOXEL_SIZE);
+    let voxels = |metres: f32| f64::from(metres) / VOXEL_SIZE;
     let settings = LodSettings {
         detail_radius: voxels(view.detail_radius),
         view_radius: voxels(view.view_radius),
@@ -269,7 +267,7 @@ fn remesh_edits(
 
 fn follow_camera(mut streamer: ResMut<ChunkStreamer>, camera: Single<&Transform, With<Camera3d>>) {
     let streamer = &mut *streamer;
-    let position = camera.translation.as_dvec3() / f64::from(VOXEL_SIZE);
+    let position = camera.translation.as_dvec3() / VOXEL_SIZE;
     if streamer
         .camera
         .is_some_and(|last| last.distance(position) < UPDATE_DISTANCE)
@@ -403,7 +401,7 @@ fn load(
     }
     let borders = border_masks(source, node.level, node.pos, top_level);
     MESHER.with_borrow_mut(|mesher| {
-        mesher.mesh_with_borders(&chunk, &borders);
+        mesher.mesh(&chunk, &borders);
         chunk_mesh::build(mesher.quads(), colors)
     })
 }
@@ -412,8 +410,8 @@ fn load(
 /// moved here if the world outgrows `f32`.
 fn transform(node: Node) -> Transform {
     Transform {
-        translation: node.origin().as_vec3() * VOXEL_SIZE,
-        scale: Vec3::splat(VOXEL_SIZE * (1 << node.level) as f32),
+        translation: node.origin().as_vec3() * VOXEL_SIZE_F32,
+        scale: Vec3::splat(VOXEL_SIZE_F32 * (1 << node.level) as f32),
         ..default()
     }
 }

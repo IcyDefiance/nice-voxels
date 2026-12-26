@@ -34,7 +34,7 @@ The page is a draft because the LOD scheme is a recommendation, not a decision.
 # Level of detail
 
 * A chunk at level k+1 covers 2×2×2 chunks of level k at half resolution. Chunk count per ring stays roughly constant while each ring doubles in radius.
-* Each coarse voxel is solid if at least half the 2×2×2 voxels under it are, using the most common solid material. `lod::downsample` implements this for edited chunks.
+* Each coarse voxel is solid if at least half the 2×2×2 voxels under it are, using the most common solid material. `lod::coarse_voxel` implements this, for the voxels above an edit.
 * Far terrain is generated directly at its LOD level, not at full detail and then downsampled. The `ChunkSource` trait provides chunks at any level, and a [generator](/decisions/mods.md#generators) that a plugin registered is behind it. For now that's `Hills` in `crates/base`, a placeholder.
 * `LodTree` chooses which chunks to draw at which level, and `border_masks` keeps levels from leaving gaps where they meet. [World rendering](/tech/world-rendering.md) explains both.
 
@@ -58,7 +58,7 @@ cargo run -p nice-voxels-world --release --example report
 | Same house, carved at 0.25 m | 123,152 | 1,748 | 454 | 157 µs |
 | 50% random noise (worst case) | 123,152 | 120,253 | 319,044 | 2.3 ms |
 
-* **Measured again 2026-12-25** through `mesh_with_borders`, as the game meshes: about 137 µs for a terrain chunk, against 151 µs with whole neighbours. The quads are the same.
+* **Measured again 2026-12-25** through `mesh`, as the game meshes: about 137 µs for a terrain chunk, against 151 µs with whole neighbours. The quads are the same.
 * **Meshing time is mostly copying, not meshing.** `fast_mesh` takes about 36 µs; building the padded buffer takes about 115 µs, mostly unpacking palette indices. Keeping per-chunk column masks up to date on edit, or deriving them from packed indices, could cut this further.
 * **Carving costs quads, not memory.** The carved house has 6.5× the quads of the plain one but the same storage size.
 * **On 32 threads**, meshing runs at about 10 µs per terrain chunk, 14.7× one thread.
@@ -97,7 +97,7 @@ Every change to the world is an `EditCommand`, applied by `EditedWorld::apply` (
 * **Shapes:** one voxel, or one 1 m block (the 4×4×4 voxels of a cell on the 1 m grid). **Operations:** place a material, which fills only air, or remove.
 * **Storage:** `EditedWorld` keeps the chunks an edit has touched, at every LOD level, on top of terrain generated from the seed. A full-detail chunk is generated and stored on its first edit. Untouched chunks are never stored.
 * **Sending:** `ChunkDiff` holds the voxels of a chunk that differ from the generated terrain, as run lengths. `EditedWorld::from_diffs` rebuilds the world from them, at every level.
-* **Coarser levels:** after the full-detail voxels change, each coarser level recomputes only the voxels above the edited box, and stops at the first level where nothing changed. A coarse voxel takes `downsample`'s rule of the eight voxels under it, unless that gives the same as it would for the untouched terrain, in which case it keeps the terrain as generated at that level. Generating a level directly and downsampling the level below can differ by one voxel, so this leaves no step where edited ground meets untouched ground, and removing what was placed restores the terrain exactly. It replaces downsampling 8 chunks (about 2 ms) for each level with a few voxels.
+* **Coarser levels:** after the full-detail voxels change, each coarser level recomputes only the voxels above the edited box, and stops at the first level where nothing changed. A coarse voxel takes `coarse_voxel`'s rule of the eight voxels under it, unless that gives the same as it would for the untouched terrain, in which case it keeps the terrain as generated at that level. Generating a level directly and downsampling the level below can differ by one voxel, so this leaves no step where edited ground meets untouched ground, and removing what was placed restores the terrain exactly. It replaces downsampling 8 chunks (about 2 ms) for each level with a few voxels.
 * **What to remesh:** `affected_meshes` lists every chunk whose mesh can depend on what changed, through `border_masks`; see [World rendering](/tech/world-rendering.md#edits).
 * **Ray casts** for aiming step through voxels with `raycast` and read them with `ChunkSource::voxel`, which for terrain reads the cached height map instead of generating a chunk.
 

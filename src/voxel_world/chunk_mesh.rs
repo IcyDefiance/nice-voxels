@@ -169,7 +169,7 @@ mod tests {
 
     fn mesh(chunk: &Chunk, borders: &[FaceMask; 6]) -> Option<ChunkMesh> {
         let mut mesher = ChunkMesher::new();
-        mesher.mesh_with_borders(chunk, borders);
+        mesher.mesh(chunk, borders);
         build(mesher.quads(), &MaterialColors::new(&materials()))
     }
 
@@ -223,7 +223,7 @@ mod tests {
         let pos = ChunkPos::new(0, terrain.height(0, 0).div_euclid(CHUNK_SIZE as i32), 0);
         let mut mesher = ChunkMesher::new();
         let chunk = terrain.chunk(0, pos);
-        mesher.mesh_with_borders(&chunk, &border_masks(&terrain, 0, pos, 2));
+        mesher.mesh(&chunk, &border_masks(&terrain, 0, pos, 2));
         let fast = build(mesher.quads(), &MaterialColors::new(&materials))
             .unwrap()
             .mesh;

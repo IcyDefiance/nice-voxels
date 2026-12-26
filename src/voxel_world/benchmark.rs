@@ -40,14 +40,10 @@ use nice_voxels_multiplayer::{
     client::{EditRequest, WorldSettings},
     server::{EditLimits, ServerConfig},
 };
-use nice_voxels_world::{EditCommand, EditOp, EditShape, Voxel};
+use nice_voxels_world::{EditCommand, EditOp, EditShape, VOXEL_SIZE_F32, Voxel};
 
 use super::streaming::EditTiming;
-use super::{
-    VoxelViewSettings,
-    environment::set_up_camera,
-    streaming::{ChunkStreamer, VOXEL_SIZE},
-};
+use super::{VoxelViewSettings, environment::set_up_camera, streaming::ChunkStreamer};
 use crate::{
     AppSystems,
     player::CameraSystems,
@@ -188,7 +184,7 @@ fn hills(world: &WorldSettings) -> Hills {
 }
 
 fn place_camera(mut camera: Single<&mut Transform, With<Camera3d>>, world: Res<WorldSettings>) {
-    let ground = hills(&world).height(0, 0) as f32 * VOXEL_SIZE;
+    let ground = hills(&world).height(0, 0) as f32 * VOXEL_SIZE_F32;
     **camera = Transform::from_xyz(0.0, ground + START_HEIGHT, 0.0)
         .looking_to(Vec3::new(1.0, -0.15, 1.0), Vec3::Y);
 }
@@ -248,8 +244,8 @@ fn run(
                 let step = Vec3::new(1.0, 0.0, 0.3).normalize() * speed * frame.as_secs_f32();
                 camera.translation += step;
                 let terrain = terrain.get_or_insert_with(|| hills(&world));
-                let voxel = (camera.translation / VOXEL_SIZE).as_ivec3();
-                let target = terrain.height(voxel.x, voxel.z) as f32 * VOXEL_SIZE + 40.0;
+                let voxel = (camera.translation / VOXEL_SIZE_F32).as_ivec3();
+                let target = terrain.height(voxel.x, voxel.z) as f32 * VOXEL_SIZE_F32 + 40.0;
                 let blend = (frame.as_secs_f32() * 2.0).min(1.0);
                 camera.translation.y += (target - camera.translation.y) * blend;
             }

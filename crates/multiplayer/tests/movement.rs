@@ -15,8 +15,8 @@ use nice_voxels_multiplayer::{
     server::{self, EditLimits, ServerConfig},
 };
 use nice_voxels_world::{
-    ChunkSource, EditCommand, EditOp, EditShape,
-    player::{PlayerInput, PlayerState, VOXEL_METRES, WalkInput, feel},
+    ChunkSource, EditCommand, EditOp, EditShape, VOXEL_SIZE,
+    player::{PlayerInput, PlayerState, WalkInput, feel},
 };
 
 const FRAME: Duration = Duration::from_micros(16_667);
@@ -358,7 +358,7 @@ fn nobody_builds_into_players() {
     run(&mut a, &mut b, 30);
     let (a_feet, b_feet) = (player(&a).state().feet, player(&b).state().feet);
     assert!(a_feet.distance(b_feet) > 1.5);
-    let voxel_at = |p: DVec3| (p / VOXEL_METRES).floor().as_ivec3();
+    let voxel_at = |p: DVec3| (p / VOXEL_SIZE).floor().as_ivec3();
     let world = client_world(&a);
     for (feet, placed) in [
         (a_feet, false),
@@ -381,8 +381,8 @@ fn nobody_builds_into_players() {
 
 /// The voxel furthest behind and above the player that they can still reach, and the next one.
 fn edge_of_reach(state: &PlayerState) -> [IVec3; 2] {
-    let eye = state.eye() / VOXEL_METRES;
-    let along = |i: i32| (eye + DVec3::new(-0.6, 0.8, 0.0) * f64::from(i) * 0.25).floor();
+    let eye = state.eye() / VOXEL_SIZE;
+    let along = |i: i32| (eye + DVec3::new(-0.6, 0.8, 0.0) * f64::from(i) * VOXEL_SIZE).floor();
     let mut voxels = (0..200).map(|i| along(i).as_ivec3());
     let mut last = voxels.next().unwrap();
     let next = voxels

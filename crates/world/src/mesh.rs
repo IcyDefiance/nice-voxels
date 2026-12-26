@@ -11,19 +11,25 @@ use bytemuck::TransparentWrapper;
 use crate::chunk::{AIR, CHUNK_SIZE, Chunk, Voxel};
 use crate::face_mask::FaceMask;
 
-/// Voxels along one edge of the padded buffer.
-const P: usize = CHUNK_SIZE + 2;
-const P2: usize = P * P;
-const P3: usize = P * P * P;
+/// Voxels along one edge of a chunk with its border.
+const PADDED_SIZE: usize = CHUNK_SIZE + 2;
+/// Voxels in one horizontal layer of it.
+const PADDED_AREA: usize = PADDED_SIZE * PADDED_SIZE;
+/// Voxels in all of it.
+const PADDED_VOLUME: usize = PADDED_SIZE * PADDED_SIZE * PADDED_SIZE;
 
 /// A quad: 8 bytes, as `binary-greedy-meshing` packs it.
 pub type Quad = bgm::Quad;
 
 /// Reusable buffers for meshing chunks. Keep one per thread.
 pub struct ChunkMesher {
+    /// The chunk's voxels with a border around them, in the same order as in a chunk.
     voxels: Box<[Voxel]>,
+    /// Which of `voxels` are solid: a number for each row along `z`, with a bit for each voxel.
     opaque: Box<[u64]>,
+    /// The same for transparent voxels. There are none yet, so it's all zeros.
     transparent: Box<[u64]>,
+    /// Holds the quads of the last mesh.
     mesher: bgm::Mesher<CHUNK_SIZE>,
 }
 
@@ -37,9 +43,9 @@ impl ChunkMesher {
     /// Allocates the buffers.
     pub fn new() -> Self {
         Self {
-            voxels: vec![AIR; P3].into_boxed_slice(),
-            opaque: vec![0; P2].into_boxed_slice(),
-            transparent: vec![0; P2].into_boxed_slice(),
+            voxels: vec![AIR; PADDED_VOLUME].into_boxed_slice(),
+            opaque: vec![0; PADDED_AREA].into_boxed_slice(),
+            transparent: vec![0; PADDED_AREA].into_boxed_slice(),
             mesher: bgm::Mesher::new(),
         }
     }
@@ -57,47 +63,50 @@ impl ChunkMesher {
     /// Meshes `chunk`, culling its border faces against `borders`: the solid voxels around it, one
     /// mask for each of [`Face::ALL`](crate::Face::ALL). See
     /// [`border_masks`](crate::source::border_masks). Returns the quad count.
-    pub fn mesh_with_borders(&mut self, chunk: &Chunk, borders: &[FaceMask; 6]) -> usize {
+    pub fn mesh(&mut self, chunk: &Chunk, borders: &[FaceMask; 6]) -> usize {
         let buried = || borders.iter().all(|mask| *mask == FaceMask::FULL);
         if matches!(chunk, Chunk::Uniform(v) if *v == AIR || buried()) {
-            for q in &mut self.mesher.quads {
-                q.clear();
+            for quads in &mut self.mesher.quads {
+                quads.clear();
             }
             return 0;
         }
-        let [nx, px, ny, py, nz, pz] = borders.each_ref().map(FaceMask::rows);
-        for ly in 0..CHUNK_SIZE {
-            for lx in 0..CHUNK_SIZE {
-                self.fill_row(lx + 1, ly + 1, chunk, lx, ly);
-                self.opaque[lx + 1 + (ly + 1) * P] |=
-                    (nz[ly] >> lx & 1) | (pz[ly] >> lx & 1) << (P - 1);
+
+        let row_index = |x: usize, y: usize| x + y * PADDED_SIZE;
+        let last = PADDED_SIZE - 1;
+        let [neg_x, pos_x, neg_y, pos_y, neg_z, pos_z] = borders.each_ref().map(FaceMask::rows);
+
+        for y in 0..CHUNK_SIZE {
+            for x in 0..CHUNK_SIZE {
+                // The border comes first, so everything is one further along.
+                let row = row_index(x + 1, y + 1);
+                let start = row * PADDED_SIZE + 1;
+                let voxels = &mut self.voxels[start..start + CHUNK_SIZE];
+                let inside = chunk.unpack_row(x, y, voxels.try_into().unwrap());
+                let before = neg_z[y] >> x & 1;
+                let after = pos_z[y] >> x & 1;
+
+                // The row's 64 bits: a border voxel, the chunk's 62, and the other border voxel.
+                self.opaque[row] = before | inside << 1 | after << last;
             }
         }
+
         // Only the masks matter here: the mesher never reads the materials of border voxels.
-        for l in 0..CHUNK_SIZE {
-            self.opaque[(l + 1) * P] = nx[l] << 1;
-            self.opaque[P - 1 + (l + 1) * P] = px[l] << 1;
-            self.opaque[l + 1] = ny[l] << 1;
-            self.opaque[l + 1 + (P - 1) * P] = py[l] << 1;
+        for y in 0..CHUNK_SIZE {
+            self.opaque[row_index(0, y + 1)] = neg_x[y] << 1;
+            self.opaque[row_index(last, y + 1)] = pos_x[y] << 1;
         }
-        self.mesh();
+        for x in 0..CHUNK_SIZE {
+            self.opaque[row_index(x + 1, 0)] = neg_y[x] << 1;
+            self.opaque[row_index(x + 1, last)] = pos_y[x] << 1;
+        }
+
+        self.mesh_buffers();
         self.quad_count()
     }
 
-    /// Copies local row `(lx, ly, 0..62)` of `src` into padded row `(px, py)` and sets that
-    /// row's mask to just those voxels. Returns the padded index of the row's first voxel.
-    #[inline]
-    fn fill_row(&mut self, px: usize, py: usize, src: &Chunk, lx: usize, ly: usize) -> usize {
-        let row = px * P + py * P2;
-        let dst: &mut [Voxel; CHUNK_SIZE] = (&mut self.voxels[row + 1..row + 1 + CHUNK_SIZE])
-            .try_into()
-            .unwrap();
-        self.opaque[px + py * P] = src.unpack_row(lx, ly, dst) << 1;
-        row
-    }
-
-    /// Meshes what the buffers hold.
-    pub fn mesh(&mut self) {
+    /// Meshes what's in the buffers already.
+    pub fn mesh_buffers(&mut self) {
         self.mesher.clear();
         let numbers = Voxel::peel_slice(&self.voxels);
         self.mesher
@@ -108,7 +117,7 @@ impl ChunkMesher {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::material::testing::STONE;
+    use crate::material::testing::{STONE, WOOD};
     use crate::positions::{Face, LocalPos};
 
     /// Borders with air all around.
@@ -124,7 +133,7 @@ mod tests {
     #[test]
     fn single_cube_has_six_quads() {
         let chunk = cube(LocalPos::new(10, 20, 30));
-        assert_eq!(ChunkMesher::new().mesh_with_borders(&chunk, &OPEN), 6);
+        assert_eq!(ChunkMesher::new().mesh(&chunk, &OPEN), 6);
     }
 
     #[test]
@@ -138,7 +147,7 @@ mod tests {
             let mut quads = |far| {
                 let mut borders = OPEN;
                 borders[face as usize] = cube(far).face_mask(face.opposite());
-                mesher.mesh_with_borders(&cube(near), &borders)
+                mesher.mesh(&cube(near), &borders)
             };
 
             assert_eq!(quads(far), 5, "{face:?}");
@@ -161,7 +170,7 @@ mod tests {
             }
         }
         // Top, bottom and four sides, each merged into one quad.
-        assert_eq!(ChunkMesher::new().mesh_with_borders(&chunk, &OPEN), 6);
+        assert_eq!(ChunkMesher::new().mesh(&chunk, &OPEN), 6);
     }
 
     #[test]
@@ -169,11 +178,42 @@ mod tests {
         let mut mesher = ChunkMesher::new();
         let chunk = Chunk::Uniform(STONE);
         let mut borders = [FaceMask::FULL; 6];
-        assert_eq!(mesher.mesh_with_borders(&chunk, &borders), 0);
+        assert_eq!(mesher.mesh(&chunk, &borders), 0);
 
         // One voxel of air next to it.
         let air = LocalPos::new(20, 0, 40);
         borders[Face::PosY as usize] = FaceMask::from_fn(Face::NegY, |p| p != air);
-        assert_eq!(mesher.mesh_with_borders(&chunk, &borders), 1);
+        assert_eq!(mesher.mesh(&chunk, &borders), 1);
+    }
+
+    #[test]
+    fn different_materials_stay_apart() {
+        let mut chunk = cube(LocalPos::new(10, 20, 30));
+        chunk.set(LocalPos::new(11, 20, 30), WOOD);
+        let mut mesher = ChunkMesher::new();
+        // Five faces each, as they cover each other's sixth.
+        assert_eq!(mesher.mesh(&chunk, &OPEN), 10);
+
+        for material in [STONE, WOOD] {
+            let quads = mesher.quads().iter().flatten();
+            let count = quads
+                .filter(|quad| quad.voxel_id() == u64::from(material.number()))
+                .count();
+            assert_eq!(count, 5, "{material:?}");
+        }
+    }
+
+    #[test]
+    fn nothing_is_left_of_the_last_chunk() {
+        let mut mesher = ChunkMesher::new();
+        let stone = Chunk::Uniform(STONE);
+        assert_eq!(mesher.mesh(&stone, &OPEN), 6);
+        assert_eq!(mesher.mesh(&cube(LocalPos::ZERO), &OPEN), 6);
+
+        mesher.mesh(&Chunk::AIR, &OPEN);
+        assert_eq!(mesher.quad_count(), 0);
+        mesher.mesh(&stone, &OPEN);
+        mesher.mesh(&stone, &[FaceMask::FULL; 6]);
+        assert_eq!(mesher.quad_count(), 0);
     }
 }

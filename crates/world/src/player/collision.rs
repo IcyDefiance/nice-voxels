@@ -3,10 +3,8 @@
 use glam::DVec3;
 
 use super::feel::{CROUCHED_HEIGHT, HEIGHT, WIDTH};
-use crate::{ChunkSource, EditCommand, EditOp, VoxelPos};
+use crate::{ChunkSource, EditCommand, EditOp, VOXEL_SIZE, VoxelPos};
 
-/// The width of a voxel in metres.
-pub const VOXEL_METRES: f64 = 0.25;
 /// How far, in voxels, a box may reach into a voxel and still count as only touching it. Covers
 /// rounding, even at the edge of the world.
 const TOUCHING: f64 = 1e-5;
@@ -51,8 +49,8 @@ impl Body {
 
     /// The voxels it reaches into, from the first (inclusive) to the second (exclusive).
     pub fn voxels(&self) -> (VoxelPos, VoxelPos) {
-        let min = (self.min / VOXEL_METRES + TOUCHING).floor().as_ivec3();
-        let max = (self.max / VOXEL_METRES - TOUCHING).ceil().as_ivec3();
+        let min = (self.min / VOXEL_SIZE + TOUCHING).floor().as_ivec3();
+        let max = (self.max / VOXEL_SIZE - TOUCHING).ceil().as_ivec3();
         (min, max)
     }
 
@@ -83,7 +81,7 @@ impl Body {
         } else {
             self.min[axis]
         };
-        let target = (side + distance) / VOXEL_METRES;
+        let target = (side + distance) / VOXEL_SIZE;
         if forward {
             min[axis] = max[axis];
             max[axis] = (target - TOUCHING).ceil() as i32;
@@ -104,7 +102,7 @@ impl Body {
             (min[axis], max[axis]) = (layer, layer + 1);
             if solids.blocked(min, max) {
                 let face = if forward { layer } else { layer + 1 };
-                let gap = f64::from(face) * VOXEL_METRES - side;
+                let gap = f64::from(face) * VOXEL_SIZE - side;
                 // Never backwards, however the numbers round.
                 return if forward { gap.max(0.0) } else { gap.min(0.0) };
             }

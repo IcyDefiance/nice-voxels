@@ -7,6 +7,8 @@
 * **Voxels**: Removed `World`, a plain map of chunks that only tests and benchmarks used, and its own way of meshing. The [benchmarks](/tech/voxel-storage.md#results) now mesh as the game does.
 * **Voxels**: The sides of a chunk are a `Face` with named methods, instead of numbers from 0 to 5.
 * **Voxels**: `FaceMask` is a type of its own instead of an array of numbers. `FaceMask::from_fn` makes one from a test for each voxel, so generators don't need to know how it's stored.
+* **Voxels**: The size of a voxel is written once, as `VOXEL_SIZE` in the world crate, instead of in three places.
+* **Rendering**: A chunk that loads late is no longer drawn next to one that's [two levels finer](/tech/world-rendering.md), which could leave gaps for a moment.
 * **Mods**: Terrain generators must [read single voxels themselves](/tech/writing-a-mod.md#what-must-stay-the-same). The method used to build a whole chunk for each voxel if a generator left it out, so with the guide's example, one walking player took 14 ms of every 16.7 ms tick.
 * **Mods**: Finding what is solid around a chunk reads single voxels by default instead of building up to 33 whole chunks. With the guide's example that takes 0.05 to 0.18 ms instead of 1.2 to 4.1 ms.
 * **Saving**: Until 1.0, changes may [stop existing worlds from opening](/decisions/saving.md). The first one: a generator's [fingerprint](/decisions/mods.md#generators) is now a hash of voxels instead of stored chunks, so storage can change freely. Worlds saved in format 2 before this are refused.

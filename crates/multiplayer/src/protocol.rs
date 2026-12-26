@@ -16,8 +16,6 @@ use serde::{Deserialize, Serialize};
 pub const PROTOCOL_VERSION: u32 = 7;
 /// The port a server listens on unless told otherwise.
 pub const DEFAULT_PORT: u16 = 24_250;
-/// The width of a voxel in metres. Positions of players are in metres, and of voxels in voxels.
-pub const VOXEL_SIZE: f32 = 0.25;
 
 /// The largest message a server accepts, in bytes.
 pub const MAX_CLIENT_MESSAGE: usize = 1024;

@@ -13,8 +13,8 @@ use bevy::prelude::*;
 use fastnoise_lite::{FastNoiseLite, NoiseType};
 use nice_voxels_modding::{Generator, RegisterExt};
 use nice_voxels_world::{
-    AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkPos, ChunkSource, Face, FaceMask, Voxel, VoxelPos,
-    index,
+    AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkPos, ChunkSource, Face, FaceMask, VOXEL_SIZE_F32,
+    Voxel, VoxelPos, index,
 };
 use rustc_hash::FxHashMap;
 
@@ -95,7 +95,8 @@ impl Hills {
         // Mountains are 10 times as wide as they are tall.
         for (relief, wavelength) in [(hills, HILL_WAVELENGTH), (mountains, mountains * 40.0)] {
             // Amplitudes halve each octave; scale them to add up to half the relief.
-            let mut amplitude = relief * 4.0 / 2.0 / (2.0 - 0.5 / (1 << (OCTAVES - 2)) as f32);
+            let mut amplitude =
+                relief / 2.0 / VOXEL_SIZE_F32 / (2.0 - 0.5 / (1 << (OCTAVES - 2)) as f32);
             let mut wavelength = wavelength;
             for _ in 0..OCTAVES {
                 if amplitude > 0.0 {
@@ -379,7 +380,7 @@ mod tests {
         for relief in [30.0, 300.0] {
             let terrain = terrain(9, relief);
             let range = terrain.surface_range();
-            assert!(range.len() as f32 <= relief * 4.0 + 4.0);
+            assert!(range.len() as f32 <= relief / VOXEL_SIZE_F32 + 4.0);
             for i in 0..20_000 {
                 let h = terrain.height(i * 113, i * -71);
                 assert!(range.contains(&h), "{h} outside {range:?}");

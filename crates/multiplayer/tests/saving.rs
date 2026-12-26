@@ -11,12 +11,13 @@ use nice_voxels_multiplayer::{
     client::{self, ConnectTo, WorldSettings},
     link::local_link,
     movement::PredictedPlayer,
-    protocol::{PlayerPose, VOXEL_SIZE},
+    protocol::PlayerPose,
     save::worlds::Worlds,
     server::{self, ServerConfig},
 };
 use nice_voxels_world::{
-    AIR, Chunk, ChunkPos, ChunkSource, EditCommand, EditOp, EditShape, EditedWorld, Voxel, VoxelPos,
+    AIR, Chunk, ChunkPos, ChunkSource, EditCommand, EditOp, EditShape, EditedWorld, VOXEL_SIZE_F32,
+    Voxel, VoxelPos,
 };
 
 #[test]
@@ -143,7 +144,7 @@ fn players_can_remove_missing_materials() {
         };
         assert_eq!(name(&client_world(&app)), before);
 
-        look_from(&mut app, at.as_vec3() * VOXEL_SIZE + Vec3::Y);
+        look_from(&mut app, at.as_vec3() * VOXEL_SIZE_F32 + Vec3::Y);
         run_until("moving", &mut [&mut server, &mut app], |apps| {
             let world = apps[0].world_mut();
             let mut poses = world.query::<&PlayerPose>();
@@ -266,7 +267,7 @@ fn owners_saved_inside_the_ground_or_in_the_air_can_walk() {
     for height in [-40.0, -1.0, 60.0] {
         let temp = tempfile::tempdir().unwrap();
         let config = saved_config(temp.path());
-        let ground = terrain().height(20, 20) as f32 * VOXEL_SIZE;
+        let ground = terrain().height(20, 20) as f32 * VOXEL_SIZE_F32;
         let eye = Vec3::new(5.0, ground + height, 5.0);
         for returning in [false, true] {
             let (end, server_end) = local_link();

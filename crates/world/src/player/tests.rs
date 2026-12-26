@@ -2,8 +2,8 @@ use glam::{DVec3, IVec3, Vec2, Vec3};
 
 use super::{feel::*, *};
 use crate::{
-    AIR, ChunkSource, EditCommand, EditOp, EditShape, EditedWorld, VoxelPos, WORLD_LIMIT,
-    bumps::Bumps, material::testing::WOOD,
+    AIR, ChunkSource, EditCommand, EditOp, EditShape, EditedWorld, VOXEL_SIZE, VoxelPos,
+    WORLD_LIMIT, bumps::Bumps, material::testing::WOOD,
 };
 
 /// A world described by a function, solid below height 0.
@@ -117,7 +117,7 @@ fn climbs_low_steps_only() {
         let world = Shape(move |p: VoxelPos| p.x >= 8 && p.y < voxels);
         let end = walk(standing(0.0, 0.0, &world), towards(1.0, 0.0), 2.0, &world);
         if climbs {
-            assert_near(end.feet.y, f64::from(voxels) * 0.25);
+            assert_near(end.feet.y, f64::from(voxels) * VOXEL_SIZE);
             assert!(end.feet.x > 8.0, "slowed down by a step: {}", end.feet.x);
         } else {
             assert_near(end.feet.y, 0.0);
@@ -364,7 +364,7 @@ fn far_from_the_origin() {
     };
     let world = Shape(shape);
     // 1,000 km, the furthest that voxels can be placed.
-    let far = f64::from((WORLD_LIMIT - 1024) / 32 * 32) * VOXEL_METRES;
+    let far = f64::from((WORLD_LIMIT - 1024) / 32 * 32) * VOXEL_SIZE;
     let route = [
         towards(1.0, 0.3),
         towards(-0.2, 1.0),
@@ -391,7 +391,7 @@ fn far_from_the_origin() {
 
 #[test]
 fn the_world_ends() {
-    let limit = f64::from(WORLD_LIMIT) * VOXEL_METRES;
+    let limit = f64::from(WORLD_LIMIT) * VOXEL_SIZE;
     let state = PlayerState::at(DVec3::splat(limit * 5.0));
     let end = step(state, &PlayerInput::Fly(Vec3::splat(100.0)), &flat());
     assert!(end.feet.max_element() < limit);
@@ -486,7 +486,7 @@ fn random_walks_never_end_inside_anything() {
             };
             world.apply(&EditCommand { shape, op });
         }
-        let start = IVec3::new(x, ground + 20, z).as_dvec3() * VOXEL_METRES;
+        let start = IVec3::new(x, ground + 20, z).as_dvec3() * VOXEL_SIZE;
         let mut state = PlayerState::at(start);
         for _ in 0..200 {
             let input = WalkInput {

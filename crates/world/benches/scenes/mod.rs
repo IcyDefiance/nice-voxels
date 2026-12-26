@@ -282,6 +282,6 @@ pub struct Centre {
 impl Centre {
     /// Returns the number of quads.
     pub fn mesh(&self, mesher: &mut ChunkMesher) -> usize {
-        mesher.mesh_with_borders(&self.chunk, &self.borders)
+        mesher.mesh(&self.chunk, &self.borders)
     }
 }

@@ -11,8 +11,6 @@ mod streaming;
 
 use bevy::prelude::*;
 
-pub use streaming::VOXEL_SIZE;
-
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<VoxelViewSettings>()
         .add_plugins((environment::plugin, streaming::plugin));

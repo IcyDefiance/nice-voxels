@@ -79,7 +79,7 @@ mod command {
 
     fn mesh(mesher: &mut ChunkMesher, world: &EditedWorld, node: Node) -> usize {
         let borders = border_masks(world, 0, node.pos, TOP_LEVEL);
-        mesher.mesh_with_borders(&world.chunk(0, node.pos), &borders)
+        mesher.mesh(&world.chunk(0, node.pos), &borders)
     }
 
     /// Applying the command, including carrying it up the LOD levels.
