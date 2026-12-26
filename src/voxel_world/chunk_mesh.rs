@@ -144,7 +144,9 @@ mod tests {
     use bevy::mesh::VertexAttributeValues;
     use nice_voxels_base::terrain::Hills;
     use nice_voxels_modding::registered_by;
-    use nice_voxels_world::{CHUNK_SIZE, Chunk, ChunkMesher, ChunkPos, ChunkSource, border_masks};
+    use nice_voxels_world::{
+        CHUNK_SIZE, Chunk, ChunkMesher, ChunkPos, ChunkSource, FaceMask, border_masks,
+    };
 
     use super::*;
 
@@ -165,7 +167,7 @@ mod tests {
         );
     }
 
-    fn mesh(chunk: &Chunk, borders: &[[u64; CHUNK_SIZE]; 6]) -> Option<ChunkMesh> {
+    fn mesh(chunk: &Chunk, borders: &[FaceMask; 6]) -> Option<ChunkMesh> {
         let mut mesher = ChunkMesher::new();
         mesher.mesh_with_borders(chunk, borders);
         build(mesher.quads(), &MaterialColors::new(&materials()))
@@ -173,7 +175,7 @@ mod tests {
 
     #[test]
     fn empty_chunk_has_no_mesh() {
-        assert!(mesh(&Chunk::AIR, &[[0; CHUNK_SIZE]; 6]).is_none());
+        assert!(mesh(&Chunk::AIR, &[FaceMask::EMPTY; 6]).is_none());
     }
 
     #[test]
@@ -181,7 +183,7 @@ mod tests {
         // A solid chunk with air all round: one quad on each side.
         let mesh = mesh(
             &Chunk::Uniform(Voxel::from_number(1)),
-            &[[0; CHUNK_SIZE]; 6],
+            &[FaceMask::EMPTY; 6],
         )
         .unwrap();
         assert_eq!(mesh.quads, 6);

@@ -13,7 +13,8 @@ use bevy::prelude::*;
 use fastnoise_lite::{FastNoiseLite, NoiseType};
 use nice_voxels_modding::{Generator, RegisterExt};
 use nice_voxels_world::{
-    AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkPos, ChunkSource, FaceMask, Voxel, VoxelPos, index,
+    AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkPos, ChunkSource, Face, FaceMask, Voxel, VoxelPos,
+    index,
 };
 use rustc_hash::FxHashMap;
 
@@ -228,19 +229,11 @@ impl ChunkSource for Hills {
         Chunk::from_dense(&dense)
     }
 
-    fn face_mask(&self, level: u32, pos: ChunkPos, face: usize) -> FaceMask {
+    fn face_mask(&self, level: u32, pos: ChunkPos, face: Face) -> FaceMask {
         let map = self.height_map(level, pos.x, pos.z);
-        let layer = if face & 1 == 0 { 0 } else { CHUNK_SIZE - 1 };
-        std::array::from_fn(|row| {
-            (0..CHUNK_SIZE).fold(0, |bits, bit| {
-                let (x, y, z) = match face / 2 {
-                    0 => (layer, row, bit),
-                    1 => (row, layer, bit),
-                    _ => (bit, row, layer),
-                };
-                let solid = voxel_centre(level, pos.y, y) < map.heights[z + x * CHUNK_SIZE];
-                bits | (solid as u64) << bit
-            })
+
+        FaceMask::from_fn(face, |p| {
+            voxel_centre(level, pos.y, p.y) < map.heights[p.z + p.x * CHUNK_SIZE]
         })
     }
 
@@ -284,7 +277,7 @@ impl ChunkSource for Hills {
 #[cfg(test)]
 mod tests {
     use nice_voxels_modding::MaterialRegistry;
-    use nice_voxels_world::{chunk_face_mask, position};
+    use nice_voxels_world::position;
 
     use super::*;
 
@@ -354,11 +347,11 @@ mod tests {
         let terrain = terrain(3, 300.0);
         for (level, pos) in positions(&terrain) {
             let chunk = terrain.chunk(level, pos);
-            for face in 0..6 {
+            for face in Face::ALL {
                 assert_eq!(
                     terrain.face_mask(level, pos, face),
-                    chunk_face_mask(&chunk, face),
-                    "level {level}, chunk {pos:?}, face {face}"
+                    chunk.face_mask(face),
+                    "level {level}, chunk {pos:?}, {face:?}"
                 );
             }
         }

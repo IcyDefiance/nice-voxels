@@ -9,7 +9,7 @@ use binary_greedy_meshing as bgm;
 use bytemuck::TransparentWrapper;
 
 use crate::chunk::{AIR, CHUNK_SIZE, Chunk, Voxel};
-use crate::source::{FULL_ROW, FaceMask};
+use crate::face_mask::FaceMask;
 
 /// Voxels along one edge of the padded buffer.
 const P: usize = CHUNK_SIZE + 2;
@@ -55,17 +55,17 @@ impl ChunkMesher {
     }
 
     /// Meshes `chunk`, culling its border faces against `borders`: the solid voxels around it, one
-    /// mask for each of [`FACES`](crate::FACES). See [`border_masks`](crate::source::border_masks). Returns the
-    /// quad count.
+    /// mask for each of [`Face::ALL`](crate::Face::ALL). See
+    /// [`border_masks`](crate::source::border_masks). Returns the quad count.
     pub fn mesh_with_borders(&mut self, chunk: &Chunk, borders: &[FaceMask; 6]) -> usize {
-        let buried = || borders.iter().flatten().all(|&row| row == FULL_ROW);
+        let buried = || borders.iter().all(|mask| *mask == FaceMask::FULL);
         if matches!(chunk, Chunk::Uniform(v) if *v == AIR || buried()) {
             for q in &mut self.mesher.quads {
                 q.clear();
             }
             return 0;
         }
-        let [nx, px, ny, py, nz, pz] = borders;
+        let [nx, px, ny, py, nz, pz] = borders.each_ref().map(FaceMask::rows);
         for ly in 0..CHUNK_SIZE {
             for lx in 0..CHUNK_SIZE {
                 self.fill_row(lx + 1, ly + 1, chunk, lx, ly);
@@ -109,11 +109,10 @@ impl ChunkMesher {
 mod tests {
     use super::*;
     use crate::material::testing::STONE;
-    use crate::positions::{FACES, LocalPos};
-    use crate::source::chunk_face_mask;
+    use crate::positions::{Face, LocalPos};
 
     /// Borders with air all around.
-    const OPEN: [FaceMask; 6] = [[0; CHUNK_SIZE]; 6];
+    const OPEN: [FaceMask; 6] = [FaceMask::EMPTY; 6];
 
     fn cube(pos: LocalPos) -> Chunk {
         let mut chunk = Chunk::AIR;
@@ -131,22 +130,22 @@ mod tests {
     #[test]
     fn faces_between_chunks_are_culled() {
         let mut mesher = ChunkMesher::new();
-        for face in 0..FACES.len() {
+        for face in Face::ALL {
             // A cube at the border, and one in the neighbour that may touch it.
-            let (axis, last) = (face / 2, CHUNK_SIZE - 1);
+            let axis = face.axis() as usize;
             let (mut near, mut far) = (LocalPos::new(5, 9, 17), LocalPos::new(5, 9, 17));
-            (near[axis], far[axis]) = if face % 2 == 0 { (0, last) } else { (last, 0) };
+            (near[axis], far[axis]) = (face.layer(), face.opposite().layer());
             let mut quads = |far| {
                 let mut borders = OPEN;
-                borders[face] = chunk_face_mask(&cube(far), face ^ 1);
+                borders[face as usize] = cube(far).face_mask(face.opposite());
                 mesher.mesh_with_borders(&cube(near), &borders)
             };
 
-            assert_eq!(quads(far), 5, "face {face}");
+            assert_eq!(quads(far), 5, "{face:?}");
             for other in (0..3).filter(|&other| other != axis) {
                 let mut beside = far;
                 beside[other] += 1;
-                assert_eq!(quads(beside), 6, "face {face}");
+                assert_eq!(quads(beside), 6, "{face:?}");
             }
         }
     }
@@ -169,11 +168,12 @@ mod tests {
     fn buried_chunks_have_no_faces() {
         let mut mesher = ChunkMesher::new();
         let chunk = Chunk::Uniform(STONE);
-        let mut borders = [[FULL_ROW; CHUNK_SIZE]; 6];
+        let mut borders = [FaceMask::FULL; 6];
         assert_eq!(mesher.mesh_with_borders(&chunk, &borders), 0);
 
         // One voxel of air next to it.
-        borders[3][20] ^= 1 << 40;
+        let air = LocalPos::new(20, 0, 40);
+        borders[Face::PosY as usize] = FaceMask::from_fn(Face::NegY, |p| p != air);
         assert_eq!(mesher.mesh_with_borders(&chunk, &borders), 1);
     }
 }

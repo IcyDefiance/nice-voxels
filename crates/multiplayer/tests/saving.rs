@@ -16,7 +16,7 @@ use nice_voxels_multiplayer::{
     server::{self, ServerConfig},
 };
 use nice_voxels_world::{
-    AIR, Chunk, ChunkPos, ChunkSource, EditCommand, EditOp, EditShape, EditedWorld, Voxel,
+    AIR, Chunk, ChunkPos, ChunkSource, EditCommand, EditOp, EditShape, EditedWorld, Voxel, VoxelPos,
 };
 
 #[test]
@@ -164,6 +164,10 @@ struct Slab(Voxel);
 impl ChunkSource for Slab {
     fn chunk(&self, _: u32, pos: ChunkPos) -> Chunk {
         Chunk::Uniform(if pos.y < 0 { self.0 } else { AIR })
+    }
+
+    fn voxel(&self, _: u32, p: VoxelPos) -> Voxel {
+        if p.y < 0 { self.0 } else { AIR }
     }
 
     fn surface_range(&self) -> std::ops::Range<i32> {

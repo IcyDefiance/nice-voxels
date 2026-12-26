@@ -7,20 +7,9 @@ use std::ops::Range;
 
 use glam::IVec3;
 
-use crate::chunk::{AIR, CHUNK_SIZE, Chunk, Voxel};
-use crate::positions::{ChunkPos, FACES, LocalPos, VoxelPos, split};
-
-/// Which voxels in one outer layer of a chunk are solid: one bit per voxel, in 62 rows.
-///
-/// | Face | Row | Bit |
-/// | --- | --- | --- |
-/// | ±x | y | z |
-/// | ±y | x | z |
-/// | ±z | y | x |
-pub type FaceMask = [u64; CHUNK_SIZE];
-
-/// A row of a [`FaceMask`] with every voxel solid.
-pub const FULL_ROW: u64 = (1 << CHUNK_SIZE) - 1;
+use crate::chunk::{AIR, Chunk, Voxel};
+use crate::face_mask::FaceMask;
+use crate::positions::{ChunkPos, Face, VoxelPos};
 
 /// Provides voxels at any LOD level.
 ///
@@ -30,16 +19,17 @@ pub trait ChunkSource: Send + Sync {
     /// The chunk at `pos` of LOD level `level`.
     fn chunk(&self, level: u32, pos: ChunkPos) -> Chunk;
 
-    /// The solid voxels in the layer of that chunk facing `FACES[face]`.
-    fn face_mask(&self, level: u32, pos: ChunkPos, face: usize) -> FaceMask {
-        chunk_face_mask(&self.chunk(level, pos), face)
+    /// The solid voxels in the outer layer on the `face` side of that chunk.
+    fn face_mask(&self, level: u32, pos: ChunkPos, face: Face) -> FaceMask {
+        let origin = pos.origin();
+
+        FaceMask::from_fn(face, |p| self.voxel(level, origin + p.as_ivec3()) != AIR)
     }
 
-    /// The voxel at `p`, in voxels of LOD level `level`.
-    fn voxel(&self, level: u32, p: VoxelPos) -> Voxel {
-        let (pos, l) = split(p);
-        self.chunk(level, pos).get(l)
-    }
+    /// The voxel at `p`, in voxels of LOD level `level`. Must be the same as in the chunk there.
+    ///
+    /// This has to be fast, so don't build a chunk for it.
+    fn voxel(&self, level: u32, p: VoxelPos) -> Voxel;
 
     /// Whether any full-detail voxel from `min` (inclusive) to `max` (exclusive) is solid.
     fn any_solid(&self, min: VoxelPos, max: VoxelPos) -> bool {
@@ -61,7 +51,7 @@ impl ChunkSource for Box<dyn ChunkSource> {
         (**self).chunk(level, pos)
     }
 
-    fn face_mask(&self, level: u32, pos: ChunkPos, face: usize) -> FaceMask {
+    fn face_mask(&self, level: u32, pos: ChunkPos, face: Face) -> FaceMask {
         (**self).face_mask(level, pos, face)
     }
 
@@ -78,37 +68,7 @@ impl ChunkSource for Box<dyn ChunkSource> {
     }
 }
 
-/// The solid voxels in the layer of `chunk` facing `FACES[face]`.
-pub fn chunk_face_mask(chunk: &Chunk, face: usize) -> FaceMask {
-    if let Chunk::Uniform(v) = chunk {
-        return [if *v == AIR { 0 } else { FULL_ROW }; CHUNK_SIZE];
-    }
-    let layer = if face & 1 == 0 { 0 } else { CHUNK_SIZE - 1 };
-    // Rows of ±x and ±y faces run along z, the order voxels are stored in, so they unpack whole.
-    if face / 2 < 2 {
-        let mut voxels = [AIR; CHUNK_SIZE];
-        return std::array::from_fn(|row| {
-            let (x, y) = if face / 2 == 0 {
-                (layer, row)
-            } else {
-                (row, layer)
-            };
-            chunk.unpack_row(x, y, &mut voxels)
-        });
-    }
-    std::array::from_fn(|row| {
-        (0..CHUNK_SIZE).fold(0, |bits, bit| {
-            let pos = match face / 2 {
-                0 => LocalPos::new(layer, row, bit),
-                1 => LocalPos::new(row, layer, bit),
-                _ => LocalPos::new(bit, row, layer),
-            };
-            bits | ((chunk.get(pos) != AIR) as u64) << bit
-        })
-    })
-}
-
-/// What a chunk should cull its border faces against, one mask for each of [`FACES`].
+/// What a chunk should cull its border faces against, one mask for each of [`Face::ALL`].
 ///
 /// A neighbour may be drawn at the same LOD level, one level finer or one coarser, and its
 /// surface differs slightly between them. A voxel counts as solid here only if it's solid at all
@@ -122,122 +82,148 @@ pub fn border_masks(
     pos: ChunkPos,
     top_level: u32,
 ) -> [FaceMask; 6] {
-    std::array::from_fn(|face| {
-        let neighbour = pos + FACES[face];
+    Face::ALL.map(|face| {
+        let axis = face.axis();
+        let neighbour = pos + face.direction();
         // The neighbour's layer that touches this chunk.
-        let touching = face ^ 1;
+        let touching = face.opposite();
         let mut mask = source.face_mask(level, neighbour, touching);
+
         // If both chunks share a parent, the neighbour can't be drawn at the coarser level.
         let parent = neighbour.parent();
         if level < top_level && parent != pos.parent() {
             let coarse = source.face_mask(level + 1, parent, touching);
-            let half = neighbour.rem_euclid(IVec3::splat(2));
-            and_coarser(&mut mask, &coarse, row_bit(face, half));
+            mask.and_coarser(&coarse, axis, neighbour.half());
         }
+
         if level > 0 {
-            for quadrant in 0..4 {
-                let (row, bit) = (quadrant >> 1, quadrant & 1);
-                let layer = touching as i32 & 1;
-                let child = match face / 2 {
-                    0 => IVec3::new(layer, row, bit),
-                    1 => IVec3::new(row, layer, bit),
-                    _ => IVec3::new(bit, row, layer),
-                };
-                let fine = source.face_mask(level - 1, neighbour.child(child), touching);
-                and_finer(&mut mask, &fine, (row as usize, bit as usize));
+            for child in neighbour.children() {
+                // Only the four that touch this chunk.
+                if (child + touching.direction()).parent() == pos {
+                    let fine = source.face_mask(level - 1, child, touching);
+                    mask.and_finer(&fine, axis, child.half());
+                }
             }
         }
+
         mask
     })
-}
-
-const HALF: usize = CHUNK_SIZE / 2;
-const HALF_ROW: u64 = (1 << HALF) - 1;
-
-/// The parts of `v` along a face mask's rows and bits.
-fn row_bit(face: usize, v: IVec3) -> (usize, usize) {
-    let (row, bit) = match face / 2 {
-        0 => (v.y, v.z),
-        1 => (v.x, v.z),
-        _ => (v.y, v.x),
-    };
-    (row as usize, bit as usize)
-}
-
-/// Clears voxels of `mask` that are air in the given quadrant of a mask one level coarser.
-fn and_coarser(mask: &mut FaceMask, coarse: &FaceMask, (row, bit): (usize, usize)) {
-    for (r, bits) in mask.iter_mut().enumerate() {
-        let spread = spread_bits(coarse[row * HALF + r / 2] >> (bit * HALF) & HALF_ROW);
-        *bits &= spread | spread << 1;
-    }
-}
-
-/// Clears voxels in the given quadrant of `mask` that aren't completely solid one level finer.
-fn and_finer(mask: &mut FaceMask, fine: &FaceMask, (row, bit): (usize, usize)) {
-    for r in 0..HALF {
-        let both = fine[2 * r] & fine[2 * r + 1];
-        let solid = compact_bits(both & both >> 1);
-        mask[row * HALF + r] &= !((!solid & HALF_ROW) << (bit * HALF));
-    }
-}
-
-/// Moves bit i to bit 2i, for the low 32 bits.
-fn spread_bits(mut v: u64) -> u64 {
-    v = (v | v << 16) & 0x0000_FFFF_0000_FFFF;
-    v = (v | v << 8) & 0x00FF_00FF_00FF_00FF;
-    v = (v | v << 4) & 0x0F0F_0F0F_0F0F_0F0F;
-    v = (v | v << 2) & 0x3333_3333_3333_3333;
-    (v | v << 1) & 0x5555_5555_5555_5555
-}
-
-/// Moves bit 2i to bit i, dropping odd bits.
-fn compact_bits(mut v: u64) -> u64 {
-    v &= 0x5555_5555_5555_5555;
-    v = (v | v >> 1) & 0x3333_3333_3333_3333;
-    v = (v | v >> 2) & 0x0F0F_0F0F_0F0F_0F0F;
-    v = (v | v >> 4) & 0x00FF_00FF_00FF_00FF;
-    v = (v | v >> 8) & 0x0000_FFFF_0000_FFFF;
-    (v | v >> 16) & 0x0000_0000_FFFF_FFFF
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::bumps::Bumps;
+    use crate::chunk::CHUNK_SIZE;
+    use crate::face_mask::row_bit;
     use crate::mesh::ChunkMesher;
+    use crate::positions::{Axis, LocalPos};
 
     #[test]
-    fn bits_round_trip() {
-        for v in [0, 1, 0x7FFF_FFFF, 0x1234_5678] {
-            assert_eq!(compact_bits(spread_bits(v)), v);
+    fn face_masks_match_chunks() {
+        let source = Bumps::new(7, 30.0);
+        for level in 0..3 {
+            for y in -1..=1 {
+                let pos = ChunkPos::new(1, y, -2);
+                let chunk = source.chunk(level, pos);
+                for face in Face::ALL {
+                    let mask = source.face_mask(level, pos, face);
+                    assert_eq!(mask, chunk.face_mask(face), "{level} {pos:?} {face:?}");
+                }
+            }
         }
     }
 
+    /// Checks every bit, so that no faces are drawn without need either.
+    #[test]
+    fn border_masks_are_solid_at_every_possible_level() {
+        const TOP_LEVEL: u32 = 2;
+        let source = Bumps::new(7, 30.0);
+        let solid = |level, p| source.voxel(level, p) != AIR;
+        // Voxels that are solid at their own level, but not at the coarser or finer one.
+        let mut cleared = [0; 2];
+
+        for level in 0..=TOP_LEVEL {
+            for (x, y, z) in (-1..=0).flat_map(|x| (-1..=0).map(move |y| (x, y, 1 - x))) {
+                let pos = ChunkPos::new(x, y, z);
+                let masks = border_masks(&source, level, pos, TOP_LEVEL);
+
+                for (face, mask) in Face::ALL.into_iter().zip(masks) {
+                    let neighbour = pos + face.direction();
+                    let coarser = level < TOP_LEVEL && neighbour.parent() != pos.parent();
+                    let layer = face.opposite().layer();
+
+                    for (row, bit) in
+                        (0..CHUNK_SIZE).flat_map(|r| (0..CHUNK_SIZE).map(move |b| (r, b)))
+                    {
+                        let local = match face.axis() {
+                            Axis::X => LocalPos::new(layer, row, bit),
+                            Axis::Y => LocalPos::new(row, layer, bit),
+                            Axis::Z => LocalPos::new(bit, row, layer),
+                        };
+                        let p = neighbour.origin() + local.as_ivec3();
+                        let same = solid(level, p);
+                        let coarse = !coarser || solid(level + 1, p.div_euclid(IVec3::splat(2)));
+                        // The finer voxels in `p` that touch the chunk.
+                        let fine = level == 0
+                            || (0..8)
+                                .map(|i| p * 2 + IVec3::new(i & 1, i >> 1 & 1, i >> 2))
+                                .filter(|&f| {
+                                    let beside = f - face.direction();
+                                    beside.div_euclid(IVec3::splat(2)) != p
+                                })
+                                .all(|f| solid(level - 1, f));
+
+                        let expected = same && coarse && fine;
+                        let actual = mask.get(row, bit);
+                        assert_eq!(actual, expected, "{level} {p:?} {face:?}");
+                        cleared[0] += u32::from(same && !coarse);
+                        cleared[1] += u32::from(same && !fine);
+                    }
+                }
+            }
+        }
+
+        assert!(cleared.iter().all(|&c| c > 100), "{cleared:?}");
+    }
+
     /// Which cells on the `face` side of a chunk have a face pointing out of it.
-    fn drawn_faces(source: &dyn ChunkSource, level: u32, pos: ChunkPos, face: usize) -> FaceMask {
+    fn drawn_faces(source: &dyn ChunkSource, level: u32, pos: ChunkPos, face: Face) -> FaceMask {
         let mut mesher = ChunkMesher::new();
         let borders = border_masks(source, level, pos, 9);
         mesher.mesh_with_borders(&source.chunk(level, pos), &borders);
-        // The mesher's face order is +y, -y, +x, -x, +z, -z.
-        let list = [3, 2, 1, 0, 5, 4][face];
-        let plane = if face & 1 == 0 { 0 } else { CHUNK_SIZE as u32 };
-        let mut mask = [0; CHUNK_SIZE];
-        for quad in &mesher.quads()[list] {
-            let corners = binary_greedy_meshing::Face::from(list as u8)
+        // The mesher has names of its own.
+        let drawn = match face {
+            Face::NegX => binary_greedy_meshing::Face::Left,
+            Face::PosX => binary_greedy_meshing::Face::Right,
+            Face::NegY => binary_greedy_meshing::Face::Down,
+            Face::PosY => binary_greedy_meshing::Face::Up,
+            Face::NegZ => binary_greedy_meshing::Face::Back,
+            Face::PosZ => binary_greedy_meshing::Face::Front,
+        };
+        let axis = face.axis();
+        let plane = if face.layer() == 0 {
+            0
+        } else {
+            CHUNK_SIZE as u32
+        };
+        let mut rows = [0; CHUNK_SIZE];
+        for quad in &mesher.quads()[drawn as usize] {
+            let corners = drawn
                 .vertices_packed(*quad)
                 .map(|v| glam::UVec3::from(v.xyz()));
             let min = corners.into_iter().reduce(|a, b| a.min(b)).unwrap();
             let max = corners.into_iter().reduce(|a, b| a.max(b)).unwrap();
-            if min[face / 2] != plane {
+            if min[axis as usize] != plane {
                 continue;
             }
-            let (r0, b0) = row_bit(face, min.as_ivec3());
-            let (r1, b1) = row_bit(face, max.as_ivec3());
-            for row in &mut mask[r0..r1] {
+            let (r0, b0) = row_bit(axis, min.as_ivec3());
+            let (r1, b1) = row_bit(axis, max.as_ivec3());
+            for row in &mut rows[r0..r1] {
                 *row |= ((1 << (b1 - b0)) - 1) << b0;
             }
         }
-        mask
+        FaceMask::from_rows(rows)
     }
 
     /// Checks that every step between air and solid across the border has a face, for a chunk at
@@ -247,30 +233,37 @@ mod tests {
         source: &dyn ChunkSource,
         level: u32,
         pos: ChunkPos,
-        face: usize,
+        face: Face,
         coarser: u32,
     ) -> u32 {
-        let near = pos + FACES[face];
-        let far = ChunkPos(near.div_euclid(IVec3::splat(1 << coarser)));
-        let a = source.face_mask(level, pos, face);
-        let b = source.face_mask(level + coarser, far, face ^ 1);
-        let a_faces = drawn_faces(source, level, pos, face);
-        let b_faces = drawn_faces(source, level + coarser, far, face ^ 1);
-        let (row, bit) = row_bit(face, near.rem_euclid(IVec3::splat(1 << coarser)));
+        let next = pos + face.direction();
+        let other = ChunkPos(next.div_euclid(IVec3::splat(1 << coarser)));
+        let touching = face.opposite();
+        let solid = source.face_mask(level, pos, face);
+        let other_solid = source.face_mask(level + coarser, other, touching);
+        let drawn = drawn_faces(source, level, pos, face);
+        let other_drawn = drawn_faces(source, level + coarser, other, touching);
+
+        // Where this chunk's side starts on the other one's, in voxels of `level`.
+        let start = next.rem_euclid(IVec3::splat(1 << coarser)) * CHUNK_SIZE as i32;
+        let (start_row, start_bit) = row_bit(face.axis(), start);
         let mut steps = 0;
-        for r in 0..CHUNK_SIZE {
-            for c in 0..CHUNK_SIZE {
-                let fine = |m: &FaceMask| m[r] >> c & 1 == 1;
-                let (fr, fc) = (row * CHUNK_SIZE + r, bit * CHUNK_SIZE + c);
-                let coarse = |m: &FaceMask| m[fr >> coarser] >> (fc >> coarser) & 1 == 1;
-                match (fine(&a), coarse(&b)) {
-                    (true, false) => assert!(fine(&a_faces), "gap in {level} {pos:?} {face}"),
-                    (false, true) => assert!(coarse(&b_faces), "gap in {level} {pos:?} {face}"),
+
+        for row in 0..CHUNK_SIZE {
+            for bit in 0..CHUNK_SIZE {
+                let other_row = (start_row + row) >> coarser;
+                let other_bit = (start_bit + bit) >> coarser;
+
+                let has_face = match (solid.get(row, bit), other_solid.get(other_row, other_bit)) {
+                    (true, false) => drawn.get(row, bit),
+                    (false, true) => other_drawn.get(other_row, other_bit),
                     _ => continue,
-                }
+                };
+                assert!(has_face, "gap in {level} {pos:?} {face:?}");
                 steps += 1;
             }
         }
+
         steps
     }
 
@@ -287,9 +280,9 @@ mod tests {
                 let y = (y >> level).div_euclid(CHUNK_SIZE as i32);
                 for dy in -1..=1 {
                     let pos = ChunkPos::new(x, y + dy, z);
-                    for (face, d) in FACES.into_iter().enumerate() {
+                    for face in Face::ALL {
                         steps[0] += check_border(&source, level, pos, face, 0);
-                        if (pos + d).parent() != pos.parent() {
+                        if (pos + face.direction()).parent() != pos.parent() {
                             steps[1] += check_border(&source, level, pos, face, 1);
                         }
                     }
@@ -340,9 +333,9 @@ mod tests {
                 for y in -1..=0 {
                     for z in -1..=0 {
                         let pos = around + IVec3::new(x, y, z);
-                        for (face, d) in FACES.into_iter().enumerate() {
+                        for face in Face::ALL {
                             steps += check_border(&world, level, pos, face, 0);
-                            if (pos + d).parent() != pos.parent() {
+                            if (pos + face.direction()).parent() != pos.parent() {
                                 steps += check_border(&world, level, pos, face, 1);
                             }
                         }

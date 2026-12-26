@@ -213,6 +213,7 @@ mod tests {
     use crate::bumps::Bumps;
     use crate::chunk::Chunk;
     use crate::material::Material;
+    use crate::positions::VoxelPos;
 
     const IDS: [&str; 3] = ["test:stone", "test:dirt", "test:grass"];
 
@@ -272,6 +273,10 @@ mod tests {
             chunk.set(LocalPos::ZERO, voxel);
 
             chunk
+        }
+
+        fn voxel(&self, level: u32, p: VoxelPos) -> Voxel {
+            self.0.voxel(level, p)
         }
 
         fn surface_range(&self) -> std::ops::Range<i32> {

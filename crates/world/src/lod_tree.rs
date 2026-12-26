@@ -19,7 +19,7 @@ use glam::{DVec3, IVec3};
 use rustc_hash::FxHashSet;
 
 use crate::chunk::CHUNK_SIZE;
-use crate::positions::{ChunkPos, FACES, VoxelPos};
+use crate::positions::{ChunkPos, Face, VoxelPos};
 
 /// A chunk at some LOD level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -51,12 +51,8 @@ impl Node {
 
     /// The eight chunks one level finer that cover this one.
     pub fn children(self) -> [Node; 8] {
-        std::array::from_fn(|i| Node {
-            level: self.level - 1,
-            pos: self
-                .pos
-                .child(IVec3::from([i & 1, i >> 1 & 1, i >> 2].map(|c| c as i32))),
-        })
+        let level = self.level - 1;
+        self.pos.children().map(|pos| Node { level, pos })
     }
 
     /// The distance from a point to the nearest part of the chunk, in full-detail voxels.
@@ -175,7 +171,8 @@ impl LodTree {
     /// again.
     pub fn add_content(&mut self, pos: ChunkPos) -> bool {
         let mut added = false;
-        for d in FACES.into_iter().chain([IVec3::ZERO]) {
+        let around = Face::ALL.map(Face::direction);
+        for d in around.into_iter().chain([IVec3::ZERO]) {
             let mut node = Node {
                 level: 0,
                 pos: pos + d,
@@ -395,9 +392,9 @@ impl LodTree {
 
     /// Whether a chunk drawn next to `node` is coarser than it.
     fn touches_coarser(&self, node: Node) -> bool {
-        FACES.iter().any(|&d| {
+        Face::ALL.into_iter().any(|face| {
             let mut next = Node {
-                pos: node.pos + d,
+                pos: node.pos + face.direction(),
                 ..node
             };
             while next.level < self.top_level {
@@ -412,13 +409,13 @@ impl LodTree {
 
     /// Whether a chunk drawn next to `node` is two or more levels finer.
     fn touches_much_finer(&self, node: Node) -> bool {
-        FACES.iter().any(|&d| {
+        Face::ALL.into_iter().any(|face| {
             let next = Node {
-                pos: node.pos + d,
+                pos: node.pos + face.direction(),
                 ..node
             };
             // Only the children on the side facing `node`.
-            let facing = |c: &Node| (c.pos - d).parent() == node.pos;
+            let facing = |c: &Node| (c.pos - face.direction()).parent() == node.pos;
             next.children()
                 .iter()
                 .any(|c| facing(c) && self.split.contains(c))
@@ -463,9 +460,9 @@ mod tests {
             for a in ancestors(tree, node) {
                 assert!(tree.split.contains(&a) && !tree.shown.contains(&a));
             }
-            for d in FACES {
+            for face in Face::ALL {
                 let next = Node {
-                    pos: node.pos + d,
+                    pos: node.pos + face.direction(),
                     ..node
                 };
                 if let Some(a) = ancestors(tree, next).find(|a| tree.shown.contains(a)) {

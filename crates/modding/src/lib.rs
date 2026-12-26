@@ -157,7 +157,7 @@ fn registering<'a>(app: &'a mut App, id: &str) -> Mut<'a, Registering> {
 
 #[cfg(test)]
 mod tests {
-    use nice_voxels_world::{Chunk, ChunkPos, ChunkSource, Voxel};
+    use nice_voxels_world::{Chunk, ChunkPos, ChunkSource, Voxel, VoxelPos};
 
     use super::*;
 
@@ -175,6 +175,10 @@ mod tests {
     impl ChunkSource for Solid {
         fn chunk(&self, _: u32, _: ChunkPos) -> Chunk {
             Chunk::Uniform(self.0)
+        }
+
+        fn voxel(&self, _: u32, _: VoxelPos) -> Voxel {
+            self.0
         }
 
         fn surface_range(&self) -> std::ops::Range<i32> {

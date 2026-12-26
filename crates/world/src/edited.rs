@@ -12,11 +12,12 @@ use rustc_hash::FxHashMap;
 use crate::chunk::{AIR, CHUNK_SIZE, Chunk, Voxel, index, position};
 use crate::diff::{ChunkDiff, DiffError};
 use crate::edit::{EditCommand, chunk_in_limits};
+use crate::face_mask::FaceMask;
 use crate::lod::coarse_voxel;
 use crate::lod_tree::Node;
 use crate::material::MaterialRegistry;
-use crate::positions::{ChunkPos, FACES, LocalPos, VoxelPos, split};
-use crate::source::{ChunkSource, FaceMask, chunk_face_mask};
+use crate::positions::{ChunkPos, Face, LocalPos, VoxelPos, split};
+use crate::source::ChunkSource;
 
 /// The coarsest LOD level edits are carried up to. The game's 16.4 km view needs level 7.
 pub const MAX_LEVEL: u32 = 12;
@@ -38,7 +39,7 @@ pub struct EditedWorld {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChangedChunk {
     pub node: Node,
-    /// Bit `f` is set if voxels changed in the outer layer facing [`FACES`]`[f]`.
+    /// Bit `face as u8` is set if voxels changed in the outer layer on that [`Face`]'s side.
     pub faces: u8,
 }
 
@@ -311,9 +312,10 @@ impl EditedWorld {
         }
         for &(node, lo, hi) in &touched {
             let mut faces = 0;
-            for axis in 0..3 {
-                faces |= u8::from(lo[axis] == 0) << (2 * axis);
-                faces |= u8::from(hi[axis] == CHUNK_SIZE) << (2 * axis + 1);
+            for face in Face::ALL {
+                let axis = face.axis() as usize;
+                let touched = (lo[axis]..hi[axis]).contains(&face.layer());
+                faces |= u8::from(touched) << face as u8;
             }
             result.changed.push(ChangedChunk { node, faces });
         }
@@ -376,9 +378,9 @@ impl ChunkSource for EditedWorld {
         }
     }
 
-    fn face_mask(&self, level: u32, pos: ChunkPos, face: usize) -> FaceMask {
+    fn face_mask(&self, level: u32, pos: ChunkPos, face: Face) -> FaceMask {
         match self.edited(Node { level, pos }) {
-            Some(chunk) => chunk_face_mask(&chunk, face),
+            Some(chunk) => chunk.face_mask(face),
             None => self.base.face_mask(level, pos, face),
         }
     }
@@ -434,12 +436,12 @@ pub fn affected_meshes(changed: &[ChangedChunk]) -> Vec<Node> {
     for c in changed {
         let node = c.node;
         push(node);
-        for (face, &d) in FACES.iter().enumerate() {
-            if c.faces >> face & 1 == 0 {
+        for face in Face::ALL {
+            if c.faces >> face as u8 & 1 == 0 {
                 continue;
             }
             let next = Node {
-                pos: node.pos + d,
+                pos: node.pos + face.direction(),
                 ..node
             };
             push(next);
@@ -448,7 +450,7 @@ pub fn affected_meshes(changed: &[ChangedChunk]) -> Vec<Node> {
             }
             if node.level > 0 {
                 for child in next.children() {
-                    if (child.pos - d).parent() == node.pos {
+                    if (child.pos - face.direction()).parent() == node.pos {
                         push(child);
                     }
                 }
@@ -646,7 +648,7 @@ pub(crate) mod tests {
         let world = EditedWorld::new(Flat(0));
         let result = world.apply(&place(EditShape::Voxel(IVec3::new(61, 5, 30)), WOOD));
         assert_eq!(level0(&result), [ChunkPos::ZERO]);
-        assert_eq!(result.changed[0].faces, 1 << 1);
+        assert_eq!(result.changed[0].faces, 1 << Face::PosX as u8);
         let affected = affected_meshes(&result.changed);
         assert!(affected.contains(&Node {
             level: 0,

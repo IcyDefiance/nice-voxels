@@ -6,7 +6,7 @@ tags: [modding, materials, terrain]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/modding
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-25T21:28:13Z"
+  at: "2026-12-25T22:30:17Z"
 ---
 
 # Overview
@@ -34,7 +34,9 @@ bevy = { version = "0.20.1", default-features = false, features = ["std"] }
 ```rust
 use bevy::prelude::*;
 use nice_voxels_modding::{Generator, Material, RegisterExt};
-use nice_voxels_world::{AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkPos, ChunkSource, Voxel, index};
+use nice_voxels_world::{
+    AIR, CHUNK_VOLUME, Chunk, ChunkPos, ChunkSource, Voxel, VoxelPos, position,
+};
 
 pub fn plugin(app: &mut App) {
     app.register_material(Material::new("plains:clay", "Clay", [170, 110, 80]))
@@ -56,22 +58,20 @@ struct Plains {
 
 impl ChunkSource for Plains {
     fn chunk(&self, level: u32, pos: ChunkPos) -> Chunk {
-        let mut voxels = vec![AIR; CHUNK_VOLUME];
-        for y in 0..CHUNK_SIZE {
-            // A voxel of this level is 2^level voxels wide.
-            let height = (pos.y * CHUNK_SIZE as i32 + y as i32) << level;
-            let voxel = match height {
-                ..-4 => self.stone,
-                -4..0 => self.clay,
-                0.. => AIR,
-            };
-            for x in 0..CHUNK_SIZE {
-                for z in 0..CHUNK_SIZE {
-                    voxels[index(x, y, z)] = voxel;
-                }
-            }
-        }
+        let at = |i| pos.origin() + position(i).as_ivec3();
+        let voxels: Vec<Voxel> = (0..CHUNK_VOLUME)
+            .map(|i| self.voxel(level, at(i)))
+            .collect();
         Chunk::from_dense(&voxels)
+    }
+
+    fn voxel(&self, level: u32, p: VoxelPos) -> Voxel {
+        // A voxel of this level is 2^level voxels wide.
+        match p.y << level {
+            ..-4 => self.stone,
+            -4..0 => self.clay,
+            0.. => AIR,
+        }
     }
 
     fn surface_range(&self) -> std::ops::Range<i32> {
@@ -110,6 +110,8 @@ Players' worlds refer to a mod's things by id, and hold only what differs from t
 * **Removing a material** turns it into a magenta one called "Missing" in worlds that have it, for good. Players can remove that. The original world is kept with its backups.
 * **A generator must give the same voxels forever** for the same seed, relief and position, on every computer. To change it, register the new one under a new id and keep the old one. A world whose generator is gone or has changed can't be opened.
   * Use only basic arithmetic and `sqrt` on floats. Functions such as `sin` and `powf` may differ between computers.
+  * `voxel` and `chunk` must agree, or players bump into things they can't see. The easiest way is to build the chunk from `voxel`, as above. If your `chunk` has a faster way, test that both give the same, like `single_voxels_match_chunks` in `crates/base`.
+  * `voxel` must be fast, as walking, aiming and meshing read many voxels, many times a second. Don't build a chunk in it.
   * Keep a test like the one above. To get the number, run it with a wrong one. If it fails later, the terrain has changed.
   * It may use the materials of other mods, as long as they are in the game too.
 

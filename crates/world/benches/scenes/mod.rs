@@ -9,8 +9,7 @@ use fastnoise_lite::{FastNoiseLite, FractalType, NoiseType};
 use glam::IVec3;
 
 use nice_voxels_world::{
-    AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkMesher, ChunkPos, FACES, FaceMask, Voxel,
-    chunk_face_mask, index,
+    AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkMesher, ChunkPos, Face, FaceMask, Voxel, index,
 };
 
 /// Materials used by the scenes.
@@ -90,14 +89,14 @@ impl Scene {
 
     /// Generates the chunk at the origin of LOD level `level`, and what surrounds it.
     pub fn centre(self, level: u32) -> Centre {
-        let border = |face: usize| {
-            let neighbour = self.chunk(level, ChunkPos(FACES[face]));
-            chunk_face_mask(&neighbour, face ^ 1)
+        let border = |face: Face| {
+            let neighbour = self.chunk(level, ChunkPos(face.direction()));
+            neighbour.face_mask(face.opposite())
         };
 
         Centre {
             chunk: self.chunk(level, ChunkPos::ZERO),
-            borders: std::array::from_fn(border),
+            borders: Face::ALL.map(border),
         }
     }
 }
@@ -276,7 +275,7 @@ fn noise(p: IVec3) -> Voxel {
 /// A chunk with real neighbours.
 pub struct Centre {
     pub chunk: Chunk,
-    /// The solid voxels around it, one mask for each of [`FACES`].
+    /// The solid voxels around it, one mask for each of [`Face::ALL`].
     borders: [FaceMask; 6],
 }
 

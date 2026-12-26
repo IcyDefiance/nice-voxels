@@ -19,6 +19,7 @@ mod chunk;
 mod diff;
 mod edit;
 mod edited;
+mod face_mask;
 mod generator;
 mod lod;
 mod lod_tree;
@@ -37,6 +38,7 @@ pub use edit::{EditCommand, EditError, EditOp, EditShape, REACH, WORLD_LIMIT};
 pub use edited::{
     ChangedChunk, EditResult, EditedWorld, Overwritten, affected_meshes, all_threads,
 };
+pub use face_mask::FaceMask;
 pub use generator::{Generator, Registry};
 pub use lod::downsample;
 pub use lod_tree::{Change, LodSettings, LodTree, Node};
@@ -44,7 +46,7 @@ pub use material::{
     MAX_ID_BYTES, MAX_MATERIALS, MISSING, Material, MaterialRegistry, RegisterError, is_valid_id,
 };
 pub use mesh::{ChunkMesher, Quad};
-pub use positions::{ChunkPos, FACES, LocalPos, VoxelPos, split};
+pub use positions::{Axis, ChunkPos, Face, LocalPos, VoxelPos, split};
 pub use raycast::{Hit, raycast};
 pub use replay::{ChunkDiffs, replay};
-pub use source::{ChunkSource, FaceMask, border_masks, chunk_face_mask};
+pub use source::{ChunkSource, border_masks};
