@@ -8,15 +8,16 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 
 ## World crate: storage
 
-- [x] crates/world/src/lib.rs @ feb08c090281
+- [x] crates/world/src/lib.rs @ a0cf46f7c058
 - [x] crates/world/src/material.rs @ f88712fcb36a
 - [x] crates/world/src/packed.rs @ 495ed4400c2b
-- [x] crates/world/src/chunk.rs @ 8944c7fb5ada
-- [x] crates/world/src/positions.rs @ 4b51d96a7814
+- [x] crates/world/src/chunk.rs @ 702a28c490e8
+- [x] crates/world/src/positions.rs @ a412cee22985
 
 ## World crate: generators and meshing
 
-- [ ] crates/world/src/source.rs
+- [x] crates/world/src/face_mask.rs @ 1c05b8ec479f
+- [x] crates/world/src/source.rs @ c29ac57da29a
 - [ ] crates/world/src/generator.rs
 - [ ] crates/world/src/bumps.rs
 - [ ] crates/world/src/mesh.rs
@@ -139,3 +140,4 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 ## Ideas for later
 
 - `crates/multiplayer/src/save/old.rs`: drop the conversion of version 1 saves, its stored world and its tests, as worlds needn't keep opening before 1.0. Decide it when reviewing the saving files.
+- `crates/world/src/face_mask.rs`: once `u64::deposit_bits` and `extract_bits` are stable in Rust, they can replace `spread_bits` and `compact_bits`.

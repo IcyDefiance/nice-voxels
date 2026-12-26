@@ -7,14 +7,15 @@
 //! A chunk is a 62³ cube of voxels. 62 is the most that fits the `u64` column masks the mesher
 //! uses: 62 voxels plus one neighbour voxel at each end makes 64 bits.
 
+use std::array;
 use std::iter::repeat_n;
 
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 
+use crate::face_mask::FaceMask;
 use crate::packed::PackedIndices;
-use crate::positions::LocalPos;
-use crate::source::FULL_ROW;
+use crate::positions::{Axis, Face, LocalPos};
 
 /// What a voxel is made of: air, or the number of a material in the
 /// [`MaterialRegistry`](crate::MaterialRegistry).
@@ -49,6 +50,9 @@ pub const CHUNK_SIZE: usize = 62;
 pub const CHUNK_AREA: usize = CHUNK_SIZE * CHUNK_SIZE;
 /// Voxels in a chunk.
 pub const CHUNK_VOLUME: usize = CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE;
+
+/// The bits of a row of voxels that are all solid.
+pub const FULL_ROW: u64 = (1 << CHUNK_SIZE) - 1;
 
 /// The index of local voxel `(x, y, z)` within a chunk.
 ///
@@ -252,6 +256,31 @@ impl Chunk {
                 paletted.indices.unpack_row(row, &paletted.palette, out);
                 solid_mask(out)
             }
+        }
+    }
+
+    /// The solid voxels in the outer layer on the `face` side of the chunk.
+    pub fn face_mask(&self, face: Face) -> FaceMask {
+        if let Chunk::Uniform(voxel) = self {
+            return if *voxel == AIR {
+                FaceMask::EMPTY
+            } else {
+                FaceMask::FULL
+            };
+        }
+
+        let layer = face.layer();
+        let mut voxels = [AIR; CHUNK_SIZE];
+
+        // Rows of ±x and ±y faces run along `z`, the order voxels are stored in, so they unpack whole.
+        match face.axis() {
+            Axis::X => {
+                FaceMask::from_rows(array::from_fn(|y| self.unpack_row(layer, y, &mut voxels)))
+            }
+            Axis::Y => {
+                FaceMask::from_rows(array::from_fn(|x| self.unpack_row(x, layer, &mut voxels)))
+            }
+            Axis::Z => FaceMask::from_fn(face, |p| self.get(p) != AIR),
         }
     }
 

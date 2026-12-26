@@ -2,7 +2,7 @@
 
 use std::ops::{Add, Deref, Sub};
 
-use glam::{IVec3, USizeVec3};
+use glam::{BVec3, IVec3, USizeVec3};
 use serde::{Deserialize, Serialize};
 
 use crate::chunk::CHUNK_SIZE;
@@ -33,10 +33,17 @@ impl ChunkPos {
         Self(self.0.div_euclid(IVec3::splat(2)))
     }
 
-    /// One of the eight chunks one level finer that cover this one. Along each axis, `half` is 0
-    /// for the lower half and 1 for the upper one.
-    pub fn child(self, half: IVec3) -> Self {
-        Self(self.0 * 2 + half)
+    /// Which half of its parent the chunk is in, along each axis: true for the upper one.
+    pub fn half(self) -> BVec3 {
+        (self.0 & 1).cmpeq(IVec3::ONE)
+    }
+
+    /// The eight chunks one level finer that cover this one.
+    pub fn children(self) -> [Self; 8] {
+        std::array::from_fn(|i| {
+            let half = [i & 1, i >> 1 & 1, i >> 2].map(|c| c as i32);
+            Self(self.0 * 2 + IVec3::from(half))
+        })
     }
 }
 
@@ -70,16 +77,76 @@ impl Deref for ChunkPos {
 /// Voxels along one edge of a 1 m block.
 pub const BLOCK: i32 = 4;
 
-/// The six directions a face can point in. For an index `face`, `face / 2` is the axis, and
-/// `face ^ 1` is the opposite direction.
-pub const FACES: [IVec3; 6] = [
-    IVec3::NEG_X,
-    IVec3::X,
-    IVec3::NEG_Y,
-    IVec3::Y,
-    IVec3::NEG_Z,
-    IVec3::Z,
-];
+/// One of the three axes, as an index into a position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Axis {
+    X,
+    Y,
+    Z,
+}
+
+/// A side of a voxel or chunk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Face {
+    NegX,
+    PosX,
+    NegY,
+    PosY,
+    NegZ,
+    PosZ,
+}
+
+impl Face {
+    pub const ALL: [Self; 6] = [
+        Self::NegX,
+        Self::PosX,
+        Self::NegY,
+        Self::PosY,
+        Self::NegZ,
+        Self::PosZ,
+    ];
+
+    /// The axis it points along.
+    pub const fn axis(self) -> Axis {
+        match self {
+            Self::NegX | Self::PosX => Axis::X,
+            Self::NegY | Self::PosY => Axis::Y,
+            Self::NegZ | Self::PosZ => Axis::Z,
+        }
+    }
+
+    /// The side facing the other way.
+    pub const fn opposite(self) -> Self {
+        match self {
+            Self::NegX => Self::PosX,
+            Self::PosX => Self::NegX,
+            Self::NegY => Self::PosY,
+            Self::PosY => Self::NegY,
+            Self::NegZ => Self::PosZ,
+            Self::PosZ => Self::NegZ,
+        }
+    }
+
+    /// One step in the direction it points in.
+    pub const fn direction(self) -> IVec3 {
+        match self {
+            Self::NegX => IVec3::NEG_X,
+            Self::PosX => IVec3::X,
+            Self::NegY => IVec3::NEG_Y,
+            Self::PosY => IVec3::Y,
+            Self::NegZ => IVec3::NEG_Z,
+            Self::PosZ => IVec3::Z,
+        }
+    }
+
+    /// The outer layer of a chunk on this side, as a coordinate along its axis.
+    pub const fn layer(self) -> usize {
+        match self {
+            Self::NegX | Self::NegY | Self::NegZ => 0,
+            Self::PosX | Self::PosY | Self::PosZ => CHUNK_SIZE - 1,
+        }
+    }
+}
 
 /// The chunk holding a voxel, and the voxel's position in that chunk.
 ///
@@ -114,5 +181,15 @@ mod tests {
             split(IVec3::new(-1, -62, 62)),
             (ChunkPos::new(-1, -1, 1), LocalPos::new(61, 0, 0))
         );
+    }
+
+    #[test]
+    fn faces_agree_with_their_directions() {
+        for face in Face::ALL {
+            let (axis, direction) = (face.axis() as usize, face.direction());
+            assert_eq!(direction.abs(), IVec3::AXES[axis]);
+            assert_eq!(face.layer() > 0, direction[axis] > 0);
+            assert_eq!(face.opposite().direction(), -direction);
+        }
     }
 }
