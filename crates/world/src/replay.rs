@@ -7,14 +7,13 @@
 //! [`EditedWorld::apply`]: crate::EditedWorld::apply
 
 use glam::IVec3;
+use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 use crate::chunk::CHUNK_SIZE;
 use crate::diff::{ChunkDiff, DiffError};
 use crate::edit::EditCommand;
-use crate::edited::{for_each_chunk, for_each_voxel, in_parallel};
-use crate::material::MaterialRegistry;
-use crate::positions::ChunkPos;
+use crate::positions::{ChunkPos, chunks_in, voxels_in};
 use crate::source::ChunkSource;
 
 /// What edits changed in each full-detail chunk. With the generated terrain, it's the whole world.
@@ -22,42 +21,42 @@ pub type ChunkDiffs = FxHashMap<ChunkPos, ChunkDiff>;
 
 /// Applies `commands`, in order, to the world that `diffs` make of `base`. Gives the same world as
 /// [`EditedWorld::apply`](crate::EditedWorld::apply), and leaves `diffs` alone if it fails.
+/// Runs on the threads of the current rayon pool.
 ///
-/// The commands must have passed [`EditCommand::validate`].
+/// The commands must have passed [`EditCommand::validate`], and the diffs
+/// [`ChunkDiff::validate`].
 pub fn replay(
     base: &dyn ChunkSource,
     diffs: &mut ChunkDiffs,
     commands: &[EditCommand],
-    materials: &MaterialRegistry,
-    threads: usize,
 ) -> Result<(), DiffError> {
     let mut by_chunk: FxHashMap<ChunkPos, Vec<&EditCommand>> = FxHashMap::default();
     for command in commands {
         let (min, max) = command.shape.bounds();
-        for_each_chunk(min, max, |pos| {
+        for pos in chunks_in(min, max) {
             by_chunk.entry(pos).or_default().push(command);
-        });
-    }
-    let by_chunk: Vec<_> = by_chunk.into_iter().collect();
-    let results = in_parallel(&by_chunk, threads, |(pos, commands)| {
-        let generated = base.chunk(0, *pos);
-        let mut chunk = match diffs.get(pos) {
-            Some(diff) => diff.apply_to(&generated, materials)?.0,
-            None => generated.clone(),
-        };
-        let origin = pos.origin();
-        for command in commands {
-            let (min, max) = command.shape.bounds();
-            let min = (min - origin).max(IVec3::ZERO);
-            let max = (max - origin).min(IVec3::splat(CHUNK_SIZE as i32));
-            for_each_voxel(min, max, |p| {
-                let l = p.as_usizevec3();
-                chunk.set(l, command.op.apply(chunk.get(l)));
-            });
         }
-        Ok((*pos, ChunkDiff::between(&generated, &chunk)))
-    });
-    let results: Vec<_> = results.into_iter().collect::<Result<_, _>>()?;
+    }
+    let results: Vec<_> = by_chunk
+        .par_iter()
+        .map(|(pos, commands)| {
+            let generated = base.chunk(0, *pos);
+            let mut chunk = match diffs.get(pos) {
+                Some(diff) => diff.apply_to(&generated)?,
+                None => generated.clone(),
+            };
+            let origin = pos.origin();
+            for command in commands {
+                let (min, max) = command.shape.bounds();
+                let min = (min - origin).max(IVec3::ZERO);
+                let max = (max - origin).min(IVec3::splat(CHUNK_SIZE as i32));
+                for local in voxels_in(min, max).map(|local| local.as_usizevec3()) {
+                    chunk.set(local, command.op.apply(chunk.get(local)));
+                }
+            }
+            Ok((*pos, ChunkDiff::between(&generated, &chunk)))
+        })
+        .collect::<Result<_, _>>()?;
     for (pos, diff) in results {
         if diff.is_empty() {
             diffs.remove(&pos);
@@ -74,12 +73,12 @@ mod tests {
     use crate::EditedWorld;
     use crate::edit::EditShape;
     use crate::edited::tests::{Flat, place, random_commands, remove};
-    use crate::material::testing::{STONE, WOOD, materials};
+    use crate::material::testing::{STONE, WOOD};
 
     fn diffs_of(world: &EditedWorld) -> ChunkDiffs {
         let chunks = world.edited_full_detail().into_iter();
         chunks
-            .map(|(node, chunk)| (node.pos, world.diff(node.pos, &chunk)))
+            .map(|(pos, chunk)| (pos, world.diff(pos, &chunk)))
             .filter(|(_, diff)| !diff.is_empty())
             .collect()
     }
@@ -94,7 +93,7 @@ mod tests {
             part.iter().for_each(|c| {
                 world.apply(c);
             });
-            replay(&Flat(0), &mut diffs, part, &materials(), 4).unwrap();
+            replay(&Flat(0), &mut diffs, part).unwrap();
             assert_eq!(diffs, diffs_of(&world));
         }
         assert!(diffs.len() > 1);
@@ -106,12 +105,12 @@ mod tests {
         let cell = EditShape::Block(IVec3::splat(15));
         let base = Flat(62);
         let mut diffs = ChunkDiffs::default();
-        replay(&base, &mut diffs, &[place(cell, WOOD)], &materials(), 1).unwrap();
+        replay(&base, &mut diffs, &[place(cell, WOOD)]).unwrap();
         assert_eq!(diffs.len(), 4);
-        replay(&base, &mut diffs, &[remove(cell)], &materials(), 1).unwrap();
+        replay(&base, &mut diffs, &[remove(cell)]).unwrap();
         // The ground is dug out now.
         assert_eq!(diffs.len(), 4);
-        let before = EditedWorld::from_diffs(Flat(62), diffs.clone(), &materials()).unwrap();
+        let before = EditedWorld::from_diffs(Flat(62), diffs.clone()).unwrap();
         assert!(before.voxel(0, IVec3::new(60, 61, 60)) != STONE);
         // Fill the ground, then clear what ended up above it.
         let fill = (60..62)
@@ -129,7 +128,7 @@ mod tests {
                 })
             })
             .collect();
-        replay(&base, &mut diffs, &commands, &materials(), 1).unwrap();
+        replay(&base, &mut diffs, &commands).unwrap();
         assert!(diffs.is_empty());
     }
 }

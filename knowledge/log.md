@@ -1,5 +1,9 @@
 # Directory Update Log
 
+## 2026-12-26
+
+* **Voxels**: Loading a world and merging saves [run on rayon](/tech/voxel-storage.md) instead of threads of our own. Loading 100,000 edits within 100 m takes about 33 instead of 160 ms, as each chunk now works out the coarse voxels above it by itself. Rebuilding a joined world also needs far less memory when whole chunks were changed: 0.2 instead of 2.6 GB for 300 of them.
+
 ## 2026-12-25
 
 * **Voxels**: `Voxel` is a type of its own instead of another name for `u16`, so material numbers can't be mixed up with others; see [materials](/decisions/mods.md#materials). Saves, messages and speed stay the same.

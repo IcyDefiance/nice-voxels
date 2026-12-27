@@ -1,7 +1,5 @@
 //! What clients and servers send each other, and the limits on it.
 
-use std::fmt;
-
 use bevy::{math::DVec3, prelude::*};
 use bevy_replicon::prelude::*;
 use bevy_replicon::shared::protocol::ProtocolHash;
@@ -11,6 +9,7 @@ use nice_voxels_world::{
     player::{Body, PlayerInput, PlayerState, eye_height},
 };
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 /// Change this when messages or their meaning change, so that old clients are refused.
 pub const PROTOCOL_VERSION: u32 = 7;
@@ -80,23 +79,16 @@ impl Hello {
 }
 
 /// Why the server is about to disconnect a client. New reasons go at the end.
-#[derive(Message, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Error)]
 pub enum Goodbye {
+    #[error("This client is not the same version as the server.")]
     DifferentVersion,
+    #[error("This client wasn't made for this server.")]
     DifferentGame,
+    #[error("The server is full.")]
     Full,
+    #[error("The server was closed.")]
     Closing,
-}
-
-impl fmt::Display for Goodbye {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Goodbye::DifferentVersion => "This client is not the same version as the server.",
-            Goodbye::DifferentGame => "This client wasn't made for this server.",
-            Goodbye::Full => "The server is full.",
-            Goodbye::Closing => "The server was closed.",
-        })
-    }
 }
 
 /// Identifies a player for as long as the server runs.

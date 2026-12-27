@@ -14,7 +14,7 @@ use bevy::prelude::*;
 use common::*;
 use nice_voxels_multiplayer::{
     client::WorldChanged,
-    server::{self, ServerConfig, ServerWorld},
+    server::{self, ServerConfig},
 };
 use nice_voxels_world::{ChunkSource, EditCommand, EditOp, EditShape, EditedWorld, VOXEL_SIZE_F32};
 
@@ -38,20 +38,11 @@ fn joins() {
         let chunks = world.edited_full_detail();
         let diffs: Vec<_> = chunks
             .iter()
-            .map(|(node, chunk)| (node.pos, world.diff(node.pos, chunk)))
+            .map(|(pos, chunk)| (*pos, world.diff(*pos, chunk)))
             .collect();
         let size = postcard::to_stdvec(&diffs).unwrap().len();
         let started = Instant::now();
-        let rebuilt = EditedWorld::from_diffs(
-            terrain(),
-            diffs,
-            server
-                .world()
-                .resource::<ServerWorld>()
-                .registry
-                .materials(),
-        )
-        .unwrap();
+        let rebuilt = EditedWorld::from_diffs(terrain(), diffs).unwrap();
         let rebuild = started.elapsed();
         assert!(same_worlds(&world, &rebuilt));
 

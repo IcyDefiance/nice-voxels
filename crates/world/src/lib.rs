@@ -34,10 +34,8 @@ mod source;
 
 pub use chunk::{AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, Paletted, Voxel, index, position};
 pub use diff::{ChunkDiff, DiffError};
-pub use edit::{EditCommand, EditError, EditOp, EditShape, REACH, WORLD_LIMIT};
-pub use edited::{
-    ChangedChunk, EditResult, EditedWorld, Overwritten, affected_meshes, all_threads,
-};
+pub use edit::{EditCommand, EditError, EditOp, EditShape, REACH};
+pub use edited::{ChangedChunk, EditResult, EditedWorld, Overwritten, affected_meshes};
 pub use face_mask::FaceMask;
 pub use generator::{Generator, Registry};
 pub use lod_tree::{Change, LodSettings, LodTree, Node};
@@ -45,7 +43,9 @@ pub use material::{
     MAX_ID_BYTES, MAX_MATERIALS, MISSING, Material, MaterialRegistry, RegisterError, is_valid_id,
 };
 pub use mesh::{ChunkMesher, Quad};
-pub use positions::{Axis, ChunkPos, Face, LocalPos, VOXEL_SIZE, VOXEL_SIZE_F32, VoxelPos, split};
+pub use positions::{
+    Axis, ChunkPos, Face, LocalPos, VOXEL_SIZE, VOXEL_SIZE_F32, VoxelPos, WORLD_LIMIT, split,
+};
 pub use raycast::{Hit, raycast};
 pub use replay::{ChunkDiffs, replay};
 pub use source::{ChunkSource, border_masks};

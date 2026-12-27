@@ -59,7 +59,7 @@ mod command {
                 // The 1 m cell around the corner of chunks (0..2)³ in the layer at the ground.
                 let ground = terrain.height(size, size);
                 let k = ground.div_euclid(2 * size) * 2 + 1;
-                EditShape::Block(EditShape::block_of(IVec3::new(size, k * size, size)))
+                EditShape::block_at(IVec3::new(size, k * size, size))
             }
         };
         (EditedWorld::new(terrain), shape)

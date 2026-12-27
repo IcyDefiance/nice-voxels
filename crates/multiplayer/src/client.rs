@@ -5,7 +5,6 @@
 //! the world, and [`WorldChanged`] says what changed. [`SessionEnded`] says when it's over.
 
 use std::{
-    fmt,
     net::{IpAddr, SocketAddr, ToSocketAddrs},
     sync::Arc,
     time::Duration,
@@ -22,6 +21,7 @@ use nice_voxels_world::{
     ChunkDiff, ChunkPos, DiffError, EditCommand, EditResult, EditedWorld, Registry,
     player::{PlayerInput, feel::TICK_RATE},
 };
+use thiserror::Error;
 
 use crate::{
     link::{self, ClientLink, LocalEnd},
@@ -299,25 +299,19 @@ fn receive_world(
 }
 
 /// Why a message from the server ends the session.
+#[derive(Debug, Error)]
 enum Problem {
     /// The server has other mods, though it said nothing.
+    #[error("{}", Goodbye::DifferentVersion)]
     DifferentVersion,
     /// The server did something wrong.
+    #[error("Disconnected: {0}.")]
     Server(&'static str),
 }
 
 impl From<&'static str> for Problem {
     fn from(what: &'static str) -> Self {
         Problem::Server(what)
-    }
-}
-
-impl fmt::Display for Problem {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Problem::DifferentVersion => Goodbye::DifferentVersion.fmt(f),
-            Problem::Server(what) => write!(f, "Disconnected: {what}."),
-        }
     }
 }
 
@@ -388,6 +382,14 @@ impl Session {
                 });
             }
             (Stage::Joining(join), WorldMessage::Chunks(chunks)) => {
+                let materials = self.registry.materials();
+                if chunks
+                    .iter()
+                    .any(|(_, diff)| diff.validate(materials).is_err())
+                {
+                    return Err("the server sent an impossible chunk".into());
+                }
+
                 join.chunks.extend(chunks);
                 if join.chunks.len() > join.expected || join.task.is_some() {
                     return Err("the server sent too many chunks".into());
@@ -453,7 +455,7 @@ fn finish_join(mut commands: Commands, mut session: ResMut<Session>) {
             let registry = session.registry.clone();
             join.task = Some(AsyncComputeTaskPool::get().spawn(async move {
                 let terrain = generator.build(seed, relief, registry.materials());
-                EditedWorld::from_diffs(terrain, chunks, registry.materials())
+                EditedWorld::from_diffs(terrain, chunks)
             }));
         }
         return;

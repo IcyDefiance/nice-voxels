@@ -148,8 +148,8 @@ fn start(
     };
     let mut tree = LodTree::new(settings, source.surface_range());
     // Edits made before joining may reach above or below the terrain.
-    for (node, _) in world.0.edited_full_detail() {
-        tree.add_content(node.pos);
+    for (pos, _) in world.0.edited_full_detail() {
+        tree.add_content(pos);
     }
     commands.insert_resource(ChunkStreamer {
         tree,

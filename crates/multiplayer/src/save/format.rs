@@ -420,14 +420,7 @@ pub(super) mod tests {
     pub fn save() -> Save {
         let mut chunks = ChunkDiffs::default();
         let edits: Vec<_> = (0..40).map(edit).collect();
-        replay(
-            &terrain(3, 30.0),
-            &mut chunks,
-            &edits,
-            registry().materials(),
-            1,
-        )
-        .unwrap();
+        replay(&terrain(3, 30.0), &mut chunks, &edits).unwrap();
         assert!(chunks.len() > 2);
         Save {
             header: Header {

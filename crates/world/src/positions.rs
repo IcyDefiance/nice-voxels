@@ -2,6 +2,7 @@
 
 use std::ops::{Add, Deref, Sub};
 
+use enumset::EnumSetType;
 use glam::{BVec3, IVec3, USizeVec3};
 use serde::{Deserialize, Serialize};
 
@@ -12,6 +13,9 @@ use crate::chunk::CHUNK_SIZE;
 pub const VOXEL_SIZE: f64 = 0.25;
 /// [`VOXEL_SIZE`] for calculations that don't need as much precision, such as drawing.
 pub const VOXEL_SIZE_F32: f32 = VOXEL_SIZE as f32;
+/// How far from the origin edits may be along each axis, in voxels: about 1,000 km. It keeps
+/// position arithmetic far from overflowing.
+pub const WORLD_LIMIT: i32 = 1 << 22;
 
 /// A voxel's position, in voxels of its level of detail. At level 0, they're
 /// [`VOXEL_SIZE`] wide.
@@ -33,6 +37,12 @@ impl ChunkPos {
     /// The chunk's lowest voxel.
     pub fn origin(self) -> VoxelPos {
         self.0 * CHUNK_SIZE as i32
+    }
+
+    /// Whether every voxel of the full-detail chunk here is within [`WORLD_LIMIT`], or nearly.
+    pub(crate) fn is_in_world(self) -> bool {
+        let limit = IVec3::splat(WORLD_LIMIT / CHUNK_SIZE as i32 + 1);
+        self.0.cmpge(-limit).all() && self.0.cmple(limit).all()
     }
 
     /// The chunk one level coarser that contains this one.
@@ -93,7 +103,7 @@ pub enum Axis {
 }
 
 /// A side of a voxel or chunk.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug, EnumSetType)]
 pub enum Face {
     NegX,
     PosX,
@@ -165,6 +175,20 @@ pub fn split(voxel: VoxelPos) -> (ChunkPos, LocalPos) {
     let local = voxel.rem_euclid(size).as_usizevec3();
 
     (chunk, local)
+}
+
+/// The voxels from `min` (inclusive) to `max` (exclusive), along `z` first.
+pub(crate) fn voxels_in(min: VoxelPos, max: VoxelPos) -> impl Iterator<Item = VoxelPos> {
+    (min.y..max.y).flat_map(move |y| {
+        (min.x..max.x).flat_map(move |x| (min.z..max.z).map(move |z| IVec3::new(x, y, z)))
+    })
+}
+
+/// The chunks with voxels from `min` (inclusive) to `max` (exclusive).
+pub(crate) fn chunks_in(min: VoxelPos, max: VoxelPos) -> impl Iterator<Item = ChunkPos> {
+    let (first, last) = (split(min).0, split(max - 1).0);
+
+    voxels_in(*first, *last + 1).map(ChunkPos)
 }
 
 #[cfg(test)]

@@ -217,7 +217,7 @@ impl Random {
         let at = IVec3::new(x, terrain.height(x, z) + self.next(12) - 6, z);
         let shape = match self.next(2) {
             0 => EditShape::Voxel(at),
-            _ => EditShape::Block(EditShape::block_of(at)),
+            _ => EditShape::block_at(at),
         };
         let op = match self.next(5) {
             0 | 1 => EditOp::Remove,

@@ -591,12 +591,7 @@ fn accept_hellos(
             ..default()
         });
         let player = commands.spawn((Player(id), start, Replicated)).id();
-        let snapshot: Vec<_> = server
-            .world
-            .edited_full_detail()
-            .into_iter()
-            .map(|(node, chunk)| (node.pos, chunk))
-            .collect();
+        let snapshot = server.world.edited_full_detail();
         info!("Player {} joined; sending {} chunks", id.0, snapshot.len());
         messages.write(ToClients {
             targets,
