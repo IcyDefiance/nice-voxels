@@ -122,7 +122,7 @@ fn find_target(
     let solid = |p| world.0.voxel(0, p) != AIR;
     let hit = raycast(origin, *camera.forward(), REACH, solid);
     target.0 = hit.and_then(|hit| {
-        let across = (hit.normal != IVec3::ZERO).then_some(hit.voxel + hit.normal);
+        let across = hit.face.map(|face| hit.voxel + face.direction());
         let (remove, place) = match *mode {
             BuildMode::Voxel => (EditShape::Voxel(hit.voxel), across.map(EditShape::Voxel)),
             BuildMode::Block => {

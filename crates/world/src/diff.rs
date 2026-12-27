@@ -4,11 +4,13 @@
 //! It can come from an untrusted peer: [`ChunkDiff::validate`] checks the materials, and
 //! [`ChunkDiff::apply_to`] everything else.
 
+use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::chunk::{AIR, CHUNK_VOLUME, Chunk, Voxel, position};
 use crate::material::MaterialRegistry;
+use crate::positions::ChunkPos;
 
 /// A row of voxels that changed to the same material.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,6 +119,9 @@ impl ChunkDiff {
         Ok(chunk)
     }
 }
+
+/// What edits changed in each full-detail chunk. With the generated terrain, it's the whole world.
+pub type ChunkDiffs = FxHashMap<ChunkPos, ChunkDiff>;
 
 /// Why a [`ChunkDiff`] was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]

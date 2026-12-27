@@ -8,8 +8,8 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 
 ## World crate: storage
 
-- [x] crates/world/src/lib.rs @ 218af9807c79
-- [x] crates/world/src/material.rs @ b29e12c8f086
+- [x] crates/world/src/lib.rs @ 7f351cb06bdb
+- [x] crates/world/src/material.rs @ 2aa1c3098f61
 - [x] crates/world/src/packed.rs @ 495ed4400c2b
 - [x] crates/world/src/chunk.rs @ fc853a6534e4
 - [x] crates/world/src/positions.rs @ 11b0ef6c6fbe
@@ -27,19 +27,19 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 ## World crate: editing
 
 - [x] crates/world/src/edit.rs @ b77f9f9366e6
-- [x] crates/world/src/diff.rs @ b76591e2993c
+- [x] crates/world/src/diff.rs @ 2131e62b0bca
 - [x] crates/world/src/edited.rs @ 551d3875adf5
-- [ ] crates/world/src/replay.rs
-- [ ] crates/world/src/raycast.rs
+- [x] crates/world/src/replay.rs @ 85f4a2cd56ec
+- [x] crates/world/src/raycast.rs @ d18cf74e85fb
 
 ## World crate: player movement
 
-- [ ] crates/world/src/player/mod.rs
-- [ ] crates/world/src/player/feel.rs
-- [ ] crates/world/src/player/collision.rs
-- [ ] crates/world/src/player/walk.rs
-- [ ] crates/world/src/player/place.rs
-- [ ] crates/world/src/player/tests.rs
+- [x] crates/world/src/player/mod.rs @ ee9846c90a34
+- [x] crates/world/src/player/feel.rs @ 8e28bc4cf270
+- [x] crates/world/src/player/collision.rs @ 9596821e3247
+- [x] crates/world/src/player/walk.rs @ c9641877c3a4
+- [x] crates/world/src/player/place.rs @ 88da24ce8c1e
+- [x] crates/world/src/player/tests.rs @ f9eaaeb82d00
 
 ## World crate: benchmarks
 
