@@ -33,11 +33,6 @@ impl PredictedWorld {
         &self.world
     }
 
-    /// Edits the server hasn't answered yet.
-    pub fn pending(&self) -> usize {
-        self.pending.len()
-    }
-
     /// Applies the player's own edit. Returns the id to send it with, or `None` if it changes
     /// nothing and there's no need to send it.
     pub fn predict(&mut self, command: EditCommand) -> Option<(u32, EditResult)> {

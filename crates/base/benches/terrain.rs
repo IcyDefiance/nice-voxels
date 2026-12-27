@@ -7,8 +7,6 @@ use divan::Bencher;
 use nice_voxels_base::terrain::Hills;
 use nice_voxels_world::{CHUNK_SIZE, ChunkMesher, ChunkPos, ChunkSource, Voxel};
 
-const STONE: Voxel = Voxel::from_number(1);
-
 fn main() {
     divan::main();
 }
@@ -29,6 +27,7 @@ mod command {
 
     use super::*;
 
+    const STONE: Voxel = Voxel::from_number(1);
     /// The coarsest level of a 16.4 km view.
     const TOP_LEVEL: u32 = 7;
 
@@ -39,15 +38,9 @@ mod command {
         BlockAtCorner,
     }
 
-    impl std::fmt::Display for Case {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            std::fmt::Debug::fmt(self, f)
-        }
-    }
-
     const CASES: [Case; 3] = [Case::VoxelInside, Case::VoxelOnFace, Case::BlockAtCorner];
 
-    /// Terrain with 30 m of relief, and where each case edits: just above the ground.
+    /// Terrain without edits, and where each case edits: just above the ground.
     fn setup(case: Case) -> (EditedWorld, EditShape) {
         let terrain = hills();
         let size = CHUNK_SIZE as i32;
@@ -65,10 +58,22 @@ mod command {
         (EditedWorld::new(terrain), shape)
     }
 
-    fn toggle(n: &mut usize, shape: EditShape) -> EditCommand {
-        *n ^= 1;
-        let op = [EditOp::Remove, EditOp::Place(STONE)][*n];
-        EditCommand { shape, op }
+    /// Places something and removes it again, over and over.
+    fn edits(shape: EditShape) -> impl Iterator<Item = EditCommand> {
+        [EditOp::Place(STONE), EditOp::Remove]
+            .map(|op| EditCommand { shape, op })
+            .into_iter()
+            .cycle()
+    }
+
+    /// Like [`setup`], but the chunks to edit are stored already, and with what to do.
+    fn setup_edited(case: Case) -> (EditedWorld, impl Iterator<Item = EditCommand>) {
+        let (world, shape) = setup(case);
+        let mut edits = edits(shape);
+        for edit in edits.by_ref().take(2) {
+            world.apply(&edit);
+        }
+        (world, edits)
     }
 
     fn full_detail(world: &EditedWorld, command: &EditCommand) -> Vec<Node> {
@@ -82,22 +87,31 @@ mod command {
         mesher.mesh(&world.chunk(0, node.pos), &borders)
     }
 
-    /// Applying the command, including carrying it up the LOD levels.
+    /// The first edit in a place, which generates and stores the chunks at every LOD level.
+    #[divan::bench(args = CASES)]
+    fn first_apply(bencher: Bencher, case: Case) {
+        bencher
+            .with_inputs(|| setup(case))
+            .bench_local_values(|(world, shape)| {
+                let changed = world.apply(&edits(shape).next().unwrap());
+                (world, changed)
+            });
+    }
+
+    /// Later edits, including carrying them up the LOD levels.
     #[divan::bench(args = CASES)]
     fn apply(bencher: Bencher, case: Case) {
-        let (world, shape) = setup(case);
-        let mut n = 0;
-        bencher.bench_local(|| world.apply(&toggle(&mut n, shape)));
+        let (world, mut edits) = setup_edited(case);
+        bencher.bench_local(|| world.apply(&edits.next().unwrap()));
     }
 
     /// Applying, then remeshing every affected chunk on one thread.
     #[divan::bench(args = CASES)]
     fn apply_and_remesh(bencher: Bencher, case: Case) {
-        let (world, shape) = setup(case);
+        let (world, mut edits) = setup_edited(case);
         let mut mesher = ChunkMesher::new();
-        let mut n = 0;
         bencher.bench_local(|| {
-            let nodes = full_detail(&world, &toggle(&mut n, shape));
+            let nodes = full_detail(&world, &edits.next().unwrap());
             nodes
                 .iter()
                 .map(|&node| mesh(&mut mesher, &world, node))
@@ -108,10 +122,9 @@ mod command {
     /// The same, remeshing on all threads as the game does.
     #[divan::bench(args = CASES)]
     fn apply_and_remesh_parallel(bencher: Bencher, case: Case) {
-        let (world, shape) = setup(case);
-        let mut n = 0;
+        let (world, mut edits) = setup_edited(case);
         bencher.bench_local(|| {
-            let nodes = full_detail(&world, &toggle(&mut n, shape));
+            let nodes = full_detail(&world, &edits.next().unwrap());
             nodes
                 .par_iter()
                 .map_init(ChunkMesher::new, |mesher, &node| mesh(mesher, &world, node))

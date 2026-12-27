@@ -25,7 +25,7 @@ use nice_voxels_world::{
 };
 
 use crate::{
-    link::{self, LocalClient, LocalEnd},
+    link::{self, LocalEnd, server::LocalClient},
     movement::SimulatedPlayer,
     protocol::{
         self, ActionMessage, DEFAULT_PORT, Goodbye, Hello, JoinProgress, Player, PlayerId,
@@ -160,7 +160,7 @@ pub fn build(
             .set(ServerPlugin::new(PostUpdate))
             .disable::<ClientPlugin>()
             .disable::<ClientMessagePlugin>(),
-        link::server_plugin,
+        link::server::plugin,
         config.mods,
     ));
     protocol::register(&mut app);
@@ -193,12 +193,12 @@ pub fn build(
         .set(ServerState::Running);
     if let Some(address) = config.listen {
         let max_connections = config.max_players + SPARE_CONNECTIONS;
-        let address = link::listen(world, address, max_connections)?;
+        let address = link::server::listen(world, address, max_connections)?;
         world.insert_resource(ListenAddress(address));
         info!("Listening on {address}");
     }
     for end in local {
-        link::add_local_client(world, end);
+        link::server::add_local_client(world, end);
     }
     Ok(app)
 }
@@ -226,7 +226,7 @@ pub fn shut_down(mut app: App) -> Result<(), String> {
     if !clients.is_empty() && app.world().contains_resource::<ListenAddress>() {
         // Dropping the app stops the network at once, so give the goodbyes time to leave.
         std::thread::sleep(Duration::from_millis(100));
-        link::stop_listening(app.world_mut());
+        link::server::stop_listening(app.world_mut());
         std::thread::sleep(Duration::from_millis(50));
     }
     saved
