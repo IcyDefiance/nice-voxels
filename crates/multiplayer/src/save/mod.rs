@@ -19,24 +19,37 @@ mod old;
 pub mod saver;
 pub mod worlds;
 
-use std::{fmt, io, path::Path};
+use std::{io, path::Path};
+
+use thiserror::Error;
 
 /// Why a world can't be loaded or saved. Its text is for the player.
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum SaveError {
     /// Reading or writing failed.
+    #[error("{doing} failed: {error}")]
     Io { doing: String, error: io::Error },
     /// The file isn't one of ours, or its first bytes are damaged.
+    #[error("it isn't a saved world, or it's damaged")]
     NotASave,
     /// Written by a version of the game with another file format.
+    #[error(
+        "it was saved by {age} version of the game (save format {0}, this is {current})",
+        age = if *.0 > format::VERSION { "a newer" } else { "an older" },
+        current = format::VERSION
+    )]
     Version(u32),
     /// The world's terrain comes from a generator that this program doesn't have.
+    #[error("its terrain comes from \"{0}\", which this version of the game doesn't have")]
     UnknownGenerator(String),
     /// The generator with this id makes other terrain than when the world was made.
+    #[error("it was made with a version of the game whose \"{0}\" generates different terrain")]
     ChangedGenerator(String),
     /// The contents make no sense.
+    #[error("it's damaged: {0}")]
     Damaged(String),
     /// Another program has the world open.
+    #[error("it's open in another game or server")]
     InUse,
 }
 
@@ -47,33 +60,27 @@ impl SaveError {
     }
 }
 
-impl fmt::Display for SaveError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            SaveError::Io { doing, error } => write!(f, "{doing} failed: {error}"),
-            SaveError::NotASave => write!(f, "it isn't a saved world, or it's damaged"),
-            SaveError::Version(v) if *v > format::VERSION => write!(
-                f,
-                "it was saved by a newer version of the game (save format {v}, this is {})",
-                format::VERSION
-            ),
-            SaveError::Version(v) => write!(
-                f,
-                "it was saved by an older version of the game (save format {v}, this is {})",
-                format::VERSION
-            ),
-            SaveError::UnknownGenerator(id) => write!(
-                f,
-                "its terrain comes from \"{id}\", which this version of the game doesn't have"
-            ),
-            SaveError::ChangedGenerator(id) => write!(
-                f,
-                "it was made with a version of the game whose \"{id}\" generates different terrain"
-            ),
-            SaveError::Damaged(what) => write!(f, "it's damaged: {what}"),
-            SaveError::InUse => write!(f, "it's open in another game or server"),
-        }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn says_whether_the_save_is_older_or_newer() {
+        let current = format::VERSION;
+        let (older, newer) = (current - 1, current + 1);
+        assert_eq!(
+            SaveError::Version(older).to_string(),
+            format!(
+                "it was saved by an older version of the game (save format {older}, this is \
+                 {current})"
+            )
+        );
+        assert_eq!(
+            SaveError::Version(newer).to_string(),
+            format!(
+                "it was saved by a newer version of the game (save format {newer}, this is \
+                 {current})"
+            )
+        );
     }
 }
-
-impl std::error::Error for SaveError {}

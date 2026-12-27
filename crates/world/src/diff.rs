@@ -1,14 +1,25 @@
 //! What edits changed in a chunk, compared with the terrain as generated.
 //!
 //! This is how the edited world is sent to a joining client, which generates the terrain itself.
-//! It can come from an untrusted peer, so [`ChunkDiff::apply_to`] checks everything.
-
-use std::fmt;
+//! It can come from an untrusted peer: [`ChunkDiff::validate`] checks the materials, and
+//! [`ChunkDiff::apply_to`] everything else.
 
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
-use crate::chunk::{AIR, CHUNK_VOLUME, Chunk, Voxel};
+use crate::chunk::{AIR, CHUNK_VOLUME, Chunk, Voxel, position};
 use crate::material::MaterialRegistry;
+
+/// A row of voxels that changed to the same material.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Run {
+    /// How many unchanged voxels come before it.
+    skip: u32,
+    /// How many voxels changed.
+    length: u32,
+    /// What they are now.
+    voxel: Voxel,
+}
 
 /// The voxels of a chunk that differ from the generated ones, as runs in
 /// [`index`](crate::index) order.
@@ -17,37 +28,30 @@ pub struct ChunkDiff {
     runs: Vec<Run>,
 }
 
-/// `length` voxels of one material, after `skip` unchanged ones.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct Run {
-    skip: u32,
-    length: u32,
-    voxel: Voxel,
-}
-
 impl ChunkDiff {
     /// The changes that turn `generated` into `edited`.
     pub fn between(generated: &Chunk, edited: &Chunk) -> Self {
-        let (mut from, mut to) = (vec![AIR; CHUNK_VOLUME], vec![AIR; CHUNK_VOLUME]);
-        generated.unpack(&mut from);
-        edited.unpack(&mut to);
+        let (generated, edited) = (generated.voxels(), edited.voxels());
         let mut runs: Vec<Run> = Vec::new();
-        // The end of the last run.
-        let mut end = 0;
-        for (i, (&old, &new)) in from.iter().zip(&to).enumerate() {
+        let mut end_of_last = 0;
+
+        for (i, (&old, &new)) in generated.iter().zip(&edited).enumerate() {
             if old == new {
                 continue;
             }
+
             match runs.last_mut() {
-                Some(run) if end == i && run.voxel == new => run.length += 1,
+                Some(run) if end_of_last == i && run.voxel == new => run.length += 1,
                 _ => runs.push(Run {
-                    skip: (i - end) as u32,
+                    skip: (i - end_of_last) as u32,
                     length: 1,
                     voxel: new,
                 }),
             }
-            end = i + 1;
+
+            end_of_last = i + 1;
         }
+
         Self { runs }
     }
 
@@ -67,76 +71,73 @@ impl ChunkDiff {
         self.runs.is_empty()
     }
 
-    /// Calls `f` with the start, end and material of each run, after checking them all.
-    fn for_each_run(
-        &self,
-        materials: &MaterialRegistry,
-        mut f: impl FnMut(usize, usize, Voxel),
-    ) -> Result<(), DiffError> {
-        let mut end = 0usize;
+    /// Checks that every voxel is of one of `materials`, or air. Differences from an untrusted source
+    /// need this before they're applied.
+    pub fn validate(&self, materials: &MaterialRegistry) -> Result<(), DiffError> {
         for run in &self.runs {
             if run.voxel != AIR && materials.get(run.voxel).is_none() {
                 return Err(DiffError::UnknownMaterial(run.voxel));
             }
-            // Can't overflow: `end` is at most `CHUNK_VOLUME`, and `usize` has 64 bits.
-            let start = end + run.skip as usize;
-            end = start + run.length as usize;
-            if end > CHUNK_VOLUME || run.length == 0 {
-                return Err(DiffError::OutsideChunk);
-            }
-            f(start, end, run.voxel);
         }
+
         Ok(())
     }
 
-    /// The edited chunk, given the generated one, and the indices of the voxels that differ. Every
-    /// voxel must be of one of `materials`.
-    pub fn apply_to(
-        &self,
-        generated: &Chunk,
-        materials: &MaterialRegistry,
-    ) -> Result<(Chunk, Vec<usize>), DiffError> {
-        let mut voxels = vec![AIR; CHUNK_VOLUME];
-        generated.unpack(&mut voxels);
-        let mut changed = Vec::new();
-        self.for_each_run(materials, |start, end, voxel| {
-            voxels[start..end].fill(voxel);
-            changed.extend(start..end);
-        })?;
-        Ok((Chunk::from_dense(&voxels), changed))
+    /// The indices of the voxels that differ, in order, and what they become. Fails if a run doesn't fit
+    /// in the chunk.
+    pub(crate) fn changes(&self) -> Result<impl Iterator<Item = (usize, Voxel)>, DiffError> {
+        let mut left = CHUNK_VOLUME;
+
+        for run in &self.runs {
+            // Can't overflow, as `usize` has 64 bits.
+            let taken = run.skip as usize + run.length as usize;
+            if taken > left || run.length == 0 {
+                return Err(DiffError::OutsideChunk);
+            }
+            left -= taken;
+        }
+
+        let mut end = 0;
+        Ok(self.runs.iter().flat_map(move |run| {
+            let start = end + run.skip as usize;
+            end = start + run.length as usize;
+            (start..end).map(|i| (i, run.voxel))
+        }))
+    }
+
+    /// The edited chunk, given the generated one. Fails if a run doesn't fit in the chunk, but doesn't
+    /// check the materials, as [`validate`](Self::validate) does.
+    pub fn apply_to(&self, generated: &Chunk) -> Result<Chunk, DiffError> {
+        let mut chunk = generated.clone();
+
+        for (i, voxel) in self.changes()? {
+            chunk.set(position(i), voxel);
+        }
+
+        Ok(chunk)
     }
 }
 
 /// Why a [`ChunkDiff`] was refused.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum DiffError {
     /// A run is empty or ends outside the chunk.
+    #[error("a run doesn't fit in the chunk")]
     OutsideChunk,
     /// The chunk is beyond [`WORLD_LIMIT`](crate::WORLD_LIMIT).
+    #[error("a chunk is outside the world")]
     OutsideWorld,
     /// The same chunk came twice.
+    #[error("a chunk came twice")]
     DuplicateChunk,
     /// A number without a material.
+    #[error("unknown material {}", .0.number())]
     UnknownMaterial(Voxel),
 }
-
-impl fmt::Display for DiffError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            DiffError::OutsideChunk => write!(f, "a run doesn't fit in the chunk"),
-            DiffError::OutsideWorld => write!(f, "a chunk is outside the world"),
-            DiffError::DuplicateChunk => write!(f, "a chunk came twice"),
-            DiffError::UnknownMaterial(v) => write!(f, "unknown material {}", v.number()),
-        }
-    }
-}
-
-impl std::error::Error for DiffError {}
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chunk::position;
     use crate::material::testing::{BRICK, LOCKED, STONE, WOOD, materials};
 
     const UNKNOWN: Voxel = Voxel::from_number(LOCKED.number() + 1);
@@ -159,33 +160,40 @@ mod tests {
         }
         let diff = ChunkDiff::between(&generated, &edited);
         assert_eq!(diff.runs.len(), 4);
-        let (result, indices) = diff.apply_to(&generated, &materials()).unwrap();
+        let result = diff.apply_to(&generated).unwrap();
         assert!(result.voxels() == edited.voxels());
-        assert_eq!(indices, changed);
+        assert!(diff.changes().unwrap().map(|(i, _)| i).eq(changed));
         assert!(ChunkDiff::between(&edited, &edited).is_empty());
     }
 
     #[test]
     fn refuses_bad_runs() {
         let volume = CHUNK_VOLUME as u32;
-        for (runs, error) in [
-            (vec![run(0, volume + 1, WOOD)], DiffError::OutsideChunk),
-            (vec![run(volume, 1, WOOD)], DiffError::OutsideChunk),
-            (vec![run(u32::MAX, u32::MAX, WOOD)], DiffError::OutsideChunk),
-            (vec![run(0, 0, WOOD)], DiffError::OutsideChunk),
-            (
-                vec![run(0, 1, UNKNOWN)],
-                DiffError::UnknownMaterial(UNKNOWN),
-            ),
+        for runs in [
+            vec![run(0, volume + 1, WOOD)],
+            vec![run(volume, 1, WOOD)],
+            vec![run(u32::MAX, u32::MAX, WOOD)],
+            vec![run(0, 0, WOOD)],
         ] {
-            let result = ChunkDiff { runs }.apply_to(&Chunk::AIR, &materials());
-            assert_eq!(result.unwrap_err(), error);
+            let result = ChunkDiff { runs }.apply_to(&Chunk::AIR);
+            assert_eq!(result.unwrap_err(), DiffError::OutsideChunk);
         }
-        // Players can't place the last material, but it exists.
+
         let all = ChunkDiff {
-            runs: vec![run(0, volume, LOCKED)],
+            runs: vec![run(0, volume, WOOD)],
         };
-        let (chunk, _) = all.apply_to(&Chunk::AIR, &materials()).unwrap();
-        assert!(chunk.is_all(LOCKED));
+        assert!(all.apply_to(&Chunk::AIR).unwrap().is_all(WOOD));
+    }
+
+    #[test]
+    fn refuses_unknown_materials() {
+        let check = |last| {
+            let runs = vec![run(0, 1, WOOD), run(3, 2, AIR), run(0, 1, last)];
+            ChunkDiff { runs }.validate(&materials())
+        };
+
+        // Players can't place this one, but it exists.
+        assert_eq!(check(LOCKED), Ok(()));
+        assert_eq!(check(UNKNOWN), Err(DiffError::UnknownMaterial(UNKNOWN)));
     }
 }

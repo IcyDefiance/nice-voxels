@@ -392,7 +392,7 @@ fn edit_shape(case: usize, terrain: &Hills) -> EditShape {
                 k += if ground > k * size { 1 } else { -1 };
             }
             let corner = IVec3::new(size, k * size, size);
-            EditShape::Block(EditShape::block_of(corner))
+            EditShape::block_at(corner)
         }
     }
 }

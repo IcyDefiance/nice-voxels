@@ -453,8 +453,8 @@ fn nonsense_from_a_server_does_no_harm() {
         prepare(&mut server, 1, 5, 10);
         server_world(&server)
     };
-    let (node, chunk) = &world.edited_full_detail()[0];
-    let chunks = WorldMessage::Chunks(vec![(node.pos, world.diff(node.pos, chunk))]);
+    let (pos, chunk) = &world.edited_full_detail()[0];
+    let chunks = WorldMessage::Chunks(vec![(*pos, world.diff(*pos, chunk))]);
     let own: Vec<Vec<u8>> = [&start, &edit, &chunks, &correction]
         .map(|m| postcard::to_stdvec(m).unwrap())
         .into();
@@ -536,6 +536,40 @@ fn other_terrain_or_materials_end_the_session() {
         let reason = Goodbye::DifferentVersion.to_string();
         assert_eq!(ended(&app), Some(reason));
     }
+}
+
+/// A chunk with a material that doesn't exist ends the session as soon as it arrives.
+#[test]
+fn unknown_materials_end_the_session() {
+    let (client, end) = local_link();
+    let mut app = join_local(client);
+    let (generator, fingerprint) = generator();
+    let start = WorldMessage::Start {
+        player: PlayerId(0),
+        seed: 1,
+        relief: 30.0,
+        generator,
+        fingerprint,
+        materials: registry().materials().fingerprint(),
+        start: PlayerPose::default(),
+        flying: true,
+        // One more than arrives.
+        chunks: 2,
+        next_edit: 0,
+    };
+    let unknown = Voxel::from_number(MAX_MATERIALS as u16);
+    let diff = ChunkDiff::between(&Chunk::AIR, &Chunk::Uniform(unknown));
+
+    send(&end, WORLD, &start);
+    send(
+        &end,
+        WORLD,
+        &WorldMessage::Chunks(vec![(ChunkPos::ZERO, diff)]),
+    );
+    run_until("ending", &mut [&mut app], |apps| ended(apps[0]).is_some());
+
+    let reason = "Disconnected: the server sent an impossible chunk.";
+    assert_eq!(ended(&app).as_deref(), Some(reason));
 }
 
 /// The chunk with the most to send still fits: every voxel is different from its neighbour, with the

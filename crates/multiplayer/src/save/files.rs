@@ -3,17 +3,15 @@
 use std::{
     ffi::OsString,
     fs::{self, File, OpenOptions, TryLockError},
-    io::{Seek, SeekFrom, Write},
+    io::{self, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::Arc,
     time::Duration,
 };
 
 use bevy::log::{info, warn};
 use jiff::{SignedDuration, Timestamp};
-use nice_voxels_world::{
-    ChunkSource, EditCommand, EditedWorld, MISSING, Registry, all_threads, replay,
-};
+use nice_voxels_world::{ChunkSource, EditCommand, EditedWorld, MISSING, Registry, replay};
+use rayon::ThreadPoolBuilder;
 
 use super::{
     SaveError, backups,
@@ -33,7 +31,6 @@ pub struct WorldFiles {
     /// Keeps other programs out for as long as it exists.
     _lock: File,
     terrain: Box<dyn ChunkSource>,
-    registry: Arc<Registry>,
     /// The world as last merged, with the owner's latest position.
     save: Save,
     /// Edits in the journal that aren't in `save` yet.
@@ -128,7 +125,7 @@ pub(super) fn rename(from: impl AsRef<Path>, to: &Path) -> std::io::Result<()> {
 /// means something else in the save next to it.
 ///
 /// Changes nothing on the disk if it fails.
-pub fn open(folder: &Path, registry: &Arc<Registry>) -> Result<(WorldFiles, Loaded), SaveError> {
+pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), SaveError> {
     let path = folder.join(SAVE);
     // First, so that a mistyped folder doesn't get a lock file.
     if !path.exists() {
@@ -160,9 +157,8 @@ pub fn open(folder: &Path, registry: &Arc<Registry>) -> Result<(WorldFiles, Load
     let generate = || generator.build(seed, relief, materials);
     let terrain = generate();
     let damaged = |error| SaveError::Damaged(format!("{error}"));
-    replay(&*terrain, &mut save.chunks, edits, materials, all_threads()).map_err(damaged)?;
-    let world =
-        EditedWorld::from_diffs(generate(), save.chunks.clone(), materials).map_err(damaged)?;
+    replay(&*terrain, &mut save.chunks, edits).map_err(damaged)?;
+    let world = EditedWorld::from_diffs(generate(), save.chunks.clone()).map_err(damaged)?;
 
     // Everything is fine, so files may change from here on.
     let old_version = format::version(&bytes).filter(|version| *version != format::VERSION);
@@ -200,7 +196,6 @@ pub fn open(folder: &Path, registry: &Arc<Registry>) -> Result<(WorldFiles, Load
         folder: folder.into(),
         _lock: lock,
         terrain,
-        registry: registry.clone(),
         save,
         journaled: Vec::new(),
         unmerged: false,
@@ -354,15 +349,15 @@ impl WorldFiles {
 
     fn write_save(&mut self, now: Timestamp) -> Result<(), SaveError> {
         // The game is running, so leave most threads to it.
-        let threads = (all_threads() / 4).max(1);
-        replay(
-            &*self.terrain,
-            &mut self.save.chunks,
-            &self.journaled,
-            self.registry.materials(),
-            threads,
-        )
-        .map_err(|e| SaveError::Damaged(e.to_string()))?;
+        let threads = (rayon::current_num_threads() / 4).max(1);
+        let pool = ThreadPoolBuilder::new().num_threads(threads).build();
+        let pool = pool.map_err(|error| SaveError::Io {
+            doing: "Starting threads for saving".into(),
+            error: io::Error::other(error),
+        })?;
+
+        pool.install(|| replay(&*self.terrain, &mut self.save.chunks, &self.journaled))
+            .map_err(|e| SaveError::Damaged(e.to_string()))?;
         self.journaled.clear();
         let mut header = self.save.header.clone();
         header.number += 1;

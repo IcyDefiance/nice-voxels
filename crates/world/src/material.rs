@@ -26,7 +26,7 @@ use crate::generator::Fnv;
 use crate::replay::ChunkDiffs;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeSet;
-use std::fmt;
+use thiserror::Error;
 
 /// The most bytes in the id of a material or generator. A generator's id must fit in the start of a
 /// save, which is all that the list of worlds reads.
@@ -283,69 +283,34 @@ pub fn is_valid_id(id: &str) -> bool {
 }
 
 /// Why something can't be registered. Holds its id.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum RegisterError {
+    #[error(
+        "\"{0}\" isn't a valid id: it needs the form my_mod:my_name, with only lower-case letters, \
+         digits and _, and at most {MAX_ID_BYTES} bytes"
+    )]
     BadId(String),
+    #[error("\"{0}\" is registered twice")]
     Duplicate(String),
     /// There are [`MAX_MATERIALS`] already.
+    #[error("\"{0}\" is one more than the {MAX_MATERIALS} allowed")]
     TooMany(String),
     /// A generator uses a material that isn't registered.
-    UnknownMaterial {
-        generator: String,
-        material: String,
-    },
+    #[error("the generator \"{generator}\" uses \"{material}\", which isn't registered")]
+    UnknownMaterial { generator: String, material: String },
     /// The default generator isn't registered.
+    #[error("the default generator \"{0}\" isn't registered")]
     UnknownGenerator(String),
+    #[error("\"{0}\" is renamed twice")]
     RenamedTwice(String),
     /// Something new has the old id, or the old material is still there.
+    #[error("\"{0}\" is renamed, but still registered")]
     RenamedButRegistered(String),
-    RenamedToUnknown {
-        old: String,
-        new: String,
-    },
+    #[error("\"{old}\" is renamed to \"{new}\", which isn't registered")]
+    RenamedToUnknown { old: String, new: String },
+    #[error("the renames of \"{0}\" lead in a circle")]
     RenamedInCircle(String),
 }
-
-impl fmt::Display for RegisterError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            RegisterError::BadId(id) => write!(
-                f,
-                "\"{id}\" isn't a valid id: it needs the form my_mod:my_name, with only \
-                 lower-case letters, digits and _, and at most {MAX_ID_BYTES} bytes"
-            ),
-            RegisterError::Duplicate(id) => write!(f, "\"{id}\" is registered twice"),
-            RegisterError::TooMany(id) => {
-                write!(f, "\"{id}\" is one more than the {MAX_MATERIALS} allowed")
-            }
-            RegisterError::UnknownMaterial {
-                generator,
-                material,
-            } => write!(
-                f,
-                "the generator \"{generator}\" uses \"{material}\", which isn't registered"
-            ),
-            RegisterError::UnknownGenerator(id) => {
-                write!(f, "the default generator \"{id}\" isn't registered")
-            }
-            RegisterError::RenamedTwice(id) => write!(f, "\"{id}\" is renamed twice"),
-            RegisterError::RenamedButRegistered(id) => {
-                write!(f, "\"{id}\" is renamed, but still registered")
-            }
-            RegisterError::RenamedToUnknown { old, new } => {
-                write!(
-                    f,
-                    "\"{old}\" is renamed to \"{new}\", which isn't registered"
-                )
-            }
-            RegisterError::RenamedInCircle(id) => {
-                write!(f, "the renames of \"{id}\" lead in a circle")
-            }
-        }
-    }
-}
-
-impl std::error::Error for RegisterError {}
 
 /// Materials for this crate's own tests.
 #[cfg(test)]
@@ -541,9 +506,7 @@ mod tests {
         };
         let mut edits: Vec<_> = used.iter().map(place).collect();
         let lost = registry.renumber(&ids, &mut diffs, &mut edits)?;
-        let (chunk, _) = diffs[&ChunkPos::ZERO]
-            .apply_to(&Chunk::AIR, registry)
-            .unwrap();
+        let chunk = diffs[&ChunkPos::ZERO].apply_to(&Chunk::AIR).unwrap();
         let after: Vec<Voxel> = (0..used.len()).map(|i| chunk.get(position(i))).collect();
         // Edits change in the same way.
         assert_eq!(edits, after.iter().map(place).collect::<Vec<_>>());

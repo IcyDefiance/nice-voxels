@@ -8,11 +8,11 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 
 ## World crate: storage
 
-- [x] crates/world/src/lib.rs @ a0b95719877b
-- [x] crates/world/src/material.rs @ f88712fcb36a
+- [x] crates/world/src/lib.rs @ 218af9807c79
+- [x] crates/world/src/material.rs @ b29e12c8f086
 - [x] crates/world/src/packed.rs @ 495ed4400c2b
-- [x] crates/world/src/chunk.rs @ 702a28c490e8
-- [x] crates/world/src/positions.rs @ bc5c713130c4
+- [x] crates/world/src/chunk.rs @ fc853a6534e4
+- [x] crates/world/src/positions.rs @ 11b0ef6c6fbe
 
 ## World crate: generators and meshing
 
@@ -26,9 +26,9 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 
 ## World crate: editing
 
-- [~] crates/world/src/edit.rs, next: the first item
-- [ ] crates/world/src/diff.rs
-- [ ] crates/world/src/edited.rs
+- [x] crates/world/src/edit.rs @ b77f9f9366e6
+- [x] crates/world/src/diff.rs @ b76591e2993c
+- [x] crates/world/src/edited.rs @ 551d3875adf5
 - [ ] crates/world/src/replay.rs
 - [ ] crates/world/src/raycast.rs
 
@@ -142,3 +142,6 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 - `crates/multiplayer/src/save/old.rs`: drop the conversion of version 1 saves, its stored world and its tests, as worlds needn't keep opening before 1.0. Decide it when reviewing the saving files.
 - `crates/world/src/face_mask.rs`: once `u64::deposit_bits` and `extract_bits` are stable in Rust, they can replace `spread_bits` and `compact_bits`.
 - `crates/world/src/mesh.rs`: `ChunkMesher::quads` returns its lists in the order of the meshing library. Asking for the quads of a `Face` would be clearer. Decide it when reviewing `src/voxel_world/chunk_mesh.rs`, which uses them most.
+- Lower `MAX_JOIN_CHUNKS` in `protocol.rs`: a bad server can send about a million chunks with one
+  changed voxel each, and each takes about 58 KB once it's built. It also limits how much players can
+  build on honest servers.

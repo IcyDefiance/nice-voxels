@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use bevy::{app::App, math::IVec3};
 use nice_voxels_modding::{Game, Material, ModdingPlugin, RegisterExt, registered_by};
@@ -49,7 +50,7 @@ fn edits(seed: u64, count: usize, spread: i32) -> Vec<EditCommand> {
         EditCommand {
             shape: match next(2) {
                 0 => EditShape::Voxel(at),
-                _ => EditShape::Block(EditShape::block_of(at)),
+                _ => EditShape::block_at(at),
             },
             op: match next(3) {
                 0 => EditOp::Remove,
@@ -472,10 +473,10 @@ fn materials_on_disk(folder: &Path) -> Vec<String> {
 fn assert_same_materials(a: (&EditedWorld, &Registry), b: (&EditedWorld, &Registry)) {
     let chunks = a.0.edited_full_detail();
     assert_eq!(chunks.len(), b.0.edited_full_detail().len());
-    for (node, chunk) in chunks {
+    for (pos, chunk) in chunks {
         let [mut x, mut y] = [(); 2].map(|_| vec![AIR; CHUNK_VOLUME]);
         chunk.unpack(&mut x);
-        b.0.chunk(0, node.pos).unpack(&mut y);
+        b.0.chunk(0, pos).unpack(&mut y);
         let pairs: HashSet<_> = x.into_iter().zip(y).collect();
         for (x, y) in pairs {
             assert_eq!(a.1.materials().get(x), b.1.materials().get(y));

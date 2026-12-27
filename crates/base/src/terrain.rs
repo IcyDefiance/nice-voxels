@@ -7,7 +7,7 @@
 //! give the same result on every machine. Don't use functions like `sin` or `powf` here.
 
 use std::ops::Range;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, RwLock};
 
 use bevy::prelude::*;
 use fastnoise_lite::{FastNoiseLite, NoiseType};
@@ -50,7 +50,7 @@ pub struct Hills {
     octaves: Vec<Octave>,
     /// The surface stays within this many voxels of zero.
     max_height: f32,
-    cache: Mutex<Cache>,
+    cache: RwLock<Cache>,
 }
 
 /// The world's numbers for [`MATERIALS`].
@@ -123,7 +123,7 @@ impl Hills {
             },
             max_height: octaves.iter().map(|o| o.amplitude).sum(),
             octaves,
-            cache: Mutex::default(),
+            cache: RwLock::default(),
         }
     }
 
@@ -146,7 +146,7 @@ impl Hills {
     fn height_map(&self, level: u32, x: i32, z: i32) -> Arc<HeightMap> {
         let key = (level, x, z);
         {
-            let cache = self.cache.lock().unwrap();
+            let cache = self.cache.read().unwrap();
             if let Some(map) = cache.new.get(&key).or_else(|| cache.old.get(&key)) {
                 return map.clone();
             }
@@ -162,7 +162,7 @@ impl Hills {
             max: *heights.iter().max().unwrap(),
             heights,
         });
-        let mut cache = self.cache.lock().unwrap();
+        let mut cache = self.cache.write().unwrap();
         if cache.new.len() >= CACHED_MAPS {
             cache.old = std::mem::take(&mut cache.new);
         }

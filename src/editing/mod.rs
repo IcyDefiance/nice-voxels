@@ -126,7 +126,7 @@ fn find_target(
         let (remove, place) = match *mode {
             BuildMode::Voxel => (EditShape::Voxel(hit.voxel), across.map(EditShape::Voxel)),
             BuildMode::Block => {
-                let block = |p| EditShape::Block(EditShape::block_of(p));
+                let block = EditShape::block_at;
                 (block(hit.voxel), across.map(block))
             }
         };

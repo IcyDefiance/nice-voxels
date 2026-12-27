@@ -12,7 +12,7 @@ struct Shape<F>(F);
 impl<F: Fn(VoxelPos) -> bool> Solids for Shape<F> {
     fn blocked(&self, min: VoxelPos, max: VoxelPos) -> bool {
         let mut any = false;
-        crate::edited::for_each_voxel(min, max, |p| any |= p.y < 0 || self.0(p));
+        crate::positions::voxels_in(min, max).for_each(|p| any |= p.y < 0 || self.0(p));
         any
     }
 
@@ -431,7 +431,7 @@ fn voxels_placed_on_a_player_free_them() {
         state = walk(state, STILL, 0.1, &world);
         assert!(state.feet.distance(start.feet) < 4.0);
     }
-    crate::edited::for_each_voxel(centre - 4, centre + 5, place);
+    crate::positions::voxels_in(centre - 4, centre + 5).for_each(place);
     let end = walk(state, STILL, 0.5, &world);
     assert!(
         end.grounded && end.feet.y >= f64::from(centre.y + 5),
@@ -477,7 +477,7 @@ fn random_walks_never_end_inside_anything() {
             let at = IVec3::new(x + next(80) - 40, ground + next(24) - 10, z + next(80) - 40);
             let shape = match next(2) {
                 0 => EditShape::Voxel(at),
-                _ => EditShape::Block(EditShape::block_of(at)),
+                _ => EditShape::block_at(at),
             };
             let op = if next(3) == 0 {
                 EditOp::Remove
@@ -523,7 +523,7 @@ fn box_queries_match_single_voxels() {
         let min = IVec3::new(50 + i % 17, ground - 8 + i % 23, 50 + i % 19);
         let max = min + IVec3::new(i % 4, i % 5, i % 6);
         let mut expected = false;
-        crate::edited::for_each_voxel(min, max, |p| expected |= world.voxel(0, p) != AIR);
+        crate::positions::voxels_in(min, max).for_each(|p| expected |= world.voxel(0, p) != AIR);
         assert_eq!(world.any_solid(min, max), expected, "{min} to {max}");
         *(if expected { &mut solid } else { &mut free }) += 1;
     }
@@ -555,7 +555,7 @@ fn spawning() {
         origin - IVec3::new(10, 30, 10),
         origin + IVec3::new(11, 8, 11),
     );
-    crate::edited::for_each_voxel(low, high, |cell| edit(&world, cell, EditOp::Remove));
+    crate::positions::voxels_in(low, high).for_each(|cell| edit(&world, cell, EditOp::Remove));
     let beside = safe(&world);
     assert!(
         beside.x.abs().max(beside.z.abs()) > 10.0,
@@ -569,7 +569,7 @@ fn spawning() {
         origin + IVec3::new(-67, 12, -67),
         origin + IVec3::new(68, 13, 68),
     );
-    crate::edited::for_each_voxel(low, high, |cell| edit(&world, cell, EditOp::Place(WOOD)));
+    crate::positions::voxels_in(low, high).for_each(|cell| edit(&world, cell, EditOp::Place(WOOD)));
     assert_near(safe(&world).y, f64::from(origin.y + 13));
 }
 

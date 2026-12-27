@@ -294,7 +294,6 @@ impl Chunk {
     }
 
     /// All voxels in [`index`] order.
-    #[cfg(test)]
     pub(crate) fn voxels(&self) -> Vec<Voxel> {
         let mut voxels = vec![AIR; CHUNK_VOLUME];
         self.unpack(&mut voxels);
