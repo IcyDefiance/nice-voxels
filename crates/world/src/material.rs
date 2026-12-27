@@ -20,10 +20,9 @@
 //! | 4            | `gone:brick`, whose mod was removed | 1, for good |
 
 use crate::chunk::{AIR, Voxel};
-use crate::diff::ChunkDiff;
+use crate::diff::{ChunkDiff, ChunkDiffs};
 use crate::edit::{EditCommand, EditOp};
 use crate::generator::Fnv;
-use crate::replay::ChunkDiffs;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeSet;
 use thiserror::Error;

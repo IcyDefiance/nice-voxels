@@ -7,7 +7,7 @@ use crate::{ChunkSource, EditCommand, EditOp, VOXEL_SIZE, VoxelPos};
 
 /// How far, in voxels, a box may reach into a voxel and still count as only touching it. Covers
 /// rounding, even at the edge of the world.
-const TOUCHING: f64 = 1e-5;
+pub(super) const TOUCHING: f64 = 1e-5;
 
 /// What bodies collide with. Machines and the like can be added to the world's voxels with an
 /// implementation that also checks their boxes.
@@ -54,6 +54,7 @@ impl Body {
         (min, max)
     }
 
+    /// Whether nothing solid is inside it. Touching something is fine.
     pub fn is_free(&self, solids: &impl Solids) -> bool {
         let (min, max) = self.voxels();
         !solids.blocked(min, max)
@@ -70,11 +71,9 @@ impl Body {
     /// solid is in the way. It checks every layer of voxels it crosses, so it can't skip over a
     /// thin wall at any speed.
     pub(super) fn sweep(&self, solids: &impl Solids, axis: usize, distance: f64) -> f64 {
-        if distance == 0.0 {
-            return 0.0;
-        }
         let (mut min, mut max) = self.voxels();
         let forward = distance > 0.0;
+
         // The voxels between the leading side and where it wants to go.
         let side = if forward {
             self.max[axis]
@@ -92,21 +91,25 @@ impl Body {
         if min[axis] >= max[axis] || !solids.blocked(min, max) {
             return distance;
         }
-        let layers = min[axis]..max[axis];
-        for i in 0..layers.len() as i32 {
-            let layer = if forward {
-                layers.start + i
-            } else {
-                layers.end - 1 - i
-            };
+
+        // Something is in the way, so find the nearest layer that has it.
+        let mut layers = min[axis]..max[axis];
+        let blocked = |&layer: &i32| {
+            let (mut min, mut max) = (min, max);
             (min[axis], max[axis]) = (layer, layer + 1);
-            if solids.blocked(min, max) {
-                let face = if forward { layer } else { layer + 1 };
-                let gap = f64::from(face) * VOXEL_SIZE - side;
-                // Never backwards, however the numbers round.
-                return if forward { gap.max(0.0) } else { gap.min(0.0) };
-            }
-        }
-        distance
+            solids.blocked(min, max)
+        };
+        let boundary = if forward {
+            layers.find(blocked)
+        } else {
+            layers.rfind(blocked).map(|layer| layer + 1)
+        };
+        let Some(boundary) = boundary else {
+            return distance;
+        };
+
+        // Never backwards, however the numbers round.
+        let gap = f64::from(boundary) * VOXEL_SIZE - side;
+        if forward { gap.max(0.0) } else { gap.min(0.0) }
     }
 }

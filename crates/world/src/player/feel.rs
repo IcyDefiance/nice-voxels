@@ -38,5 +38,9 @@ pub const CLIMB_SPEED: f64 = 8.0;
 
 pub const FLY_SPEED: f64 = 20.0;
 pub const FAST_FLY_SPEED: f64 = 100.0;
-/// The fastest anyone may fly, after changing the speed with the scroll wheel.
+/// The fastest anyone may fly.
 pub const MAX_FLY_SPEED: f64 = 2000.0;
+
+// Otherwise players could see through low ceilings.
+const _: () = assert!(EYE_HEIGHT < HEIGHT);
+const _: () = assert!(CROUCHED_EYE_HEIGHT < CROUCHED_HEIGHT);
