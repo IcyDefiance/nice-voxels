@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use glam::Vec2;
+use glam::{Vec2, vec2};
 
 use crate::chunk::{AIR, CHUNK_AREA, CHUNK_VOLUME, Chunk, Voxel, position};
 use crate::positions::{ChunkPos, VOXEL_SIZE_F32, VoxelPos};
@@ -37,15 +37,14 @@ impl Bumps {
 
     /// The first air voxel above the ground at column `(x, z)`, at full detail.
     pub fn height(&self, x: i32, z: i32) -> i32 {
-        let p = Vec2::new(x as f32, z as f32);
+        let p = vec2(x as f32, z as f32);
         // Longer waves for higher ground, so that it doesn't get much steeper.
         let length = 100.0 + self.max_height;
         let wave = |direction: Vec2, share: f32| {
             (p.dot(direction) / (length * share) + self.phase).sin() * share
         };
-        let waves = wave(Vec2::new(0.8, 0.6), 0.7)
-            + wave(Vec2::new(-0.5, 0.9), 0.2)
-            + wave(Vec2::new(0.9, -0.3), 0.1);
+        let waves =
+            wave(vec2(0.8, 0.6), 0.7) + wave(vec2(-0.5, 0.9), 0.2) + wave(vec2(0.9, -0.3), 0.1);
         (waves * self.max_height).floor() as i32
     }
 

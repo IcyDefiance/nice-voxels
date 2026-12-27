@@ -2,7 +2,7 @@
 //!
 //! Run with `cargo bench -p nice-voxels-base`.
 
-use bevy::math::IVec3;
+use bevy::math::ivec3;
 use divan::Bencher;
 use nice_voxels_base::terrain::Hills;
 use nice_voxels_world::{CHUNK_SIZE, ChunkMesher, ChunkPos, ChunkSource, Voxel};
@@ -51,7 +51,7 @@ mod command {
     fn setup(case: Case) -> (EditedWorld, EditShape) {
         let terrain = hills();
         let size = CHUNK_SIZE as i32;
-        let above = |x, z| IVec3::new(x, terrain.height(x, z) + 1, z);
+        let above = |x, z| ivec3(x, terrain.height(x, z) + 1, z);
         let shape = match case {
             Case::VoxelInside => EditShape::Voxel(above(31, 31)),
             Case::VoxelOnFace => EditShape::Voxel(above(size - 1, 31)),
@@ -59,7 +59,7 @@ mod command {
                 // The 1 m cell around the corner of chunks (0..2)³ in the layer at the ground.
                 let ground = terrain.height(size, size);
                 let k = ground.div_euclid(2 * size) * 2 + 1;
-                EditShape::block_at(IVec3::new(size, k * size, size))
+                EditShape::block_at(ivec3(size, k * size, size))
             }
         };
         (EditedWorld::new(terrain), shape)

@@ -142,6 +142,8 @@ pub enum EditError {
 
 #[cfg(test)]
 mod tests {
+    use glam::{dvec3, ivec3};
+
     use super::*;
     use crate::material::testing::{LOCKED, STONE, WOOD, materials};
 
@@ -154,12 +156,9 @@ mod tests {
 
     #[test]
     fn block_bounds_follow_the_1m_grid() {
-        assert_eq!(
-            EditShape::block_of(IVec3::new(-1, 4, 7)),
-            IVec3::new(-1, 1, 1)
-        );
-        let (min, max) = EditShape::Block(IVec3::new(-1, 0, 2)).bounds();
-        assert_eq!((min, max), (IVec3::new(-4, 0, 8), IVec3::new(0, 4, 12)));
+        assert_eq!(EditShape::block_of(ivec3(-1, 4, 7)), ivec3(-1, 1, 1));
+        let (min, max) = EditShape::Block(ivec3(-1, 0, 2)).bounds();
+        assert_eq!((min, max), (ivec3(-4, 0, 8), ivec3(0, 4, 12)));
     }
 
     #[test]
@@ -168,12 +167,12 @@ mod tests {
         let voxel = EditShape::Voxel(IVec3::ZERO);
         let block = EditShape::Block(IVec3::ZERO);
         // The nearest point counts, not the centre.
-        assert!(voxel.within_reach(DVec3::new(0.99 + reach, 0.5, 0.5)));
-        assert!(!voxel.within_reach(DVec3::new(1.01 + reach, 0.5, 0.5)));
-        assert!(block.within_reach(DVec3::new(3.99 + reach, 2.0, 2.0)));
+        assert!(voxel.within_reach(dvec3(0.99 + reach, 0.5, 0.5)));
+        assert!(!voxel.within_reach(dvec3(1.01 + reach, 0.5, 0.5)));
+        assert!(block.within_reach(dvec3(3.99 + reach, 2.0, 2.0)));
         assert!(block.within_reach(DVec3::splat(2.0)));
         for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-            assert!(!block.within_reach(DVec3::new(0.0, bad, 0.0)));
+            assert!(!block.within_reach(dvec3(0.0, bad, 0.0)));
         }
     }
 

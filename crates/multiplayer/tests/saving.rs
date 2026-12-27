@@ -63,7 +63,7 @@ fn only_the_owner_returns_to_their_place() {
     let temp = tempfile::tempdir().unwrap();
     let config = saved_config(temp.path());
     let start = |app: &App| app.world().resource::<WorldSettings>().start;
-    let eye = Vec3::new(12.0, 50.0, -7.0);
+    let eye = vec3(12.0, 50.0, -7.0);
     for returning in [false, true] {
         let (end, server_end) = local_link();
         let mut server = server::build(&config, [server_end]).unwrap();
@@ -117,7 +117,7 @@ fn players_can_remove_missing_materials() {
     }
     let temp = tempfile::tempdir().unwrap();
     let config = saved_config(temp.path());
-    let at = IVec3::new(0, 200, 0);
+    let at = ivec3(0, 200, 0);
     let command = |op| EditCommand {
         shape: EditShape::Voxel(at),
         op,
@@ -221,9 +221,9 @@ fn a_world_keeps_its_generator() {
     });
     let registry = app.world().resource::<Registered>().0.clone();
     for world in [server_world(&server), client_world(&app)] {
-        let ground = world.voxel(0, IVec3::new(5, -1, 5));
+        let ground = world.voxel(0, ivec3(5, -1, 5));
         assert_eq!(registry.materials().get(ground).unwrap().id, "base:brick");
-        assert_eq!(world.voxel(0, IVec3::new(5, 0, 5)), AIR);
+        assert_eq!(world.voxel(0, ivec3(5, 0, 5)), AIR);
     }
 }
 
@@ -268,7 +268,7 @@ fn owners_saved_inside_the_ground_or_in_the_air_can_walk() {
         let temp = tempfile::tempdir().unwrap();
         let config = saved_config(temp.path());
         let ground = terrain().height(20, 20) as f32 * VOXEL_SIZE_F32;
-        let eye = Vec3::new(5.0, ground + height, 5.0);
+        let eye = vec3(5.0, ground + height, 5.0);
         for returning in [false, true] {
             let (end, server_end) = local_link();
             let mut server = server::build(&config, [server_end]).unwrap();

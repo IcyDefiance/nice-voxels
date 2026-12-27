@@ -118,7 +118,7 @@ impl ChunkMesher {
 mod tests {
     use super::*;
     use crate::material::testing::{STONE, WOOD};
-    use crate::positions::{Face, LocalPos};
+    use crate::positions::{Face, LocalPos, local_pos};
 
     /// Borders with air all around.
     const OPEN: [FaceMask; 6] = [FaceMask::EMPTY; 6];
@@ -132,7 +132,7 @@ mod tests {
 
     #[test]
     fn single_cube_has_six_quads() {
-        let chunk = cube(LocalPos::new(10, 20, 30));
+        let chunk = cube(local_pos(10, 20, 30));
         assert_eq!(ChunkMesher::new().mesh(&chunk, &OPEN), 6);
     }
 
@@ -142,7 +142,7 @@ mod tests {
         for face in Face::ALL {
             // A cube at the border, and one in the neighbour that may touch it.
             let axis = face.axis() as usize;
-            let (mut near, mut far) = (LocalPos::new(5, 9, 17), LocalPos::new(5, 9, 17));
+            let (mut near, mut far) = (local_pos(5, 9, 17), local_pos(5, 9, 17));
             (near[axis], far[axis]) = (face.layer(), face.opposite().layer());
             let mut quads = |far| {
                 let mut borders = OPEN;
@@ -165,7 +165,7 @@ mod tests {
         for x in 0..CHUNK_SIZE {
             for y in 0..4 {
                 for z in 0..CHUNK_SIZE {
-                    chunk.set(LocalPos::new(x, y, z), STONE);
+                    chunk.set(local_pos(x, y, z), STONE);
                 }
             }
         }
@@ -181,15 +181,15 @@ mod tests {
         assert_eq!(mesher.mesh(&chunk, &borders), 0);
 
         // One voxel of air next to it.
-        let air = LocalPos::new(20, 0, 40);
+        let air = local_pos(20, 0, 40);
         borders[Face::PosY as usize] = FaceMask::from_fn(Face::NegY, |p| p != air);
         assert_eq!(mesher.mesh(&chunk, &borders), 1);
     }
 
     #[test]
     fn different_materials_stay_apart() {
-        let mut chunk = cube(LocalPos::new(10, 20, 30));
-        chunk.set(LocalPos::new(11, 20, 30), WOOD);
+        let mut chunk = cube(local_pos(10, 20, 30));
+        chunk.set(local_pos(11, 20, 30), WOOD);
         let mut mesher = ChunkMesher::new();
         // Five faces each, as they cover each other's sixth.
         assert_eq!(mesher.mesh(&chunk, &OPEN), 10);

@@ -74,6 +74,8 @@ pub fn replay(
 
 #[cfg(test)]
 mod tests {
+    use glam::ivec3;
+
     use super::*;
     use crate::EditedWorld;
     use crate::chunk::CHUNK_VOLUME;
@@ -138,7 +140,7 @@ mod tests {
         let mut diffs = ChunkDiffs::from_iter([(ChunkPos::ZERO, bad)]);
         let before = diffs.clone();
 
-        let far = EditShape::Voxel(IVec3::new(500, 0, 0));
+        let far = EditShape::Voxel(ivec3(500, 0, 0));
         let near = EditShape::Voxel(IVec3::ZERO);
         let result = replay(&Flat(0), &mut diffs, &[place(far, WOOD), place(near, WOOD)]);
         assert_eq!(result, Err(DiffError::OutsideChunk));

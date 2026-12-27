@@ -64,7 +64,7 @@ pub fn raycast(
 }
 #[cfg(test)]
 mod tests {
-    use glam::IVec3;
+    use glam::{IVec3, ivec3, vec3};
 
     use super::*;
     use crate::edited::tests::Random;
@@ -72,8 +72,8 @@ mod tests {
     #[test]
     fn hits_the_floor_from_above() {
         let floor = |p: VoxelPos| p.y < 0;
-        let hit = raycast(Vec3::new(0.5, 3.5, 0.5), Vec3::NEG_Y, 10.0, floor).unwrap();
-        assert_eq!(hit.voxel, IVec3::new(0, -1, 0));
+        let hit = raycast(vec3(0.5, 3.5, 0.5), Vec3::NEG_Y, 10.0, floor).unwrap();
+        assert_eq!(hit.voxel, ivec3(0, -1, 0));
         assert_eq!(hit.face, Some(Face::PosY));
         assert!((hit.distance - 3.5).abs() < 1e-5);
     }
@@ -82,12 +82,7 @@ mod tests {
     fn diagonal_ray_enters_through_the_right_face() {
         // A wall at x = 5, approached from the low side at a shallow angle.
         let wall = |p: VoxelPos| p.x == 5;
-        let hit = raycast(
-            Vec3::new(0.5, 0.5, -0.5),
-            Vec3::new(1.0, 0.2, -0.3),
-            20.0,
-            wall,
-        );
+        let hit = raycast(vec3(0.5, 0.5, -0.5), vec3(1.0, 0.2, -0.3), 20.0, wall);
         let hit = hit.unwrap();
         assert_eq!(hit.voxel.x, 5);
         assert_eq!(hit.face, Some(Face::NegX));
@@ -95,8 +90,8 @@ mod tests {
 
     #[test]
     fn negative_directions_and_coordinates() {
-        let target = IVec3::new(-7, -3, -2);
-        let origin = Vec3::new(-0.2, -0.4, -0.1);
+        let target = ivec3(-7, -3, -2);
+        let origin = vec3(-0.2, -0.4, -0.1);
         let dir = target.as_vec3() + 0.5 - origin;
         let hit = raycast(origin, dir, 20.0, |p| p == target).unwrap();
         assert_eq!(hit.voxel, target);
@@ -105,8 +100,8 @@ mod tests {
     #[test]
     fn misses_beyond_reach() {
         let floor = |p: VoxelPos| p.y < 0;
-        assert!(raycast(Vec3::new(0.5, 30.5, 0.5), Vec3::NEG_Y, 18.0, floor).is_none());
-        assert!(raycast(Vec3::new(0.5, 3.5, 0.5), Vec3::Y, 100.0, floor).is_none());
+        assert!(raycast(vec3(0.5, 30.5, 0.5), Vec3::NEG_Y, 18.0, floor).is_none());
+        assert!(raycast(vec3(0.5, 3.5, 0.5), Vec3::Y, 100.0, floor).is_none());
     }
 
     #[test]

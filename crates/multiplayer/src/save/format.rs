@@ -364,7 +364,7 @@ pub fn read_journal(bytes: &[u8]) -> Result<JournalContents, SaveError> {
 pub(super) mod tests {
     use std::sync::{Arc, LazyLock};
 
-    use bevy::math::IVec3;
+    use bevy::math::{IVec3, ivec3, vec3};
     use nice_voxels_base::terrain::Hills;
     use nice_voxels_modding::{Game, ModdingPlugin, registered_by};
     use nice_voxels_world::{EditOp, EditShape, MAX_ID_BYTES, MaterialRegistry, Voxel, replay};
@@ -397,7 +397,7 @@ pub(super) mod tests {
 
     pub fn pose(x: f32) -> SavedPose {
         SavedPose {
-            eye: Vec3::new(x, 2.0, 3.0),
+            eye: vec3(x, 2.0, 3.0),
             yaw: 1.0,
             pitch: -0.5,
         }
@@ -405,7 +405,7 @@ pub(super) mod tests {
 
     pub fn edit(i: i32) -> EditCommand {
         EditCommand {
-            shape: EditShape::Voxel(IVec3::new(i * 7, 200, i % 5)),
+            shape: EditShape::Voxel(ivec3(i * 7, 200, i % 5)),
             op: EditOp::Place(Voxel::from_number(1 + (i % 8) as u16)),
         }
     }

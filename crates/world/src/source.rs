@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 
-use glam::IVec3;
+use glam::ivec3;
 
 use crate::chunk::{AIR, Chunk, Voxel};
 use crate::face_mask::FaceMask;
@@ -34,8 +34,7 @@ pub trait ChunkSource: Send + Sync {
     /// Whether any full-detail voxel from `min` (inclusive) to `max` (exclusive) is solid.
     fn any_solid(&self, min: VoxelPos, max: VoxelPos) -> bool {
         (min.y..max.y).any(|y| {
-            (min.x..max.x)
-                .any(|x| (min.z..max.z).any(|z| self.voxel(0, IVec3::new(x, y, z)) != AIR))
+            (min.x..max.x).any(|x| (min.z..max.z).any(|z| self.voxel(0, ivec3(x, y, z)) != AIR))
         })
     }
 
@@ -112,12 +111,14 @@ pub fn border_masks(
 
 #[cfg(test)]
 mod tests {
+    use glam::IVec3;
+
     use super::*;
     use crate::bumps::Bumps;
     use crate::chunk::CHUNK_SIZE;
     use crate::face_mask::row_bit;
     use crate::mesh::ChunkMesher;
-    use crate::positions::{Axis, LocalPos};
+    use crate::positions::{Axis, local_pos};
 
     #[test]
     fn face_masks_match_chunks() {
@@ -157,9 +158,9 @@ mod tests {
                         (0..CHUNK_SIZE).flat_map(|r| (0..CHUNK_SIZE).map(move |b| (r, b)))
                     {
                         let local = match face.axis() {
-                            Axis::X => LocalPos::new(layer, row, bit),
-                            Axis::Y => LocalPos::new(row, layer, bit),
-                            Axis::Z => LocalPos::new(bit, row, layer),
+                            Axis::X => local_pos(layer, row, bit),
+                            Axis::Y => local_pos(row, layer, bit),
+                            Axis::Z => local_pos(bit, row, layer),
                         };
                         let p = neighbour.origin() + local.as_ivec3();
                         let same = solid(level, p);
@@ -167,7 +168,7 @@ mod tests {
                         // The finer voxels in `p` that touch the chunk.
                         let fine = level == 0
                             || (0..8)
-                                .map(|i| p * 2 + IVec3::new(i & 1, i >> 1 & 1, i >> 2))
+                                .map(|i| p * 2 + ivec3(i & 1, i >> 1 & 1, i >> 2))
                                 .filter(|&f| {
                                     let beside = f - face.direction();
                                     beside.div_euclid(IVec3::splat(2)) != p
@@ -303,7 +304,7 @@ mod tests {
         // The corner where eight chunks meet, in the chunk layer holding the ground there.
         let size = CHUNK_SIZE as i32;
         let h = terrain.height(size, size);
-        let corner = IVec3::new(size, h - h.rem_euclid(size) + size, size);
+        let corner = ivec3(size, h - h.rem_euclid(size) + size, size);
         let world = EditedWorld::new(terrain);
         // Dig and build 1 m blocks all round the corner.
         let mut i = 0;
@@ -316,7 +317,7 @@ mod tests {
                     } else {
                         EditOp::Place(WOOD)
                     };
-                    let cell = EditShape::block_of(corner) + IVec3::new(x, y, z);
+                    let cell = EditShape::block_of(corner) + ivec3(x, y, z);
                     if (x + y + z) % 2 == 0 {
                         world.apply(&EditCommand {
                             shape: EditShape::Block(cell),
@@ -332,7 +333,7 @@ mod tests {
             for x in -1..=0 {
                 for y in -1..=0 {
                     for z in -1..=0 {
-                        let pos = around + IVec3::new(x, y, z);
+                        let pos = around + ivec3(x, y, z);
                         for face in Face::ALL {
                             steps += check_border(&world, level, pos, face, 0);
                             if (pos + face.direction()).parent() != pos.parent() {

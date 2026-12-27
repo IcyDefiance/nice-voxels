@@ -1,6 +1,6 @@
 //! One tick of walking, falling or flying.
 
-use glam::{DVec2, DVec3, Vec2, Vec3};
+use glam::{DVec2, DVec3, Vec2, Vec3, dvec3};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -195,7 +195,7 @@ fn accelerate(state: &mut PlayerState, input: &WalkInput) {
         AIR_ACCELERATION
     };
 
-    let wanted = DVec3::new(direction.x, 0.0, direction.y) * speed;
+    let wanted = dvec3(direction.x, 0.0, direction.y) * speed;
     let now = state.velocity.with_y(0.0);
     let new = now + (wanted - now).clamp_length_max(acceleration * TICK);
     state.velocity = new.with_y(state.velocity.y);

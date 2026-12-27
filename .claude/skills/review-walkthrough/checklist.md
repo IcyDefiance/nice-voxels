@@ -8,38 +8,38 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 
 ## World crate: storage
 
-- [x] crates/world/src/lib.rs @ 7f351cb06bdb
+- [x] crates/world/src/lib.rs @ 201e4f135f11
 - [x] crates/world/src/material.rs @ 2aa1c3098f61
 - [x] crates/world/src/packed.rs @ 495ed4400c2b
-- [x] crates/world/src/chunk.rs @ fc853a6534e4
-- [x] crates/world/src/positions.rs @ 11b0ef6c6fbe
+- [x] crates/world/src/chunk.rs @ 94757e42c24f
+- [x] crates/world/src/positions.rs @ 88dec0bb99b2
 
 ## World crate: generators and meshing
 
-- [x] crates/world/src/face_mask.rs @ 1c05b8ec479f
-- [x] crates/world/src/source.rs @ 133f8b41330b
-- [x] crates/world/src/generator.rs @ 06402af5c3fe
-- [x] crates/world/src/bumps.rs @ be97ae9d0d54
-- [x] crates/world/src/mesh.rs @ 3ccba6b6d66b
+- [x] crates/world/src/face_mask.rs @ 374701ad2ee5
+- [x] crates/world/src/source.rs @ 987633d4957d
+- [x] crates/world/src/generator.rs @ 43653a1d1940
+- [x] crates/world/src/bumps.rs @ 14c40e18633c
+- [x] crates/world/src/mesh.rs @ ebd73577f3b3
 - [x] crates/world/src/lod.rs @ a3a0759264b7
-- [x] crates/world/src/lod_tree.rs @ b4fc957b4bea
+- [x] crates/world/src/lod_tree.rs @ a05f7eb1b7d2
 
 ## World crate: editing
 
-- [x] crates/world/src/edit.rs @ b77f9f9366e6
+- [x] crates/world/src/edit.rs @ 3debfaab8da3
 - [x] crates/world/src/diff.rs @ 2131e62b0bca
-- [x] crates/world/src/edited.rs @ 551d3875adf5
-- [x] crates/world/src/replay.rs @ 85f4a2cd56ec
-- [x] crates/world/src/raycast.rs @ d18cf74e85fb
+- [x] crates/world/src/edited.rs @ 074464f47f16
+- [x] crates/world/src/replay.rs @ 7236608c6cd1
+- [x] crates/world/src/raycast.rs @ 0c6aec05250d
 
 ## World crate: player movement
 
 - [x] crates/world/src/player/mod.rs @ ee9846c90a34
 - [x] crates/world/src/player/feel.rs @ 8e28bc4cf270
-- [x] crates/world/src/player/collision.rs @ 9596821e3247
-- [x] crates/world/src/player/walk.rs @ c9641877c3a4
-- [x] crates/world/src/player/place.rs @ 88da24ce8c1e
-- [x] crates/world/src/player/tests.rs @ f9eaaeb82d00
+- [x] crates/world/src/player/collision.rs @ cb8a922e2dce
+- [x] crates/world/src/player/walk.rs @ 141e84cd836b
+- [x] crates/world/src/player/place.rs @ 39317fe47d30
+- [x] crates/world/src/player/tests.rs @ 7b315505c61b
 
 ## World crate: benchmarks
 

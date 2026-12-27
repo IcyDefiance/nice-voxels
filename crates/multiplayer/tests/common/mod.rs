@@ -214,7 +214,7 @@ impl Random {
     /// A random edit near the ground, within `spread` voxels of the origin.
     pub fn command(&mut self, terrain: &Hills, spread: i32) -> EditCommand {
         let (x, z) = (self.next(spread), self.next(spread));
-        let at = IVec3::new(x, terrain.height(x, z) + self.next(12) - 6, z);
+        let at = ivec3(x, terrain.height(x, z) + self.next(12) - 6, z);
         let shape = match self.next(2) {
             0 => EditShape::Voxel(at),
             _ => EditShape::block_at(at),
@@ -304,13 +304,13 @@ pub fn saved_config(temp: &Path) -> ServerConfig {
 /// Edits that a player can make one after another without moving: a pillar in the air.
 pub fn place(i: i32) -> EditCommand {
     EditCommand {
-        shape: EditShape::Voxel(pillar() + IVec3::new(i % 8, i / 64, i / 8 % 8)),
+        shape: EditShape::Voxel(pillar() + ivec3(i % 8, i / 64, i / 8 % 8)),
         op: EditOp::Place(WOOD),
     }
 }
 
 pub fn pillar() -> IVec3 {
-    IVec3::new(4, terrain().height(4, 4) + 12, 4)
+    ivec3(4, terrain().height(4, 4) + 12, 4)
 }
 
 /// How many of the edits by [`place`] a world has. None may be missing before the last.

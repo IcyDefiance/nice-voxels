@@ -5,7 +5,10 @@ mod common;
 
 use std::time::Duration;
 
-use bevy::{math::DVec3, prelude::*};
+use bevy::{
+    math::{DVec3, dvec3},
+    prelude::*,
+};
 use common::*;
 use nice_voxels_multiplayer::{
     client::{EditRequest, MovementSystems, PlayerControl},
@@ -27,7 +30,7 @@ const WORLD: usize = 3;
 
 fn walking(x: f32, z: f32) -> WalkInput {
     WalkInput {
-        direction: Vec2::new(x, z),
+        direction: vec2(x, z),
         ..default()
     }
 }
@@ -165,7 +168,7 @@ fn blocks_in_someones_way_leave_everyone_agreeing() {
                 let feet = player(&app).state().feet.floor().as_ivec3();
                 for y in -1..4 {
                     for z in -3..4 {
-                        edit(&mut builder, block(feet + IVec3::new(0, y, z)));
+                        edit(&mut builder, block(feet + ivec3(0, y, z)));
                     }
                 }
             }
@@ -382,7 +385,7 @@ fn nobody_builds_into_players() {
 /// The voxel furthest behind and above the player that they can still reach, and the next one.
 fn edge_of_reach(state: &PlayerState) -> [IVec3; 2] {
     let eye = state.eye() / VOXEL_SIZE;
-    let along = |i: i32| (eye + DVec3::new(-0.6, 0.8, 0.0) * f64::from(i) * VOXEL_SIZE).floor();
+    let along = |i: i32| (eye + dvec3(-0.6, 0.8, 0.0) * f64::from(i) * VOXEL_SIZE).floor();
     let mut voxels = (0..200).map(|i| along(i).as_ivec3());
     let mut last = voxels.next().unwrap();
     let next = voxels

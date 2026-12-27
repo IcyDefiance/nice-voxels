@@ -89,7 +89,7 @@ fn delay() {
     run_until("joining", &mut [&mut host, &mut a, &mut b], |apps| {
         apps.iter().all(|c| is_playing(c))
     });
-    let at = IVec3::new(0, terrain().height(0, 0) + 10, 0);
+    let at = ivec3(0, terrain().height(0, 0) + 10, 0);
     let mut random = Random(3);
     let mut times: Vec<f64> = (0..300)
         .map(|i| {

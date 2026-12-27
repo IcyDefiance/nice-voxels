@@ -104,7 +104,7 @@ fn read_keys(
     let axis = |forwards, backwards| {
         f32::from(u8::from(keys.pressed(forwards))) - f32::from(u8::from(keys.pressed(backwards)))
     };
-    let along = Vec3::new(
+    let along = vec3(
         axis(KeyCode::KeyD, KeyCode::KeyA),
         0.0,
         axis(KeyCode::KeyS, KeyCode::KeyW),
