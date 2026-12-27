@@ -5,7 +5,7 @@ use std::array;
 use glam::{BVec3, IVec3};
 
 use crate::chunk::{CHUNK_SIZE, FULL_ROW};
-use crate::positions::{Axis, Face, LocalPos};
+use crate::positions::{Axis, Face, LocalPos, local_pos};
 
 /// Which voxels in one outer layer of a chunk are solid: one bit per voxel, in 62 rows.
 ///
@@ -31,9 +31,9 @@ impl FaceMask {
 
         // Asking for the axis for every voxel is slower.
         Self(match face.axis() {
-            Axis::X => array::from_fn(|y| mask_row(|z| solid(LocalPos::new(layer, y, z)))),
-            Axis::Y => array::from_fn(|x| mask_row(|z| solid(LocalPos::new(x, layer, z)))),
-            Axis::Z => array::from_fn(|y| mask_row(|x| solid(LocalPos::new(x, y, layer)))),
+            Axis::X => array::from_fn(|y| mask_row(|z| solid(local_pos(layer, y, z)))),
+            Axis::Y => array::from_fn(|x| mask_row(|z| solid(local_pos(x, layer, z)))),
+            Axis::Z => array::from_fn(|y| mask_row(|x| solid(local_pos(x, y, layer)))),
         })
     }
 

@@ -467,6 +467,8 @@ impl LodTree {
 
 #[cfg(test)]
 mod tests {
+    use glam::dvec3;
+
     use super::*;
 
     /// A small, repeatable random number generator.
@@ -556,14 +558,14 @@ mod tests {
         for seed in 0..12 {
             let mut random = Random(seed);
             let mut tree = LodTree::new(settings(2000.0), -60..60);
-            let mut camera = DVec3::new(0.0, 200.0, 0.0);
+            let mut camera = dvec3(0.0, 200.0, 0.0);
             let mut speed = DVec3::ZERO;
             // What a renderer would be holding.
             let (mut loaded, mut drawn) = (FxHashSet::default(), FxHashSet::default());
             for step in 0..400 {
                 if step % 40 == 0 {
                     let axis = |r: &mut Random| (r.unit() - 0.5) * 300.0;
-                    speed = DVec3::new(
+                    speed = dvec3(
                         axis(&mut random),
                         axis(&mut random) / 8.0,
                         axis(&mut random),
@@ -640,7 +642,7 @@ mod tests {
     #[test]
     fn edited_chunks_outside_the_surface_are_drawn() {
         let mut tree = LodTree::new(settings(2000.0), -60..60);
-        tree.set_camera(DVec3::new(0.0, 200.0, 0.0));
+        tree.set_camera(dvec3(0.0, 200.0, 0.0));
         settle(&mut tree);
         // Chunk y = 3 starts at 186 voxels, well above the surface.
         let high = Node {
@@ -650,7 +652,7 @@ mod tests {
         assert!(!tree.shown.contains(&high));
         assert!(tree.add_content(high.pos));
         assert!(!tree.add_content(high.pos), "nothing new the second time");
-        tree.set_camera(DVec3::new(0.0, 200.0, 0.0));
+        tree.set_camera(dvec3(0.0, 200.0, 0.0));
         settle(&mut tree);
         check(&tree);
         assert!(tree.shown.contains(&high));

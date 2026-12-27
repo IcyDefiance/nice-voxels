@@ -200,7 +200,7 @@ fn edits_are_limited() {
     };
     let mut server = server::build(&config, [server_end]).unwrap();
     let world = server_world(&server);
-    let ground = IVec3::new(4, terrain().height(0, 0) + 12, 0);
+    let ground = ivec3(4, terrain().height(0, 0) + 12, 0);
     let edit = |id, at| ActionMessage::Edit {
         id,
         command: place(at),
@@ -214,7 +214,7 @@ fn edits_are_limited() {
     send(&end, HELLO, &hello(&server));
     update(&mut server, 3);
     // Too far away, inside the player, and outside the world.
-    let inside = IVec3::new(0, terrain().height(0, 0) + 4, 0);
+    let inside = ivec3(0, terrain().height(0, 0) + 4, 0);
     for (id, at) in [(1, ground + IVec3::Y * 24), (2, inside), (3, IVec3::MAX)] {
         send(&end, ACTION, &edit(id, at));
     }
@@ -248,7 +248,7 @@ fn a_refused_edit_is_taken_back() {
     run_until("joining", &mut [&mut server, &mut app], |apps| {
         is_playing(apps[1])
     });
-    let at = IVec3::new(0, terrain().height(0, 0) + 100, 0);
+    let at = ivec3(0, terrain().height(0, 0) + 100, 0);
     edit(&mut app, place(at));
     app.update();
     let world = client_world(&app);
@@ -298,7 +298,7 @@ fn nonsense_from_clients_does_no_harm() {
     let mut server = server::build(&config, ends.into_iter().chain([good_end])).unwrap();
     let mut good = join_local(good);
     let hello = hello(&server);
-    let command = place(IVec3::new(0, terrain().height(0, 0), 0));
+    let command = place(ivec3(0, terrain().height(0, 0), 0));
 
     let samples = [
         postcard::to_stdvec(&hello).unwrap(),
@@ -381,7 +381,7 @@ fn an_unknown_channel_over_the_network_only_disconnects_the_sender() {
         |apps| clients(apps[0]) == 1,
     );
     // The other client doesn't notice.
-    let at = IVec3::new(0, terrain().height(0, 0) + 10, 0);
+    let at = ivec3(0, terrain().height(0, 0) + 10, 0);
     edit(&mut good, place(at));
     run_until("editing", &mut [&mut server, &mut good], |apps| {
         server_world(apps[0]).voxel(0, at) == WOOD

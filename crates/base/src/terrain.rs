@@ -319,7 +319,7 @@ mod tests {
         let ground = terrain(1, 300.0);
         let built = hills().build(1, 300.0, &materials);
         let id = |x: i32, z: i32, depth: i32| {
-            let at = IVec3::new(x, ground.height(x, z) - depth, z);
+            let at = ivec3(x, ground.height(x, z) - depth, z);
             &*materials.get(built.voxel(0, at)).unwrap().id
         };
         assert_eq!(id(0, 0, 5), "base:dirt");

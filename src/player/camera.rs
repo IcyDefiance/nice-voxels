@@ -136,7 +136,7 @@ mod tests {
     #[test]
     fn steps_look_smooth() {
         let (body, seen) = roughest(WalkInput {
-            direction: Vec2::new(0.8, 0.6),
+            direction: vec2(0.8, 0.6),
             sprint: true,
             ..default()
         });

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
-use glam::IVec3;
+use glam::ivec3;
 
 use crate::chunk::{AIR, CHUNK_SIZE, CHUNK_VOLUME, Voxel};
 use crate::material::{MaterialRegistry, RegisterError, is_valid_id};
@@ -141,7 +141,7 @@ fn hash_samples(source: &dyn ChunkSource) -> u64 {
 /// The height above the highest solid voxel in a column.
 fn ground(source: &dyn ChunkSource, x: i32, z: i32) -> i32 {
     let range = source.surface_range();
-    let solid = |&y: &i32| source.voxel(0, IVec3::new(x, y, z)) != AIR;
+    let solid = |&y: &i32| source.voxel(0, ivec3(x, y, z)) != AIR;
 
     range
         .clone()
@@ -250,12 +250,7 @@ mod tests {
         let materials = materials(&ids);
         let source = bumps("test:bumps").build(1, 30.0, &materials);
         let top = ground(&*source, 5, 9) - 1;
-        let id = |y| {
-            &*materials
-                .get(source.voxel(0, IVec3::new(5, y, 9)))
-                .unwrap()
-                .id
-        };
+        let id = |y| &*materials.get(source.voxel(0, ivec3(5, y, 9))).unwrap().id;
         assert_eq!(top + 1, Bumps::new(1, 30.0).height(5, 9));
         assert_eq!(id(top), "test:grass");
         assert_eq!(id(top - 1), "test:dirt");

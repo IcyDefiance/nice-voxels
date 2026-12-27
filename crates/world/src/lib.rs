@@ -44,7 +44,8 @@ pub use material::{
 };
 pub use mesh::{ChunkMesher, Quad};
 pub use positions::{
-    Axis, ChunkPos, Face, LocalPos, VOXEL_SIZE, VOXEL_SIZE_F32, VoxelPos, WORLD_LIMIT, split,
+    Axis, ChunkPos, Face, LocalPos, VOXEL_SIZE, VOXEL_SIZE_F32, VoxelPos, WORLD_LIMIT, local_pos,
+    split,
 };
 pub use raycast::{Hit, raycast};
 pub use replay::replay;

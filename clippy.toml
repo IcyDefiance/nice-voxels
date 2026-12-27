@@ -1,2 +1,22 @@
 # Require `bevy_ecs::children!` to use `[]` braces, instead of `()` or `{}`.
 standard-macro-braces = [{ name = "children", brace = "[" }]
+
+# Vectors are created with the shorter functions, such as `vec3(x, y, z)`.
+disallowed-methods = [
+    { path = "glam::Vec2::new", replacement = "glam::vec2" },
+    { path = "glam::Vec3::new", replacement = "glam::vec3" },
+    { path = "glam::Vec3A::new", replacement = "glam::vec3a" },
+    { path = "glam::Vec4::new", replacement = "glam::vec4" },
+    { path = "glam::DVec2::new", replacement = "glam::dvec2" },
+    { path = "glam::DVec3::new", replacement = "glam::dvec3" },
+    { path = "glam::DVec4::new", replacement = "glam::dvec4" },
+    { path = "glam::IVec2::new", replacement = "glam::ivec2" },
+    { path = "glam::IVec3::new", replacement = "glam::ivec3" },
+    { path = "glam::IVec4::new", replacement = "glam::ivec4" },
+    { path = "glam::UVec2::new", replacement = "glam::uvec2" },
+    { path = "glam::UVec3::new", replacement = "glam::uvec3" },
+    { path = "glam::UVec4::new", replacement = "glam::uvec4" },
+    { path = "glam::USizeVec2::new", replacement = "glam::usizevec2" },
+    { path = "glam::USizeVec3::new", replacement = "glam::usizevec3" },
+    { path = "glam::USizeVec4::new", replacement = "glam::usizevec4" },
+]

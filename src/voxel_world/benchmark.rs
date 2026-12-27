@@ -77,7 +77,7 @@ pub fn plugin(app: &mut App) {
         edit_limits: EditLimits::NONE,
         ..NewWorld::default().0
     };
-    let mut size = UVec2::new(2560, 1440);
+    let mut size = uvec2(2560, 1440);
     let mut screenshots = None;
     let mut args = std::env::args().skip(1).filter(|a| a != "--benchmark");
     while let Some(flag) = args.next() {
@@ -92,7 +92,7 @@ pub fn plugin(app: &mut App) {
             "--shadows" => view.shadow_distance = number(),
             "--size" => {
                 let (w, h) = value.split_once('x').expect("expected <width>x<height>");
-                size = UVec2::new(w.parse().unwrap(), h.parse().unwrap());
+                size = uvec2(w.parse().unwrap(), h.parse().unwrap());
             }
             "--screenshots" => screenshots = Some(PathBuf::from(value)),
             _ => panic!("unknown flag {flag}"),
@@ -186,7 +186,7 @@ fn hills(world: &WorldSettings) -> Hills {
 fn place_camera(mut camera: Single<&mut Transform, With<Camera3d>>, world: Res<WorldSettings>) {
     let ground = hills(&world).height(0, 0) as f32 * VOXEL_SIZE_F32;
     **camera = Transform::from_xyz(0.0, ground + START_HEIGHT, 0.0)
-        .looking_to(Vec3::new(1.0, -0.15, 1.0), Vec3::Y);
+        .looking_to(vec3(1.0, -0.15, 1.0), Vec3::Y);
 }
 
 fn start_clock(mut benchmark: ResMut<Benchmark>) {
@@ -241,7 +241,7 @@ fn run(
             benchmark.backlog += streamer.backlog();
             if let Phase::Fly(speed) = benchmark.phase {
                 // Follow the ground from a steady height, and look along the path.
-                let step = Vec3::new(1.0, 0.0, 0.3).normalize() * speed * frame.as_secs_f32();
+                let step = vec3(1.0, 0.0, 0.3).normalize() * speed * frame.as_secs_f32();
                 camera.translation += step;
                 let terrain = terrain.get_or_insert_with(|| hills(&world));
                 let voxel = (camera.translation / VOXEL_SIZE_F32).as_ivec3();
@@ -380,7 +380,7 @@ const EDIT_EVERY: u32 = 3;
 /// Where an edit phase edits, just above the ground near the starting point.
 fn edit_shape(case: usize, terrain: &Hills) -> EditShape {
     let size = nice_voxels_world::CHUNK_SIZE as i32;
-    let above = |x, z| IVec3::new(x, terrain.height(x, z) + 1, z);
+    let above = |x, z| ivec3(x, terrain.height(x, z) + 1, z);
     match case {
         0 => EditShape::Voxel(above(size / 2, size / 2)),
         1 => EditShape::Voxel(above(size - 1, size / 2)),
@@ -391,7 +391,7 @@ fn edit_shape(case: usize, terrain: &Hills) -> EditShape {
             if k % 2 == 0 {
                 k += if ground > k * size { 1 } else { -1 };
             }
-            let corner = IVec3::new(size, k * size, size);
+            let corner = ivec3(size, k * size, size);
             EditShape::block_at(corner)
         }
     }

@@ -37,7 +37,7 @@ fn spawn_sun(mut commands: Commands, settings: Res<VoxelViewSettings>) {
             ..default()
         }
         .build(),
-        Transform::default().looking_to(Vec3::new(-0.6, -0.8, -0.35), Vec3::Y),
+        Transform::default().looking_to(vec3(-0.6, -0.8, -0.35), Vec3::Y),
     ));
 }
 

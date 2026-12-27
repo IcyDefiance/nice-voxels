@@ -1,7 +1,10 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use bevy::{app::App, math::IVec3};
+use bevy::{
+    app::App,
+    math::{IVec3, ivec3},
+};
 use nice_voxels_modding::{Game, Material, ModdingPlugin, RegisterExt, registered_by};
 use nice_voxels_world::{
     AIR, CHUNK_VOLUME, ChunkSource, EditOp, EditShape, MAX_MATERIALS, MISSING, Voxel,
@@ -46,7 +49,7 @@ fn edits(seed: u64, count: usize, spread: i32) -> Vec<EditCommand> {
     };
     let one = |_| {
         let (x, z) = (next(spread), next(spread));
-        let at = IVec3::new(x, terrain.height(x, z) + next(12) - 6, z);
+        let at = ivec3(x, terrain.height(x, z) + next(12) - 6, z);
         EditCommand {
             shape: match next(2) {
                 0 => EditShape::Voxel(at),
@@ -130,7 +133,7 @@ fn loads_the_same_world_through_journals_and_merges() {
 #[test]
 fn undone_edits_leave_nothing() {
     let (_temp, folder) = create();
-    let at = EditShape::Block(IVec3::new(15, 200, 15));
+    let at = EditShape::Block(ivec3(15, 200, 15));
     let [place, remove] =
         [EditOp::Place(WOOD), EditOp::Remove].map(|op| EditCommand { shape: at, op });
     let (mut files, _) = open(&folder).unwrap();
@@ -506,14 +509,14 @@ fn mods_can_come_and_go() {
     let bytes = |files: Vec<(PathBuf, Vec<u8>)>| files.into_iter().map(|f| f.1).collect::<Vec<_>>();
     assert_eq!(bytes(contents(kept)), bytes(before));
     let block = |y, op| EditCommand {
-        shape: EditShape::Block(IVec3::new(3, y, 3)),
+        shape: EditShape::Block(ivec3(3, y, 3)),
         op,
     };
     write(&mut files, &[60, 61].map(|y| block(y, EditOp::Place(ore))));
     drop(files);
 
     // The mod is gone. The player hears of it once.
-    let at = |y| IVec3::new(3, y, 3) * 4;
+    let at = |y| ivec3(3, y, 3) * 4;
     for first in [true, false] {
         let (mut files, loaded) = open(&folder).unwrap();
         assert_eq!(
@@ -546,7 +549,7 @@ fn mods_can_come_and_go() {
 
 /// Voxels in the air: of `material` in the save and in the journal, at the returned places.
 fn place_in_both(files: &mut WorldFiles, material: Voxel, x: i32) -> [IVec3; 2] {
-    let places = [200, 210].map(|y| IVec3::new(x, y, 0));
+    let places = [200, 210].map(|y| ivec3(x, y, 0));
     let edits = places.map(|at| EditCommand {
         shape: EditShape::Voxel(at),
         op: EditOp::Place(material),
@@ -604,7 +607,7 @@ fn a_backup_from_before_a_mod_can_be_restored() {
     write(
         &mut files,
         &[EditCommand {
-            shape: EditShape::Voxel(IVec3::new(0, 200, 0)),
+            shape: EditShape::Voxel(ivec3(0, 200, 0)),
             op: EditOp::Place(WOOD),
         }],
     );

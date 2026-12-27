@@ -1,4 +1,4 @@
-use glam::{DVec3, IVec3, Vec2, Vec3};
+use glam::{DVec3, IVec3, Vec2, Vec3, dvec3, ivec3, vec2, vec3};
 
 use super::{feel::*, *};
 use crate::{
@@ -26,7 +26,7 @@ fn flat() -> Shape<impl Fn(VoxelPos) -> bool> {
 
 fn towards(x: f32, z: f32) -> WalkInput {
     WalkInput {
-        direction: Vec2::new(x, z),
+        direction: vec2(x, z),
         ..WalkInput::default()
     }
 }
@@ -85,7 +85,7 @@ fn walk(
 
 /// Standing on the ground at `(x, z)`.
 fn standing(x: f64, z: f64, solids: &impl Solids) -> PlayerState {
-    let state = walk(PlayerState::at(DVec3::new(x, 0.0, z)), STILL, 0.1, solids);
+    let state = walk(PlayerState::at(dvec3(x, 0.0, z)), STILL, 0.1, solids);
     assert!(state.grounded);
     state
 }
@@ -133,7 +133,7 @@ fn impossible_input_does_nothing() {
 #[test]
 fn impossible_states_are_not_valid() {
     let limit = f64::from(WORLD_LIMIT) * VOXEL_SIZE;
-    let good = PlayerState::at(DVec3::new(limit, -limit, 0.0));
+    let good = PlayerState::at(dvec3(limit, -limit, 0.0));
     assert!(good.is_valid());
 
     let is_valid = |change: &dyn Fn(&mut PlayerState)| {
@@ -171,10 +171,10 @@ fn states_stay_valid() {
             let mut any = || number[random.next(8) as usize];
             let (x, y, z) = (any(), any(), any());
             let input = if random.next(4) == 0 {
-                PlayerInput::Fly(Vec3::new(x, y, z))
+                PlayerInput::Fly(vec3(x, y, z))
             } else {
                 PlayerInput::Walk(WalkInput {
-                    direction: Vec2::new(x, z),
+                    direction: vec2(x, z),
                     sprint: random.next(2) == 0,
                     jump: random.next(3) == 0,
                     crouch: random.next(4) == 0,
@@ -201,7 +201,7 @@ fn sweeps_stop_at_the_first_solid_voxel() {
             let error = f64::from(random.next(3) - 1) * 1e-7;
             f64::from(random.next(80)) * VOXEL_SIZE + WIDTH / 2.0 + error
         };
-        let feet = DVec3::new(coordinate(), coordinate(), coordinate());
+        let feet = dvec3(coordinate(), coordinate(), coordinate());
         let body = Body::new(feet, false);
         if !body.is_free(&world) {
             continue;
@@ -254,9 +254,9 @@ fn slides_along_walls_and_stops_in_corners() {
     let pillar = Shape(|p: VoxelPos| p.x.abs() < 4 && p.z.abs() < 4);
     for i in 0..64 {
         let angle = f64::from(i) / 64.0 * std::f64::consts::TAU;
-        let from = DVec3::new(angle.cos(), 0.0, angle.sin()) * 3.0;
+        let from = dvec3(angle.cos(), 0.0, angle.sin()) * 3.0;
         let start = standing(from.x, from.z, &pillar);
-        let aim = (DVec3::new(0.9, 0.0, -0.8) - from).as_vec3();
+        let aim = (dvec3(0.9, 0.0, -0.8) - from).as_vec3();
         let end = walk(start, towards(aim.x, aim.z), 3.0, &pillar);
 
         // The same with x and z swapped.
@@ -280,14 +280,14 @@ fn thin_floors_and_walls_hold_at_any_speed() {
     let floor = Shape(|p: VoxelPos| p.y == 400);
     for speed in [TERMINAL_SPEED, 1e4] {
         for offset in 0..20 {
-            let mut state = PlayerState::at(DVec3::new(0.0, 160.0 + f64::from(offset) * 0.13, 0.0));
+            let mut state = PlayerState::at(dvec3(0.0, 160.0 + f64::from(offset) * 0.13, 0.0));
             state.velocity.y = -speed;
             let end = walk(state, STILL, 3.0, &floor);
             assert_near(end.feet.y, 100.25);
         }
     }
     let wall = Shape(|p: VoxelPos| p.x == 40);
-    let mut state = PlayerState::at(DVec3::new(0.0, 1.0, 0.0));
+    let mut state = PlayerState::at(dvec3(0.0, 1.0, 0.0));
     state.velocity.x = 1e4;
     let end = walk(state, STILL, 1.0, &wall);
     assert_near(end.feet.x, 10.0 - WIDTH / 2.0);
@@ -299,12 +299,12 @@ fn box_queries_match_single_voxels() {
     let ground = terrain.height(60, 60);
     let world = EditedWorld::new(terrain);
     for i in 0..60 {
-        let cell = EditShape::block_of(IVec3::new(40 + i, ground + i % 7 * 4, 62 + i % 9));
+        let cell = EditShape::block_of(ivec3(40 + i, ground + i % 7 * 4, 62 + i % 9));
         world.apply(&EditCommand {
             shape: EditShape::Block(cell),
             op: EditOp::Place(WOOD),
         });
-        let below = EditShape::Voxel(IVec3::new(55 + i % 13, ground - i % 5, 57 + i % 11));
+        let below = EditShape::Voxel(ivec3(55 + i % 13, ground - i % 5, 57 + i % 11));
         world.apply(&EditCommand {
             shape: below,
             op: EditOp::Remove,
@@ -312,8 +312,8 @@ fn box_queries_match_single_voxels() {
     }
     let (mut solid, mut free) = (0, 0);
     for i in 0..20_000 {
-        let min = IVec3::new(50 + i % 17, ground - 8 + i % 23, 50 + i % 19);
-        let max = min + IVec3::new(i % 4, i % 5, i % 6);
+        let min = ivec3(50 + i % 17, ground - 8 + i % 23, 50 + i % 19);
+        let max = min + ivec3(i % 4, i % 5, i % 6);
         let expected = voxels_in(min, max).any(|p| world.voxel(0, p) != AIR);
         assert_eq!(world.any_solid(min, max), expected, "{min} to {max}");
         *(if expected { &mut solid } else { &mut free }) += 1;
@@ -323,19 +323,16 @@ fn box_queries_match_single_voxels() {
 
 #[test]
 fn placing_into_a_body() {
-    let body = Body::new(DVec3::new(0.5, 1.0, 0.5), false);
+    let body = Body::new(dvec3(0.5, 1.0, 0.5), false);
     let fills = |shape, op| body.is_filled_by(&EditCommand { shape, op });
     let place = EditOp::Place(WOOD);
-    assert!(fills(EditShape::Block(IVec3::new(0, 1, 0)), place));
-    assert!(fills(EditShape::Voxel(IVec3::new(2, 11, 2)), place));
+    assert!(fills(EditShape::Block(ivec3(0, 1, 0)), place));
+    assert!(fills(EditShape::Voxel(ivec3(2, 11, 2)), place));
     // Right under the feet, over the head and beside.
     assert!(!fills(EditShape::Block(IVec3::ZERO), place));
-    assert!(!fills(EditShape::Voxel(IVec3::new(2, 12, 2)), place));
-    assert!(!fills(EditShape::Block(IVec3::new(1, 1, 0)), place));
-    assert!(!fills(
-        EditShape::Block(IVec3::new(0, 1, 0)),
-        EditOp::Remove
-    ));
+    assert!(!fills(EditShape::Voxel(ivec3(2, 12, 2)), place));
+    assert!(!fills(EditShape::Block(ivec3(1, 1, 0)), place));
+    assert!(!fills(EditShape::Block(ivec3(0, 1, 0)), EditOp::Remove));
 }
 
 // Steps and slopes
@@ -420,7 +417,7 @@ fn sprinting_down_steep_slopes_is_falling() {
     for (run, falls) in [(2, false), (1, true)] {
         let world = Shape(move |p: VoxelPos| p.x < 0 && p.y < 2 * -p.x.div_euclid(run));
         let sprint = sprint(towards(1.0, 0.0));
-        let mut state = PlayerState::at(DVec3::new(-10.0, 0.0, 0.0));
+        let mut state = PlayerState::at(dvec3(-10.0, 0.0, 0.0));
         state.feet.y = f64::from(2 * (41 / run + 1)) * VOXEL_SIZE;
         state = walk(state, STILL, 0.5, &world);
         let mut fell = false;
@@ -511,11 +508,7 @@ fn flying_passes_through_everything_and_ends_free() {
 #[test]
 fn stopping_to_fly_stops_the_player() {
     let start = PlayerState::at(DVec3::Y * 10.0);
-    let flying = step(
-        start,
-        &PlayerInput::Fly(Vec3::new(50.0, 50.0, 0.0)),
-        &flat(),
-    );
+    let flying = step(start, &PlayerInput::Fly(vec3(50.0, 50.0, 0.0)), &flat());
     let end = walk(flying, STILL, TICK, &flat());
     assert_near(end.feet.x, flying.feet.x);
     assert!(end.feet.y < flying.feet.y);
@@ -612,11 +605,8 @@ fn spawning() {
     assert!(untouched.length() < 10.0);
 
     // A pit and a tower near the origin are avoided.
-    let origin = EditShape::block_of(IVec3::new(0, terrain().height(0, 0), 0));
-    let (low, high) = (
-        origin - IVec3::new(10, 30, 10),
-        origin + IVec3::new(11, 8, 11),
-    );
+    let origin = EditShape::block_of(ivec3(0, terrain().height(0, 0), 0));
+    let (low, high) = (origin - ivec3(10, 30, 10), origin + ivec3(11, 8, 11));
     edit_blocks(&world, low, high, EditOp::Remove);
     let beside = safe(&world);
     assert!(
@@ -628,18 +618,15 @@ fn spawning() {
     // Everything built over, higher than any ground: on top, at the origin.
     let world = EditedWorld::new(terrain());
     let sky = EditShape::block_of(IVec3::Y * world.surface_range().end).y;
-    let (low, high) = (IVec3::new(-67, sky + 4, -67), IVec3::new(68, sky + 5, 68));
+    let (low, high) = (ivec3(-67, sky + 4, -67), ivec3(68, sky + 5, 68));
     edit_blocks(&world, low, high, EditOp::Place(WOOD));
     let middle = VOXEL_SIZE / 2.0;
-    assert_eq!(safe(&world), DVec3::new(middle, f64::from(sky + 5), middle));
+    assert_eq!(safe(&world), dvec3(middle, f64::from(sky + 5), middle));
 
     // Also if only one corner of the body stands on it, in another chunk.
-    let tower = IVec3::new(-1, sky + 20, -1);
+    let tower = ivec3(-1, sky + 20, -1);
     edit_blocks(&world, tower, tower + 1, EditOp::Place(WOOD));
-    assert_eq!(
-        safe(&world),
-        DVec3::new(middle, f64::from(sky + 21), middle)
-    );
+    assert_eq!(safe(&world), dvec3(middle, f64::from(sky + 21), middle));
 }
 
 #[test]
@@ -654,7 +641,7 @@ fn stuck_players_go_to_the_nearest_free_spot() {
     // The body reaches 0.1 m into a wall, or into the ground.
     let wall = Shape(|p: VoxelPos| p.x >= 8);
     let inside = 2.0 - WIDTH / 2.0 + 0.1;
-    for feet in [DVec3::new(inside, 0.0, 0.0), DVec3::new(0.0, -0.1, 0.0)] {
+    for feet in [dvec3(inside, 0.0, 0.0), dvec3(0.0, -0.1, 0.0)] {
         let end = free_spot(PlayerState::at(feet), &wall);
         assert!(end.body().is_free(&wall));
         assert!(end.feet.distance(feet) <= 0.125, "{feet} to {}", end.feet);
@@ -669,7 +656,7 @@ fn voxels_placed_on_a_player_free_them() {
     let feet = spawn_point(&world);
     let start = walk(PlayerState::at(feet), STILL, 0.2, &world);
     // One block at a time, then a solid cube 9 m wide around them.
-    let centre = EditShape::block_of(IVec3::new(0, ground, 0));
+    let centre = EditShape::block_of(ivec3(0, ground, 0));
     let mut state = start;
     for y in 0..3 {
         let block = centre + IVec3::Y * y;
@@ -718,7 +705,7 @@ fn far_from_the_origin() {
         STILL,
     ];
     let run = |offset: DVec3| {
-        let mut state = PlayerState::at(offset + DVec3::new(0.5, 0.0, 0.5));
+        let mut state = PlayerState::at(offset + dvec3(0.5, 0.0, 0.5));
         for (i, &input) in route.iter().cycle().take(20).enumerate() {
             let input = WalkInput {
                 sprint: i % 2 == 0,
@@ -730,7 +717,7 @@ fn far_from_the_origin() {
         state.feet - offset
     };
     let near = run(DVec3::ZERO);
-    for offset in [DVec3::new(far, 0.0, -far), DVec3::new(-far, 0.0, far)] {
+    for offset in [dvec3(far, 0.0, -far), dvec3(-far, 0.0, far)] {
         assert!(run(offset).distance(near) < 1e-6);
     }
 }
@@ -756,7 +743,7 @@ fn random_walks_never_end_inside_anything() {
         let ground = terrain.height(x, z);
         let world = EditedWorld::new(terrain);
         for _ in 0..600 {
-            let at = IVec3::new(x + next(80) - 40, ground + next(24) - 10, z + next(80) - 40);
+            let at = ivec3(x + next(80) - 40, ground + next(24) - 10, z + next(80) - 40);
             let shape = match next(2) {
                 0 => EditShape::Voxel(at),
                 _ => EditShape::block_at(at),
@@ -768,11 +755,11 @@ fn random_walks_never_end_inside_anything() {
             };
             world.apply(&EditCommand { shape, op });
         }
-        let start = IVec3::new(x, ground + 20, z).as_dvec3() * VOXEL_SIZE;
+        let start = ivec3(x, ground + 20, z).as_dvec3() * VOXEL_SIZE;
         let mut state = PlayerState::at(start);
         for _ in 0..200 {
             let input = WalkInput {
-                direction: Vec2::new(next(21) as f32 - 10.0, next(21) as f32 - 10.0) / 10.0,
+                direction: vec2(next(21) as f32 - 10.0, next(21) as f32 - 10.0) / 10.0,
                 sprint: next(2) == 0,
                 jump: next(3) == 0,
                 crouch: next(4) == 0,

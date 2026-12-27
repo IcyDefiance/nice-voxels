@@ -18,7 +18,9 @@ use crate::edit::EditCommand;
 use crate::face_mask::FaceMask;
 use crate::lod::coarse_voxel;
 use crate::lod_tree::Node;
-use crate::positions::{ChunkPos, Face, LocalPos, VoxelPos, chunks_in, split, voxels_in};
+use crate::positions::{
+    ChunkPos, Face, LocalPos, VoxelPos, chunks_in, local_pos, split, voxels_in,
+};
 use crate::source::ChunkSource;
 
 /// The coarsest LOD level edits are carried up to.
@@ -368,7 +370,7 @@ fn store(edits: &mut Edits, level: u32, rebuilt: Vec<Option<Rebuilt>>) -> Vec<(C
 
 /// Where the eight voxels under a coarse one are, counted from the first of them.
 fn offsets_under() -> [LocalPos; 8] {
-    std::array::from_fn(|i| LocalPos::new(i & 1, i >> 1 & 1, i >> 2))
+    std::array::from_fn(|i| local_pos(i & 1, i >> 1 & 1, i >> 2))
 }
 
 /// The coarse voxel that eight voxels of `chunk` make. `first` is the one nearest the chunk's origin.
@@ -488,6 +490,8 @@ pub fn affected_meshes(changed: &[ChangedChunk]) -> FxHashSet<Node> {
 pub(crate) mod tests {
     use std::sync::Mutex;
 
+    use glam::ivec3;
+
     use super::*;
     use crate::bumps::Bumps;
     use crate::chunk::{AIR, CHUNK_VOLUME};
@@ -503,7 +507,7 @@ pub(crate) mod tests {
         fn chunk(&self, level: u32, pos: ChunkPos) -> Chunk {
             let mut dense = vec![AIR; CHUNK_VOLUME];
             for y in 0..CHUNK_SIZE {
-                let p = IVec3::new(0, pos.origin().y + y as i32, 0);
+                let p = ivec3(0, pos.origin().y + y as i32, 0);
                 dense[index(0, y, 0)..][..CHUNK_SIZE * CHUNK_SIZE].fill(self.voxel(level, p));
             }
             Chunk::from_dense(&dense)
@@ -541,7 +545,7 @@ pub(crate) mod tests {
     #[test]
     fn place_and_remove_voxels_and_blocks() {
         let world = EditedWorld::new(Flat(0));
-        let p = IVec3::new(5, 0, 7);
+        let p = ivec3(5, 0, 7);
         assert_eq!(world.voxel(0, p), AIR);
         world.apply(&place(EditShape::Voxel(p), WOOD));
         assert_eq!(world.voxel(0, p), WOOD);
@@ -549,7 +553,7 @@ pub(crate) mod tests {
         assert_eq!(world.voxel(0, p), AIR);
 
         // Dig a 1 m hole in the ground, then fill it with a block.
-        let cell = IVec3::new(2, -1, 3);
+        let cell = ivec3(2, -1, 3);
         world.apply(&remove(EditShape::Block(cell)));
         let (min, max) = EditShape::Block(cell).bounds();
         for q in voxels_in(min, max) {
@@ -568,12 +572,12 @@ pub(crate) mod tests {
         // The ground's top is halfway up cell y = 0.
         let world = EditedWorld::new(Flat(2));
         world.apply(&place(EditShape::Block(IVec3::ZERO), WOOD));
-        assert_eq!(world.voxel(0, IVec3::new(1, 1, 1)), STONE);
-        assert_eq!(world.voxel(0, IVec3::new(1, 2, 1)), WOOD);
-        assert_eq!(world.voxel(0, IVec3::new(1, 3, 1)), WOOD);
+        assert_eq!(world.voxel(0, ivec3(1, 1, 1)), STONE);
+        assert_eq!(world.voxel(0, ivec3(1, 2, 1)), WOOD);
+        assert_eq!(world.voxel(0, ivec3(1, 3, 1)), WOOD);
         // Removing clears the whole cell.
         world.apply(&remove(EditShape::Block(IVec3::ZERO)));
-        assert_eq!(world.voxel(0, IVec3::new(1, 1, 1)), AIR);
+        assert_eq!(world.voxel(0, ivec3(1, 1, 1)), AIR);
     }
 
     #[test]
@@ -589,7 +593,7 @@ pub(crate) mod tests {
     fn only_touched_chunks_are_stored() {
         let world = EditedWorld::new(Bumps::new(4, 30.0));
         let h = Bumps::new(4, 30.0).height(20, 20);
-        let result = world.apply(&place(EditShape::Voxel(IVec3::new(20, h, 20)), WOOD));
+        let result = world.apply(&place(EditShape::Voxel(ivec3(20, h, 20)), WOOD));
         let edited = world.edited_full_detail();
         assert_eq!(edited.len(), 1);
         assert_eq!(level0(&result), [edited[0].0]);
@@ -613,7 +617,7 @@ pub(crate) mod tests {
             let x = random.next(200) - 100;
             let y = random.next(40) - 20;
             let z = random.next(200) - 100;
-            let at = IVec3::new(x, y, z);
+            let at = ivec3(x, y, z);
 
             let shape = match random.next(2) {
                 0 => EditShape::Voxel(at),
@@ -652,7 +656,7 @@ pub(crate) mod tests {
     #[test]
     fn a_voxel_on_a_face_marks_the_neighbour() {
         let world = EditedWorld::new(Flat(0));
-        let result = world.apply(&place(EditShape::Voxel(IVec3::new(61, 5, 30)), WOOD));
+        let result = world.apply(&place(EditShape::Voxel(ivec3(61, 5, 30)), WOOD));
         assert_eq!(level0(&result), [ChunkPos::ZERO]);
         assert_eq!(result.changed[0].faces, Face::PosX);
         let affected = affected_meshes(&result.changed);
@@ -670,18 +674,18 @@ pub(crate) mod tests {
         // An 8 × 8 m plate of 1 m blocks floating above the highest ground.
         for x in 0..8 {
             for z in 0..8 {
-                let cell = IVec3::new(x, top / 4, z);
+                let cell = ivec3(x, top / 4, z);
                 world.apply(&place(EditShape::Block(cell), BRICK));
             }
         }
-        let at = |level: u32| IVec3::new(8 >> level, (top / 4 * 4 + 1) >> level, 8 >> level);
+        let at = |level: u32| ivec3(8 >> level, (top / 4 * 4 + 1) >> level, 8 >> level);
         // 1 m blocks survive to level 2 exactly, and a one-block plate is half of a level 3 voxel.
         for level in 0..=3 {
             assert_eq!(world.voxel(level, at(level)), BRICK, "level {level}");
         }
         // Away from the plate, every level is the terrain as generated.
         for level in 0..=4 {
-            for p in [IVec3::new(-300, 0, 40), IVec3::new(500, -20, 500)] {
+            for p in [ivec3(-300, 0, 40), ivec3(500, -20, 500)] {
                 let p = p >> level as i32;
                 assert_eq!(world.voxel(level, p), terrain.voxel(level, p));
             }
@@ -691,7 +695,7 @@ pub(crate) mod tests {
     /// The coarse voxel the eight voxels under `p` make, at `level` − 1.
     fn from_below(source: &dyn ChunkSource, level: u32, p: VoxelPos) -> Voxel {
         coarse_voxel(std::array::from_fn(|j| {
-            let child = IVec3::new(j as i32 & 1, (j as i32 >> 1) & 1, j as i32 >> 2);
+            let child = ivec3(j as i32 & 1, (j as i32 >> 1) & 1, j as i32 >> 2);
             source.voxel(level - 1, p * 2 + child)
         }))
     }
@@ -704,7 +708,7 @@ pub(crate) mod tests {
         let shapes: Vec<EditShape> = (0..48)
             .map(|i| {
                 let (x, z) = (i * 9, 37 + i * 3);
-                EditShape::block_at(IVec3::new(x, terrain.height(x, z), z))
+                EditShape::block_at(ivec3(x, terrain.height(x, z), z))
             })
             .collect();
         for &shape in &shapes {
@@ -759,7 +763,7 @@ pub(crate) mod tests {
         (0..40)
             .map(|i| {
                 let (x, z) = (i * 7 - 100, i * 5 - 60);
-                EditShape::block_at(IVec3::new(x, terrain.height(x, z), z))
+                EditShape::block_at(ivec3(x, terrain.height(x, z), z))
             })
             .collect()
     }
@@ -935,7 +939,7 @@ pub(crate) mod tests {
                 for dz in -1..=1 {
                     let node = Node {
                         level,
-                        pos: around + IVec3::new(dx, dy, dz),
+                        pos: around + ivec3(dx, dy, dz),
                     };
                     let borders = border_masks(world, level, node.pos, top_level);
                     mesher.mesh(&world.chunk(level, node.pos), &borders);
@@ -1037,12 +1041,12 @@ pub(crate) mod tests {
             &world,
             &[
                 place(corner, WOOD),
-                place(EditShape::Block(IVec3::new(15, 16, 15)), WOOD),
-                remove(EditShape::Block(IVec3::new(15, 14, 16))),
-                place(EditShape::Voxel(IVec3::new(59, 62, 61)), WHITE),
-                remove(EditShape::Voxel(IVec3::new(62, 61, 30))),
+                place(EditShape::Block(ivec3(15, 16, 15)), WOOD),
+                remove(EditShape::Block(ivec3(15, 14, 16))),
+                place(EditShape::Voxel(ivec3(59, 62, 61)), WHITE),
+                remove(EditShape::Voxel(ivec3(62, 61, 30))),
                 remove(corner),
-                place(EditShape::Voxel(IVec3::new(30, 62, 30)), WOOD),
+                place(EditShape::Voxel(ivec3(30, 62, 30)), WOOD),
             ],
         );
         // Make sure coarse meshes changed too, not just full-detail ones.
@@ -1055,8 +1059,8 @@ pub(crate) mod tests {
         let mut commands = Vec::new();
         for (x, z) in [(61, 61), (62, 123), (124, 62), (-1, -1)] {
             let h = terrain.height(x, z);
-            commands.push(remove(EditShape::block_at(IVec3::new(x, h - 1, z))));
-            commands.push(place(EditShape::block_at(IVec3::new(x, h + 4, z)), WOOD));
+            commands.push(remove(EditShape::block_at(ivec3(x, h - 1, z))));
+            commands.push(place(EditShape::block_at(ivec3(x, h + 4, z)), WOOD));
         }
         let counts = check_affected(&EditedWorld::new(terrain), &commands);
         assert!(counts[1] > 0, "{counts:?}");

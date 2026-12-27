@@ -153,7 +153,7 @@ fn own_edits_show_at_once() {
     run_until("joining", &mut [&mut server, &mut app], |apps| {
         is_playing(apps[1])
     });
-    let at = IVec3::new(1, terrain().height(1, 1) + 5, 1);
+    let at = ivec3(1, terrain().height(1, 1) + 5, 1);
     edit(
         &mut app,
         EditCommand {
@@ -231,7 +231,7 @@ fn players_see_each_other_move_and_leave() {
     let mut server = server::build(&config(), []).unwrap();
     let to = address(&server);
     let (mut a, mut b) = (join(&to), join(&to));
-    let eye = Vec3::new(10.0, 20.0, -30.0);
+    let eye = vec3(10.0, 20.0, -30.0);
     look_from(&mut b, eye);
     let mut b_id = None;
     run_until("moving", &mut [&mut server, &mut a, &mut b], |apps| {
@@ -243,7 +243,7 @@ fn players_see_each_other_move_and_leave() {
             .any(|(p, pose)| Some(p.0) == b_id && is_near(pose.eye(), eye))
     });
     // Positions that aren't real places are ignored.
-    look_from(&mut b, Vec3::new(f32::NAN, 0.0, f32::INFINITY));
+    look_from(&mut b, vec3(f32::NAN, 0.0, f32::INFINITY));
     for _ in 0..100 {
         [&mut server, &mut a, &mut b]
             .into_iter()

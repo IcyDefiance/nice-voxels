@@ -3,7 +3,7 @@
 use std::ops::{Add, Deref, Sub};
 
 use enumset::EnumSetType;
-use glam::{BVec3, IVec3, USizeVec3};
+use glam::{BVec3, IVec3, USizeVec3, ivec3, usizevec3};
 use serde::{Deserialize, Serialize};
 
 use crate::chunk::CHUNK_SIZE;
@@ -23,6 +23,12 @@ pub type VoxelPos = IVec3;
 /// A position within a chunk, in voxels from its lowest corner.
 pub type LocalPos = USizeVec3;
 
+/// The position `(x, y, z)` in a chunk.
+#[inline]
+pub const fn local_pos(x: usize, y: usize, z: usize) -> LocalPos {
+    usizevec3(x, y, z)
+}
+
 /// A chunk's position, in chunks of its level of detail.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ChunkPos(pub IVec3);
@@ -31,7 +37,7 @@ impl ChunkPos {
     pub const ZERO: Self = Self(IVec3::ZERO);
 
     pub const fn new(x: i32, y: i32, z: i32) -> Self {
-        Self(IVec3::new(x, y, z))
+        Self(ivec3(x, y, z))
     }
 
     /// The chunk's lowest voxel.
@@ -180,7 +186,7 @@ pub fn split(voxel: VoxelPos) -> (ChunkPos, LocalPos) {
 /// The voxels from `min` (inclusive) to `max` (exclusive), along `z` first.
 pub(crate) fn voxels_in(min: VoxelPos, max: VoxelPos) -> impl Iterator<Item = VoxelPos> {
     (min.y..max.y).flat_map(move |y| {
-        (min.x..max.x).flat_map(move |x| (min.z..max.z).map(move |z| IVec3::new(x, y, z)))
+        (min.x..max.x).flat_map(move |x| (min.z..max.z).map(move |z| ivec3(x, y, z)))
     })
 }
 
@@ -198,7 +204,7 @@ mod tests {
     #[test]
     fn split_positions_add_up() {
         for i in [-125, -124, -63, -62, -61, -1, 0, 1, 61, 62, 123, 124] {
-            let voxel = IVec3::new(i, -i, i + 7);
+            let voxel = ivec3(i, -i, i + 7);
             let (chunk, local) = split(voxel);
 
             assert!(local.cmplt(LocalPos::splat(CHUNK_SIZE)).all());
@@ -209,8 +215,8 @@ mod tests {
     #[test]
     fn negative_coordinates() {
         assert_eq!(
-            split(IVec3::new(-1, -62, 62)),
-            (ChunkPos::new(-1, -1, 1), LocalPos::new(61, 0, 0))
+            split(ivec3(-1, -62, 62)),
+            (ChunkPos::new(-1, -1, 1), local_pos(61, 0, 0))
         );
     }
 

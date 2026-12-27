@@ -2,7 +2,7 @@
 
 use std::sync::LazyLock;
 
-use glam::{DVec3, IVec3};
+use glam::{DVec3, dvec3, ivec3};
 use rustc_hash::FxHashMap;
 
 use super::{
@@ -67,7 +67,7 @@ static NEAR_SPOTS: LazyLock<Vec<DVec3>> = LazyLock::new(|| {
     for y in -upwards..=upwards {
         for x in -sideways..=sideways {
             for z in -sideways..=sideways {
-                let across = DVec3::new(f64::from(x), 0.0, f64::from(z)) * SEARCH_STEP;
+                let across = dvec3(f64::from(x), 0.0, f64::from(z)) * SEARCH_STEP;
                 spots.push(across + DVec3::Y * f64::from(y) * VOXEL_SIZE);
             }
         }
@@ -94,9 +94,8 @@ pub fn spawn_point(world: &EditedWorld) -> DVec3 {
         let untouched = top(world.generated(), x, z, sky);
         (y - untouched).abs() <= SPAWN_HEIGHT && has_ground_around(world, x, y, z)
     };
-    let feet = |x: i32, y: i32, z: i32| {
-        (IVec3::new(x, y, z).as_dvec3() + DVec3::new(0.5, 0.0, 0.5)) * VOXEL_SIZE
-    };
+    let feet =
+        |x: i32, y: i32, z: i32| (ivec3(x, y, z).as_dvec3() + dvec3(0.5, 0.0, 0.5)) * VOXEL_SIZE;
 
     for (x, z) in (0..=SPAWN_RADIUS / SPAWN_STEP).flat_map(ring) {
         let (x, z) = (x * SPAWN_STEP, z * SPAWN_STEP);
@@ -129,16 +128,15 @@ fn ring(radius: i32) -> impl Iterator<Item = (i32, i32)> {
 /// Whether there's ground a metre away on all sides too, so that nobody starts on the edge of a pit.
 fn has_ground_around(world: &EditedWorld, x: i32, y: i32, z: i32) -> bool {
     [(-4, -4), (-4, 4), (4, -4), (4, 4)].iter().all(|(dx, dz)| {
-        let column = IVec3::new(x + dx, y - SPAWN_HEIGHT, z + dz);
-        world.any_solid(column, column + IVec3::new(1, SPAWN_HEIGHT, 1))
+        let column = ivec3(x + dx, y - SPAWN_HEIGHT, z + dz);
+        world.any_solid(column, column + ivec3(1, SPAWN_HEIGHT, 1))
     })
 }
 
 /// The first height, in voxels, with nothing solid from there up to `sky`, under a player standing
 /// in the middle of voxel column `(x, z)`.
 fn top(source: &dyn ChunkSource, x: i32, z: i32, sky: i32) -> i32 {
-    let solid =
-        |from, to| source.any_solid(IVec3::new(x - 1, from, z - 1), IVec3::new(x + 2, to, z + 2));
+    let solid = |from, to| source.any_solid(ivec3(x - 1, from, z - 1), ivec3(x + 2, to, z + 2));
 
     let mut y = sky;
     // Everything far enough down is solid, so this ends.

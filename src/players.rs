@@ -94,7 +94,7 @@ fn torso_transform(pose: &PlayerPose) -> Transform {
     } else {
         HEIGHT
     };
-    Transform::from_xyz(0.0, height as f32 / 2.0, 0.0).with_scale(Vec3::new(
+    Transform::from_xyz(0.0, height as f32 / 2.0, 0.0).with_scale(vec3(
         1.0,
         (height / HEIGHT) as f32,
         1.0,

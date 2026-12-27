@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::face_mask::FaceMask;
 use crate::packed::PackedIndices;
-use crate::positions::{Axis, Face, LocalPos};
+use crate::positions::{Axis, Face, LocalPos, local_pos};
 
 /// What a voxel is made of: air, or the number of a material in the
 /// [`MaterialRegistry`](crate::MaterialRegistry).
@@ -76,7 +76,7 @@ const fn row(x: usize, y: usize) -> usize {
 /// The position of index `i` within a chunk: the reverse of [`index`].
 #[inline]
 pub const fn position(i: usize) -> LocalPos {
-    LocalPos::new(i / CHUNK_SIZE % CHUNK_SIZE, i / CHUNK_AREA, i % CHUNK_SIZE)
+    local_pos(i / CHUNK_SIZE % CHUNK_SIZE, i / CHUNK_AREA, i % CHUNK_SIZE)
 }
 
 /// Voxel data stored as packed palette indices.
@@ -394,7 +394,7 @@ mod tests {
     #[test]
     fn reuses_free_places_in_the_palette() {
         let mut chunk = Chunk::Uniform(Voxel(1));
-        let pos = LocalPos::new(1, 2, 3);
+        let pos = local_pos(1, 2, 3);
 
         for number in 2..1000 {
             chunk.set(pos, Voxel(number));
@@ -406,7 +406,7 @@ mod tests {
     #[test]
     fn collapses_to_uniform() {
         let mut chunk = Chunk::Uniform(Voxel(3));
-        let pos = LocalPos::new(1, 2, 3);
+        let pos = local_pos(1, 2, 3);
         assert!(chunk.set(pos, Voxel(7)));
         assert_eq!(chunk.bits(), 1);
         assert!(chunk.set(pos, Voxel(3)));
@@ -416,15 +416,15 @@ mod tests {
     #[test]
     fn masks_show_solid_voxels() {
         let mut mixed = Chunk::Uniform(Voxel(3));
-        mixed.set(LocalPos::new(1, 2, 0), AIR);
-        mixed.set(LocalPos::new(1, 2, 61), AIR);
+        mixed.set(local_pos(1, 2, 0), AIR);
+        mixed.set(local_pos(1, 2, 61), AIR);
 
         for chunk in [Chunk::AIR, Chunk::Uniform(Voxel(3)), mixed] {
             let mut row = [AIR; CHUNK_SIZE];
             let mask = chunk.unpack_row(1, 2, &mut row);
 
             for (z, voxel) in row.into_iter().enumerate() {
-                assert_eq!(voxel, chunk.get(LocalPos::new(1, 2, z)));
+                assert_eq!(voxel, chunk.get(local_pos(1, 2, z)));
                 assert_eq!(mask >> z & 1 == 1, voxel != AIR);
             }
 

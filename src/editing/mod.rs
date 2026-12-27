@@ -322,7 +322,7 @@ mod tests {
         let registry = app.world().resource::<Registered>().0.clone();
         let id = |at| &*registry.materials().get(world.voxel(0, at)).unwrap().id;
         // 2 m above the ground, looking straight down.
-        let eye = Vec3::new(10.5, ground as f32 + 8.5, 10.5) * VOXEL_SIZE_F32;
+        let eye = vec3(10.5, ground as f32 + 8.5, 10.5) * VOXEL_SIZE_F32;
         app.world_mut().spawn((
             Camera3d::default(),
             Transform::from_translation(eye).looking_to(Vec3::NEG_Y, Vec3::Z),
@@ -341,9 +341,9 @@ mod tests {
         tap(&mut app, KeyCode::Digit5);
         tap(&mut app, MouseButton::Right);
         // The block fills only the air in its cell, above the grass.
-        let top = IVec3::new(10, max.y - 1, 10);
+        let top = ivec3(10, max.y - 1, 10);
         assert_eq!(id(top), "base:wood");
-        assert_eq!(id(IVec3::new(10, ground - 1, 10)), "base:grass");
+        assert_eq!(id(ivec3(10, ground - 1, 10)), "base:grass");
 
         // Switch to 0.25 m voxels and remove the top voxel of the block.
         tap(&mut app, KeyCode::Tab);
@@ -387,7 +387,7 @@ mod tests {
 
         // Right in front of the camera, but not of the body.
         let ground = ground(&app, 100, 100);
-        let eye = Vec3::new(100.5, ground as f32 + 4.5, 100.5) * VOXEL_SIZE_F32;
+        let eye = vec3(100.5, ground as f32 + 4.5, 100.5) * VOXEL_SIZE_F32;
         let world = app.world_mut();
         let mut cameras = world.query_filtered::<&mut Transform, With<Camera3d>>();
         cameras.single_mut(world).unwrap().translation = eye;

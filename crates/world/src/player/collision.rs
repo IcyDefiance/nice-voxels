@@ -1,6 +1,6 @@
 //! Boxes that move through the voxel grid until they touch something.
 
-use glam::DVec3;
+use glam::{DVec3, dvec3};
 
 use super::feel::{CROUCHED_HEIGHT, HEIGHT, WIDTH};
 use crate::{ChunkSource, EditCommand, EditOp, VOXEL_SIZE, VoxelPos};
@@ -42,8 +42,8 @@ impl Body {
         let height = if crouching { CROUCHED_HEIGHT } else { HEIGHT };
         let half = WIDTH / 2.0;
         Self {
-            min: feet - DVec3::new(half, 0.0, half),
-            max: feet + DVec3::new(half, height, half),
+            min: feet - dvec3(half, 0.0, half),
+            max: feet + dvec3(half, height, half),
         }
     }
 
