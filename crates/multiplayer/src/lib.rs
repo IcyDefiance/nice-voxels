@@ -7,12 +7,12 @@
 //!
 //! Players are replicated with `bevy_replicon`. The world isn't made of entities, so it's sent as
 //! [`protocol::WorldMessage`]s. Both travel over QUIC, or through memory to a server in the same
-//! process; see [`link`].
+//! process; see [`link`]. [`movement`] runs on both sides, and [`save`] keeps the server's world on disk.
 
 pub mod client;
 pub mod link;
 pub mod movement;
-pub mod prediction;
+mod prediction;
 pub mod protocol;
 mod replication;
 pub mod save;

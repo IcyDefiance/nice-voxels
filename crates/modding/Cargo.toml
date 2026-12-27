@@ -1,6 +1,6 @@
 [package]
 name = "nice-voxels-modding"
-description = "What a Nice Voxels mod depends on: registering materials with a Bevy app."
+description = "What a Nice Voxels mod depends on: registering materials and terrain generators with a Bevy app."
 version = "0.1.0"
 edition = "2024"
 publish = false

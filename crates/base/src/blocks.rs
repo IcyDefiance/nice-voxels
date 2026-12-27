@@ -3,13 +3,14 @@
 use bevy::prelude::*;
 use nice_voxels_modding::{Material, RegisterExt};
 
+/// Makes the materials available.
 pub fn plugin(app: &mut App) {
     for material in materials() {
         app.register_material(material);
     }
 }
 
-/// The base materials.
+/// The base materials, in the order players see them.
 pub fn materials() -> [Material; 8] {
     [
         Material::new("base:stone", "Stone", [122, 122, 128]),

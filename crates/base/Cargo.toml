@@ -16,6 +16,10 @@ rustc-hash = "2"
 divan = "0.1.21"
 rayon = "1"
 
+# Its test program doesn't know the options of the benchmarks.
+[lib]
+bench = false
+
 [[bench]]
 name = "terrain"
 harness = false

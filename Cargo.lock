@@ -4447,6 +4447,7 @@ dependencies = [
  "bytes",
  "crc",
  "dirs",
+ "enumset",
  "jiff",
  "nice-voxels-base",
  "nice-voxels-modding",

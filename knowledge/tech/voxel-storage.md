@@ -7,7 +7,7 @@ status: draft
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/world
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-27T02:06:43Z"
+  at: "2026-12-27T20:27:34Z"
 ---
 
 # Summary
@@ -81,14 +81,7 @@ The 8-chunk corner case is the main cost of 62³ chunks not aligning with the 1 
 
 ## Whole view distance
 
-The report counts chunks in LOD rings, assuming surface chunks hold 90% terrain and 5% each of the two houses, and that chunks away from the surface are uniform.
-
-| View | Full detail to | Chunks | Surface chunks | Quads | Voxel RAM | Mesh all, 32 threads |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 512 m | 64 m | 2,303 | 402 | 1.2 M | 26 MiB | ~4 ms |
-| 2,048 m | 256 m | 36,850 | 6,427 | 19 M | 417 MiB | ~67 ms |
-
-Quads are 8 bytes each on the GPU: 145 MiB for the 2 km case. World generation isn't included.
+Before the game could draw anything, the report also estimated a whole view: 19 million quads and 417 MiB of voxels for 2 km, with full detail to 256 m. That was enough to go on. The estimate was removed on 2026-12-27, as the game measures its own view now; see [World rendering](/tech/world-rendering.md#measurements). It had assumed 8 bytes per quad, where the game's meshes take 92, and that every chunk is kept in memory, where the game keeps only edited ones.
 
 # Editing
 

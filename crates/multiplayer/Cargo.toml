@@ -13,6 +13,7 @@ bevy = { version = "0.20.1", default-features = false, features = ["std", "bevy_
 bevy_replicon = { version = "0.45.11", default-features = false, features = ["client", "server"] }
 bevy_quinnet = "0.24"
 bytes = "1.10"
+enumset = "1"
 # The same version as quinnet, for its transport settings.
 quinn = { version = "0.11", default-features = false }
 # The same version as replicon, which uses it to encode messages.

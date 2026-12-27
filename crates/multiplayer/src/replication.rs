@@ -7,6 +7,7 @@
 
 use bevy_replicon::postcard_utils::{entity_from_buf, from_buf};
 use bytes::{Buf, Bytes};
+use enumset::{EnumSet, EnumSetType};
 
 use crate::protocol::{Player, PlayerPose};
 
@@ -15,9 +16,24 @@ const UPDATES: usize = 0;
 /// Replicon's channel for new values of components.
 const MUTATIONS: usize = 1;
 
-const DESPAWNS: u8 = 1 << 2;
-const CHANGES: u8 = 1 << 4;
-const NEW_VALUES: u8 = 1 << 2;
+/// What an update can contain. Each has the number of its bit in replicon's flags, and they follow
+/// each other in this order.
+#[derive(EnumSetType, Debug)]
+#[enumset(repr = "u8")]
+enum UpdatePart {
+    /// Entities to remove.
+    Despawns = 2,
+    /// Entities with new components.
+    Changes = 4,
+}
+
+/// What a mutation can contain, like [`UpdatePart`].
+#[derive(EnumSetType, Debug)]
+#[enumset(repr = "u8")]
+enum MutationPart {
+    /// Entities with new values of components.
+    NewValues = 2,
+}
 
 /// Whether a message from the server is safe to hand to replicon. Messages on other channels are:
 /// they're ordinary messages that are ignored if they can't be read.
@@ -30,37 +46,40 @@ pub(crate) fn is_safe(channel: usize, mut message: Bytes) -> bool {
 }
 
 fn check_update(message: &mut Bytes) -> Option<()> {
-    let flags: u8 = from_buf(message).ok()?;
+    let parts = EnumSet::<UpdatePart>::try_from_repr(from_buf(message).ok()?)?;
     let _tick: u32 = from_buf(message).ok()?;
-    if flags & !(DESPAWNS | CHANGES) != 0 {
-        return None;
-    }
-    if flags & DESPAWNS != 0 {
-        // The number of entities is left out if nothing follows them.
-        let mut left = match flags & CHANGES {
-            0 => usize::MAX,
-            _ => from_buf(message).ok()?,
-        };
-        while left > 0 && (flags & CHANGES != 0 || message.has_remaining()) {
-            entity_from_buf(message).ok()?;
-            left -= 1;
+    let despawns = parts.contains(UpdatePart::Despawns);
+    let changes = parts.contains(UpdatePart::Changes);
+
+    // Only the last part goes on to the end of the message, so what comes before it is counted.
+    match (despawns, changes) {
+        (true, true) => {
+            let despawned: usize = from_buf(message).ok()?;
+            for _ in 0..despawned {
+                entity_from_buf(message).ok()?;
+            }
+            check_entities(message)
         }
+        (true, false) => {
+            while message.has_remaining() {
+                entity_from_buf(message).ok()?;
+            }
+            Some(())
+        }
+        (false, true) => check_entities(message),
+        (false, false) => Some(()),
     }
-    if flags & CHANGES != 0 {
-        check_entities(message)?;
-    }
-    Some(())
 }
 
 fn check_mutation(message: &mut Bytes) -> Option<()> {
-    let flags: u8 = from_buf(message).ok()?;
+    let parts = EnumSet::<MutationPart>::try_from_repr(from_buf(message).ok()?)?;
     let _index: [u8; 2] = from_buf(message).ok()?;
     let _ticks: (u32, u32) = from_buf(message).ok()?;
-    match flags {
-        0 => Some(()),
-        NEW_VALUES => check_entities(message),
-        _ => None,
+
+    if parts.contains(MutationPart::NewValues) {
+        check_entities(message)?;
     }
+    Some(())
 }
 
 /// Entities with their components, up to the end of the message.
@@ -71,6 +90,7 @@ fn check_entities(message: &mut Bytes) -> Option<()> {
         if size > message.len() {
             return None;
         }
+
         let mut components = message.split_to(size);
         let mut seen = [false; 2];
         while components.has_remaining() {

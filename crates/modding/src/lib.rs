@@ -13,7 +13,8 @@
 //! ```
 //!
 //! The game and its server are separate apps, even when playing alone, and both add every mod. So
-//! a mod must not assume that there is a window or anything drawn.
+//! a mod must not assume that there is a window or anything drawn. Its `build` can't read
+//! resources of Bevy's plugins either, as [`registered_by`] runs it without them. Its systems can.
 
 use std::sync::Arc;
 
@@ -45,6 +46,7 @@ impl Plugin for ModdingPlugin {
             materials,
             generators,
         } = registering.unwrap_or_default();
+
         match Registry::new(materials, generators, self.default_generator) {
             Ok(registry) => app.insert_resource(Registered(Arc::new(registry))),
             Err(error) => panic!("can't use what the mods registered: {error}"),
@@ -72,12 +74,22 @@ struct Registering {
 #[derive(Resource, Clone, Debug)]
 pub struct Registered(pub Arc<Registry>);
 
-/// What these mods register, for when there's no app yet. `mods` includes the [`ModdingPlugin`].
+/// What these mods register, for when there's no app yet. Builds them in an app of their own, without
+/// any of Bevy's plugins.
+///
+/// # Panics
+///
+/// If `mods` doesn't include the [`ModdingPlugin`], or that finds a mistake.
 pub fn registered_by(mods: fn(&mut App)) -> Arc<Registry> {
     let mut app = App::new();
     app.add_plugins(mods);
     app.finish();
-    app.world().resource::<Registered>().0.clone()
+
+    let registered = app.world().get_resource::<Registered>();
+    registered
+        .expect("the mods should include the `ModdingPlugin`")
+        .0
+        .clone()
 }
 
 /// Registering things from a plugin.
@@ -208,10 +220,13 @@ mod tests {
         fn dirt_mod(app: &mut App) {
             app.register_material(dirt());
         }
+
         let registry = registered_by(|app| _ = app.add_plugins((stone_mod, MODDING, dirt_mod)));
+
         let materials = registry.materials();
         assert_eq!(materials.get(Voxel::from_number(2)), Some(&stone()));
         assert_eq!(materials.get(Voxel::from_number(3)), Some(&dirt()));
+
         let terrain = registry.default_generator().build(0, 0.0, materials);
         assert_eq!(terrain.voxel(0, IVec3::ZERO), Voxel::from_number(3));
     }

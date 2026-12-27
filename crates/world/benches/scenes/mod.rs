@@ -4,12 +4,13 @@
 //! centre of each 2ᵏ-voxel cell, the way far terrain would be generated straight from noise.
 
 use std::fmt;
+use std::ops::RangeInclusive;
 
 use fastnoise_lite::{FastNoiseLite, FractalType, NoiseType};
 use glam::IVec3;
 
 use nice_voxels_world::{
-    AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkMesher, ChunkPos, Face, FaceMask, Voxel, index,
+    AIR, CHUNK_VOLUME, Chunk, ChunkMesher, ChunkPos, Face, FaceMask, LocalPos, Voxel, position,
 };
 
 /// Materials used by the scenes.
@@ -68,23 +69,19 @@ impl Scene {
 
     /// Generates the chunk at `pos` of LOD level `level`.
     pub fn chunk(self, level: u32, pos: ChunkPos) -> Chunk {
-        let sample: &dyn Fn(IVec3) -> Voxel = match self {
+        let sample: Box<dyn Fn(IVec3) -> Voxel> = match self {
             Scene::Air => return Chunk::AIR,
             Scene::Stone => return Chunk::Uniform(STONE),
-            Scene::Terrain => return terrain_chunk(level, pos),
-            Scene::House1m => &|p| house(p, false),
-            Scene::HouseCarved => &|p| house(p, true),
-            Scene::Noise => &noise,
+            Scene::Terrain => Box::new(terrain(level)),
+            Scene::House1m => Box::new(|p| house(p, false)),
+            Scene::HouseCarved => Box::new(|p| house(p, true)),
+            Scene::Noise => Box::new(noise),
         };
-        let mut dense = vec![AIR; CHUNK_VOLUME];
-        for y in 0..CHUNK_SIZE {
-            for x in 0..CHUNK_SIZE {
-                for z in 0..CHUNK_SIZE {
-                    dense[index(x, y, z)] = sample(world_pos(level, pos, [x, y, z]));
-                }
-            }
-        }
-        Chunk::from_dense(&dense)
+        let voxels: Vec<Voxel> = (0..CHUNK_VOLUME)
+            .map(|i| sample(world_pos(level, pos, position(i))))
+            .collect();
+
+        Chunk::from_dense(&voxels)
     }
 
     /// Generates the chunk at the origin of LOD level `level`, and what surrounds it.
@@ -108,158 +105,176 @@ impl fmt::Display for Scene {
 }
 
 /// The world voxel a local voxel of an LOD-level chunk samples: the centre of its cell.
-fn world_pos(level: u32, pos: ChunkPos, local: [usize; 3]) -> IVec3 {
+fn world_pos(level: u32, pos: ChunkPos, local: LocalPos) -> IVec3 {
     let half = (1 << level) >> 1;
-    let local = IVec3::from(local.map(|c| c as i32));
-    ((pos.origin() + local) << level) + half
+    ((pos.origin() + local.as_ivec3()) << level) + half
 }
 
-fn terrain_chunk(level: u32, pos: ChunkPos) -> Chunk {
+/// Hills for chunks of LOD level `level`, whose topmost voxel is always grass.
+fn terrain(level: u32) -> impl Fn(IVec3) -> Voxel {
     let mut noise = FastNoiseLite::new();
     noise.set_noise_type(Some(NoiseType::OpenSimplex2));
     noise.set_fractal_type(Some(FractalType::FBm));
     noise.set_fractal_octaves(Some(4));
     noise.set_frequency(Some(0.004));
-    let step = 1 << level;
-    let mut dense = vec![AIR; CHUNK_VOLUME];
-    for x in 0..CHUNK_SIZE {
-        for z in 0..CHUNK_SIZE {
-            let column = world_pos(level, pos, [x, 0, z]);
-            // ±15 m of hills around y = 31 voxels.
-            let height =
-                (31.0 + 60.0 * noise.get_noise_2d(column.x as f32, column.z as f32)) as i32;
-            for y in 0..CHUNK_SIZE {
-                let wy = world_pos(level, pos, [x, y, z]).y;
-                dense[index(x, y, z)] = if wy >= height {
-                    AIR
-                } else if wy + step >= height {
-                    GRASS
-                } else if wy >= height - 12 {
-                    DIRT
-                } else {
-                    STONE
-                };
-            }
+
+    move |p| {
+        // ±15 m of hills around y = 31 voxels.
+        let height = (31.0 + 60.0 * noise.get_noise_2d(p.x as f32, p.z as f32)) as i32;
+
+        if p.y >= height {
+            AIR
+        } else if p.y + (1 << level) >= height {
+            GRASS
+        } else if p.y >= height - 12 {
+            DIRT
+        } else {
+            STONE
         }
     }
-    Chunk::from_dense(&dense)
 }
 
 /// Top of the house scene's ground, in voxels.
 const GROUND: i32 = 16;
-/// The house's footprint, in 1 m cells, inclusive. Voxels 40..80 cross the border at 62.
+/// The house's footprint along x and z, in 1 m cells. Voxels 40 to 79 cross the border at 62.
 const LO: i32 = 10;
 const HI: i32 = 19;
+/// The same in voxels, up to the outer faces of the walls.
+const OUTER_LO: i32 = LO * 4;
+const OUTER_HI: i32 = HI * 4 + 3;
 
-/// A door or window opening in a wall, in 1 m cells: along-wall range and height range.
+/// A house on flat ground, plain or `carved` with 0.25 m detail.
+fn house(p: IVec3, carved: bool) -> Voxel {
+    let cell = p.div_euclid(IVec3::splat(4));
+    let inside = (LO..=HI).contains(&cell.x) && (LO..=HI).contains(&cell.z);
+    let on_wall = [LO, HI].contains(&cell.x) || [LO, HI].contains(&cell.z);
+
+    if p.y < GROUND - 1 {
+        STONE
+    } else if p.y < GROUND {
+        GRASS
+    } else if carved && is_ledge(p) {
+        TRIM
+    } else if inside && on_wall && (5..=12).contains(&cell.y) {
+        wall(p, cell, carved)
+    } else if inside && [4, 9].contains(&cell.y) {
+        PLANKS
+    } else {
+        roof(cell)
+    }
+}
+
+/// Whether `p` is in the ledge between the floors, one voxel out from the walls.
+fn is_ledge(p: IVec3) -> bool {
+    let beside = |c: i32| c == OUTER_LO - 1 || c == OUTER_HI + 1;
+    let along = |c: i32| (OUTER_LO..=OUTER_HI).contains(&c);
+
+    (36..=37).contains(&p.y) && (beside(p.x) && along(p.z) || beside(p.z) && along(p.x))
+}
+
+/// The voxel at `p` in the outer walls, which is in 1 m cell `cell`.
+fn wall(p: IVec3, cell: IVec3, carved: bool) -> Voxel {
+    let is_outer = |c: i32| c == OUTER_LO || c == OUTER_HI;
+    if carved && is_outer(p.x) && is_outer(p.z) {
+        return AIR; // bevelled corner
+    }
+
+    // Along the wall in cells and voxels, and how deep in the wall. Corners belong to the walls
+    // along z, but not to any opening.
+    let runs_along_x = !(cell.x == LO || cell.x == HI);
+    let is_corner = !runs_along_x && (cell.z == LO || cell.z == HI);
+    let (along_cell, along, across) = if runs_along_x || is_corner {
+        (cell.x, p.x, if is_corner { p.x } else { p.z })
+    } else {
+        (cell.z, p.z, p.x)
+    };
+    let depth = (across - OUTER_LO).min(OUTER_HI - across);
+
+    let front = runs_along_x && cell.z == LO;
+    if !is_corner && let Some(opening) = Opening::at(along_cell, cell.y, front) {
+        let is_framed = carved && (1..=2).contains(&depth) && opening.is_frame(along, p.y);
+        return if is_framed { TRIM } else { AIR };
+    }
+
+    // Recessed mortar lines: bricks 2 m long and 1 m tall, offset each row.
+    let offset = if cell.y % 2 == 0 { 0 } else { 4 };
+    let is_mortar = p.y % 4 == 0 || (along + offset) % 8 == 0;
+    if carved && depth == 0 && is_mortar {
+        return AIR;
+    }
+    BRICK
+}
+
+/// A door or window opening in a wall, in 1 m cells.
 struct Opening {
-    along: (i32, i32),
-    height: (i32, i32),
+    along: RangeInclusive<i32>,
+    height: RangeInclusive<i32>,
     window: bool,
 }
 
-/// The opening a wall cell belongs to, if any. `along` is the cell's position along its wall.
-fn opening(along: i32, cy: i32, front: bool) -> Option<Opening> {
-    if front && (14..=15).contains(&along) && (5..=6).contains(&cy) {
-        return Some(Opening {
-            along: (14, 15),
-            height: (5, 6),
+impl Opening {
+    /// The opening that a wall's cell belongs to, if any. `along` is the cell's position along its
+    /// wall. Only the `front` has a door.
+    fn at(along: i32, height: i32, front: bool) -> Option<Self> {
+        let door = Self {
+            along: 14..=15,
+            height: 5..=6,
             window: false,
+        };
+        let windows = [
+            (12..=13, 7..=8),
+            (16..=17, 7..=8),
+            (12..=13, 10..=11),
+            (16..=17, 10..=11),
+        ]
+        .map(|(along, height)| Self {
+            along,
+            height,
+            window: true,
         });
+
+        front
+            .then_some(door)
+            .into_iter()
+            .chain(windows)
+            .find(|opening| opening.along.contains(&along) && opening.height.contains(&height))
     }
-    let height = [(7, 8), (10, 11)]
-        .into_iter()
-        .find(|h| (h.0..=h.1).contains(&cy))?;
-    let along = [(12, 13), (16, 17)]
-        .into_iter()
-        .find(|a| (a.0..=a.1).contains(&along))?;
-    Some(Opening {
-        along,
-        height,
-        window: true,
-    })
+
+    /// Whether voxel `along`, `y` of the wall is in the opening's frame: around it, though not
+    /// under a door, and down the middle of a window.
+    fn is_frame(&self, along: i32, y: i32) -> bool {
+        let (left, right) = (self.along.start() * 4, self.along.end() * 4 + 3);
+        let (bottom, top) = (self.height.start() * 4, self.height.end() * 4 + 3);
+
+        along == left
+            || along == right
+            || y == top
+            || self.window && (y == bottom || along == (left + right) / 2)
+    }
 }
 
-fn house(p: IVec3, carved: bool) -> Voxel {
-    let [x, y, z] = p.to_array();
-    if y < GROUND {
-        return if y == GROUND - 1 { GRASS } else { STONE };
+/// A stepped gable roof, ridge along x, overhanging the gable walls by one cell.
+fn roof(cell: IVec3) -> Voxel {
+    let step = cell.y - 13;
+    if !(0..=4).contains(&step) {
+        return AIR;
     }
-    let [cx, cy, cz] = p.div_euclid(IVec3::splat(4)).to_array();
-    let in_x = (LO..=HI).contains(&cx);
-    let in_z = (LO..=HI).contains(&cz);
-    // Outer faces of the walls, in voxels.
-    let (outer_lo, outer_hi) = (LO * 4, HI * 4 + 3);
+    let (low, high) = (LO + step, HI - step);
 
-    if carved && (36..=37).contains(&y) {
-        // A ledge one voxel out from the walls, between the floors.
-        let ring_x = (x == outer_lo - 1 || x == outer_hi + 1) && (outer_lo..=outer_hi).contains(&z);
-        let ring_z = (z == outer_lo - 1 || z == outer_hi + 1) && (outer_lo..=outer_hi).contains(&x);
-        if ring_x || ring_z {
-            return TRIM;
-        }
+    if (LO - 1..=HI + 1).contains(&cell.x) && [low, high].contains(&cell.z) {
+        ROOF
+    } else if [LO, HI].contains(&cell.x) && (low..=high).contains(&cell.z) {
+        BRICK
+    } else {
+        AIR
     }
-
-    if in_x && in_z {
-        let on_x_wall = cx == LO || cx == HI;
-        let on_z_wall = cz == LO || cz == HI;
-        if (5..=12).contains(&cy) && (on_x_wall || on_z_wall) {
-            if carved && (x == outer_lo || x == outer_hi) && (z == outer_lo || z == outer_hi) {
-                return AIR; // bevelled corner
-            }
-            // Corner cells belong to no opening.
-            let (along_cell, along, depth, outer) = if on_z_wall && !on_x_wall {
-                let outer = if cz == LO { outer_lo } else { outer_hi };
-                (cx, x, (z - outer).abs(), z == outer)
-            } else if on_x_wall && !on_z_wall {
-                let outer = if cx == LO { outer_lo } else { outer_hi };
-                (cz, z, (x - outer).abs(), x == outer)
-            } else {
-                (i32::MIN, x, 0, x == outer_lo || x == outer_hi)
-            };
-            if let Some(o) = opening(along_cell, cy, cz == LO && !on_x_wall) {
-                if carved && (1..=2).contains(&depth) {
-                    let (a0, a1) = (o.along.0 * 4, o.along.1 * 4 + 3);
-                    let (h0, h1) = (o.height.0 * 4, o.height.1 * 4 + 3);
-                    let frame = along == a0
-                        || along == a1
-                        || y == h1
-                        || (o.window && (y == h0 || along == (a0 + a1) / 2));
-                    if frame {
-                        return TRIM;
-                    }
-                }
-                return AIR;
-            }
-            if carved && outer {
-                // Recessed mortar lines: bricks 2 m long and 1 m tall, offset each row.
-                let offset = if (y / 4) % 2 == 0 { 0 } else { 4 };
-                if y % 4 == 0 || (along + offset) % 8 == 0 {
-                    return AIR;
-                }
-            }
-            return BRICK;
-        }
-        if cy == 4 || cy == 9 {
-            return PLANKS;
-        }
-    }
-
-    // A stepped gable roof, ridge along x, overhanging the gable walls by one cell.
-    if (13..=17).contains(&cy) {
-        let i = cy - 13;
-        if (LO - 1..=HI + 1).contains(&cx) && (cz == LO + i || cz == HI - i) {
-            return ROOF;
-        }
-        if (cx == LO || cx == HI) && cz > LO + i && cz < HI - i {
-            return BRICK;
-        }
-    }
-    AIR
 }
 
+/// Random voxels: air for half of them, and four materials for the others.
 fn noise(p: IVec3) -> Voxel {
-    let mut h = (p.x as u32 as u64) | ((p.y as u32 as u64) << 21) ^ ((p.z as u32 as u64) << 42);
+    // 21 bits of each coordinate, which also tells negative ones apart.
+    let [x, y, z] = p.to_array().map(|c| u64::from(c as u32 & 0x1F_FFFF));
+    let mut h = x | y << 21 | z << 42;
     h ^= h >> 33;
     h = h.wrapping_mul(0xFF51_AFD7_ED55_8CCD);
     h ^= h >> 33;

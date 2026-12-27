@@ -18,12 +18,15 @@ pub const DEFAULT_PORT: u16 = 24_250;
 
 /// The largest message a server accepts, in bytes.
 pub const MAX_CLIENT_MESSAGE: usize = 1024;
+/// The most ticks in one [`ActionMessage::Move`].
+pub const MAX_TICKS_PER_MOVE: usize = 30;
 /// The largest message a client accepts, in bytes. A single chunk's differences take at most about
 /// 953 kB: four bytes for each voxel.
 pub const MAX_SERVER_MESSAGE: usize = 1024 * 1024;
-/// The most edited chunks a client accepts when joining.
-pub const MAX_JOIN_CHUNKS: u32 = 1 << 20;
-/// The most relief a client accepts, in metres.
+/// The most edited chunks a client accepts when joining. Each takes about 60 kB of memory once it's
+/// built, however little changed in it, so a bad server can make a client use up to 4 GB.
+pub const MAX_JOIN_CHUNKS: u32 = 1 << 16;
+/// The most relief a world can have, in metres.
 pub const MAX_RELIEF: f32 = 2000.0;
 
 /// Registers everything that can be sent. Clients and servers must both call it.
@@ -136,22 +139,6 @@ impl PlayerPose {
     }
 }
 
-/// The most ticks in one [`ActionMessage::Move`].
-pub const MAX_TICKS_PER_MOVE: usize = 30;
-
-/// What a player does. It's a single type to keep the order: the server has to know where the
-/// player was at each edit.
-#[derive(Message, Clone, Debug, Serialize, Deserialize)]
-pub enum ActionMessage {
-    Move(MoveMessage),
-    /// Asks for an edit. The answer is a [`WorldMessage::Edit`] or
-    /// [`WorldMessage::EditRefused`] with the same `id`, which counts up for each client.
-    Edit {
-        id: u32,
-        command: EditCommand,
-    },
-}
-
 /// The player's next ticks. The server repeats them to work out where the player is.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MoveMessage {
@@ -167,13 +154,26 @@ pub struct MoveMessage {
     pub corrections: u32,
 }
 
+/// What a player does. It's a single type to keep the order: the server has to know where the
+/// player was at each edit.
+#[derive(Message, Clone, Debug, Serialize, Deserialize)]
+pub enum ActionMessage {
+    Move(MoveMessage),
+    /// Asks for an edit. The answer is a [`WorldMessage::Edit`] or
+    /// [`WorldMessage::EditRefused`] with the same `id`, which counts up for each client.
+    Edit {
+        id: u32,
+        command: EditCommand,
+    },
+}
+
 /// A joining client has received this many [`WorldMessage::Chunks`], so the server may send more.
 #[derive(Message, Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct JoinProgress {
     pub batches: u32,
 }
 
-/// Everything about the world.
+/// What the server says about the world, and about the client's own player.
 ///
 /// It's a single type because replicon gives each type a channel of its own, and only keeps the
 /// order within a channel.
@@ -221,4 +221,49 @@ pub enum WorldMessage {
         /// How the player was after those.
         state: PlayerState,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use nice_voxels_world::player::WalkInput;
+
+    use super::*;
+
+    /// If this fails, older versions can't be told any more why they are refused.
+    #[test]
+    fn hello_and_goodbye_keep_their_layout() {
+        let hello = Hello {
+            protocol: 5,
+            game: "Nice".into(),
+            version: "1.2".into(),
+            replicon: postcard::from_bytes(&[7]).unwrap(),
+        };
+        let bytes = postcard::to_stdvec(&hello).unwrap();
+        assert_eq!(bytes, b"\x05\x04Nice\x031.2\x07");
+
+        let goodbyes = [
+            Goodbye::DifferentVersion,
+            Goodbye::DifferentGame,
+            Goodbye::Full,
+            Goodbye::Closing,
+        ];
+        assert_eq!(postcard::to_stdvec(&goodbyes).unwrap(), [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn the_longest_move_fits_in_a_message() {
+        let longest = |input| {
+            let action = ActionMessage::Move(MoveMessage {
+                ticks: vec![input; MAX_TICKS_PER_MOVE],
+                yaw: 1.0,
+                pitch: 1.0,
+                feet: DVec3::ONE,
+                corrections: u32::MAX,
+            });
+            postcard::to_stdvec(&action).unwrap().len()
+        };
+        let walk = longest(PlayerInput::Walk(WalkInput::default()));
+        let fly = longest(PlayerInput::Fly(Vec3::ONE));
+        assert!(walk.max(fly) <= MAX_CLIENT_MESSAGE, "{walk}, {fly}");
+    }
 }

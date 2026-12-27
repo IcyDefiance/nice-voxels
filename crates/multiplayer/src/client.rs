@@ -24,7 +24,7 @@ use nice_voxels_world::{
 use thiserror::Error;
 
 use crate::{
-    link::{self, ClientLink, LocalEnd},
+    link::{self, LocalEnd, client::ClientLink},
     movement::PredictedPlayer,
     prediction::PredictedWorld,
     protocol::{
@@ -45,7 +45,7 @@ pub fn plugin(app: &mut App) {
             })
             .disable::<ServerPlugin>()
             .disable::<ServerMessagePlugin>(),
-        link::client_plugin,
+        link::client::plugin,
     ));
     protocol::register(app);
     app.insert_resource(Time::<Fixed>::from_hz(TICK_RATE))
@@ -188,7 +188,7 @@ pub fn connect(world: &mut World, to: ConnectTo) {
     disconnect(world);
     let stage = match to {
         ConnectTo::Local(end) => {
-            link::connect_local(world, end);
+            link::client::connect_local(world, end);
             Stage::Connecting
         }
         ConnectTo::Address(address) => {
@@ -213,7 +213,7 @@ pub fn disconnect(world: &mut World) {
     world.remove_resource::<WorldSettings>();
     world.remove_resource::<LocalPlayer>();
     world.remove_resource::<PredictedPlayer>();
-    link::disconnect(world);
+    link::client::disconnect(world);
     // Nothing from this connection may reach the next one.
     world.resource_mut::<Messages<WorldMessage>>().clear();
     world.resource_mut::<Messages<Goodbye>>().clear();
@@ -265,7 +265,7 @@ fn finish_resolving(mut commands: Commands, mut session: ResMut<Session>) {
     match check_ready(task) {
         Some(Ok(address)) => {
             session.stage = Stage::Connecting;
-            commands.queue(move |world: &mut World| link::connect_quic(world, address));
+            commands.queue(move |world: &mut World| link::client::connect_quic(world, address));
         }
         Some(Err(reason)) => end(&mut commands, reason),
         None => {}

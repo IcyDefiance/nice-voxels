@@ -1,80 +1,19 @@
-//! Measures each scene, then scales the numbers up to a whole view distance.
+//! Measures the memory, quads and meshing time of a chunk of each benchmark scene.
 //!
-//! Run with `cargo run -p nice-voxels-world --release --example report -- [flags]`:
-//!
-//! - `--radius <m>`: view distance (default 512).
-//! - `--height <m>`: world height (default 384).
-//! - `--lod0 <m>`: radius drawn at full detail (default 64). Each further LOD level doubles it.
-//! - `--relief <m>`: height range of the surface (default 30). Sets how many chunks in each
-//!   column hold any surface; the rest are uniform air or stone.
-//! - `--mix <scene=share,...>`: what surface chunks contain (default
-//!   `terrain=0.9,house-1m=0.05,house-carved=0.05`).
+//! Run with `cargo run -p nice-voxels-world --release --example report`. It prints Markdown tables.
 
 #[path = "../benches/scenes/mod.rs"]
 mod scenes;
 
-use std::collections::HashMap;
-use std::f64::consts::PI;
+use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use nice_voxels_world::{CHUNK_SIZE, Chunk, ChunkMesher, VOXEL_SIZE};
 use rayon::prelude::*;
 use scenes::{Centre, Scene};
 
-const LEVELS: u32 = 4;
-const CHUNK_M: f64 = CHUNK_SIZE as f64 * VOXEL_SIZE;
-
-struct Args {
-    radius: f64,
-    height: f64,
-    lod0: f64,
-    relief: f64,
-    mix: Vec<(Scene, f64)>,
-}
-
-fn parse_args() -> Args {
-    let mut args = Args {
-        radius: 512.0,
-        height: 384.0,
-        lod0: 64.0,
-        relief: 30.0,
-        mix: vec![
-            (Scene::Terrain, 0.9),
-            (Scene::House1m, 0.05),
-            (Scene::HouseCarved, 0.05),
-        ],
-    };
-    let mut it = std::env::args().skip(1);
-    while let Some(flag) = it.next() {
-        let value = it.next().unwrap_or_else(|| panic!("{flag} needs a value"));
-        let num = || value.parse::<f64>().expect("expected a number");
-        match flag.as_str() {
-            "--radius" => args.radius = num(),
-            "--height" => args.height = num(),
-            "--lod0" => args.lod0 = num(),
-            "--relief" => args.relief = num(),
-            "--mix" => {
-                args.mix = value
-                    .split(',')
-                    .map(|part| {
-                        let (name, share) = part.split_once('=').expect("expected scene=share");
-                        let scene = *Scene::ALL
-                            .iter()
-                            .find(|s| s.name() == name)
-                            .unwrap_or_else(|| panic!("unknown scene {name}"));
-                        (scene, share.parse().expect("expected a number"))
-                    })
-                    .collect();
-            }
-            _ => panic!("unknown flag {flag}"),
-        }
-    }
-    let total: f64 = args.mix.iter().map(|m| m.1).sum();
-    for m in &mut args.mix {
-        m.1 /= total;
-    }
-    args
-}
+/// The LOD levels measured.
+const LEVELS: usize = 4;
 
 /// The median time of `runs` calls.
 fn median(runs: usize, mut f: impl FnMut()) -> Duration {
@@ -89,202 +28,98 @@ fn median(runs: usize, mut f: impl FnMut()) -> Duration {
     times[runs / 2]
 }
 
-fn us(d: Duration) -> f64 {
-    d.as_secs_f64() * 1e6
+fn microseconds(time: Duration) -> f64 {
+    time.as_secs_f64() * 1e6
 }
 
 /// Measurements of a scene's centre chunk at one LOD level.
-#[derive(Clone, Copy, Default)]
 struct Stats {
     bytes: usize,
     lz4_bytes: usize,
     palette: usize,
     bits: u32,
     quads: usize,
-    mesh_us: f64,
+    /// In microseconds.
+    mesh_time: f64,
 }
 
 fn measure(centre: &Centre) -> Stats {
     let chunk = &centre.chunk;
     let mut mesher = ChunkMesher::new();
     let quads = centre.mesh(&mut mesher);
-    let mesh = median(51, || {
+    let mesh_time = median(51, || {
         centre.mesh(&mut mesher);
     });
+
     Stats {
         bytes: size_of::<Chunk>() + chunk.heap_bytes(),
         lz4_bytes: lz4_flex::compress_prepend_size(&chunk.to_bytes()).len(),
         palette: chunk.palette_len(),
         bits: chunk.bits(),
         quads,
-        mesh_us: us(mesh),
+        mesh_time: microseconds(mesh_time),
     }
-}
-
-fn mib(bytes: f64) -> String {
-    format!("{:.1} MiB", bytes / (1024.0 * 1024.0))
 }
 
 fn main() {
-    let args = parse_args();
-    let threads = rayon::current_num_threads();
+    let scenes: Vec<(Scene, [Stats; LEVELS])> = Scene::ALL
+        .into_iter()
+        .map(|scene| {
+            (
+                scene,
+                std::array::from_fn(|level| measure(&scene.centre(level as u32))),
+            )
+        })
+        .collect();
 
-    println!("# Per-scene results, one chunk with real neighbours\n");
-    println!("Chunks are {CHUNK_SIZE}³ voxels ({CHUNK_M} m). Quads are 8 bytes each.\n");
-    let mut stats: HashMap<(Scene, u32), Stats> = HashMap::new();
-    for scene in Scene::ALL {
-        for level in 0..LEVELS {
-            stats.insert((scene, level), measure(&scene.centre(level)));
-        }
-    }
-
-    println!(
-        "| Scene | Bytes | LZ4 bytes | Materials | Bits/voxel | Quads | Mesh bytes | Mesh µs |"
-    );
-    println!("|---|---:|---:|---:|---:|---:|---:|---:|");
-    for scene in Scene::ALL {
-        let s = stats[&(scene, 0)];
+    let width = CHUNK_SIZE as f64 * VOXEL_SIZE;
+    println!("# One chunk of each scene, with real neighbours\n");
+    println!("Chunks are {CHUNK_SIZE}³ voxels ({width} m).\n");
+    println!("| Scene | Bytes | LZ4 bytes | Materials | Bits/voxel | Quads | Mesh µs |");
+    println!("|---|---:|---:|---:|---:|---:|---:|");
+    for (scene, [stats, ..]) in &scenes {
+        let Stats {
+            bytes,
+            lz4_bytes,
+            palette,
+            bits,
+            quads,
+            mesh_time,
+        } = stats;
         println!(
-            "| {scene} | {} | {} | {} | {} | {} | {} | {:.1} |",
-            s.bytes,
-            s.lz4_bytes,
-            s.palette,
-            s.bits,
-            s.quads,
-            s.quads * 8,
-            s.mesh_us
+            "| {scene} | {bytes} | {lz4_bytes} | {palette} | {bits} | {quads} | {mesh_time:.1} |"
         );
     }
 
-    println!("\n## By LOD level (quads / mesh µs)\n");
-    println!("Level k samples the scene every 2ᵏ voxels; a chunk covers {CHUNK_M} m × 2ᵏ.\n");
+    println!("\n# By LOD level (quads / mesh µs)\n");
+    println!("Level k samples the scene every 2ᵏ voxels; a chunk covers {width} m × 2ᵏ.\n");
     println!("| Scene | LOD 0 | LOD 1 | LOD 2 | LOD 3 |");
     println!("|---|---:|---:|---:|---:|");
-    for scene in Scene::ALL {
-        let cells: Vec<String> = (0..LEVELS)
-            .map(|l| {
-                let s = stats[&(scene, l)];
-                format!("{} / {:.1}", s.quads, s.mesh_us)
-            })
-            .collect();
+    for (scene, levels) in &scenes {
+        let cells = levels
+            .each_ref()
+            .map(|stats| format!("{} / {:.1}", stats.quads, stats.mesh_time));
         println!("| {scene} | {} |", cells.join(" | "));
     }
 
-    // Parallel meshing throughput, to turn single-thread times into load times.
+    let threads = rayon::current_num_threads();
     let terrain = Scene::Terrain.centre(0);
-    let jobs = threads * 200;
+    let one = measure(&terrain).mesh_time;
+    let all = parallel_mesh_time(&terrain, threads * 200);
+    println!("\n# On all threads\n");
+    println!(
+        "{threads} threads mesh a terrain chunk every {all:.1} µs, {:.1}× as fast as one.",
+        one / all
+    );
+}
+
+/// How often a chunk is finished when all threads mesh `count` of them, in microseconds.
+fn parallel_mesh_time(centre: &Centre, count: usize) -> f64 {
     let start = Instant::now();
-    let total_quads: usize = (0..jobs)
+    (0..count)
         .into_par_iter()
-        .map_init(ChunkMesher::new, |mesher, _| terrain.mesh(mesher))
-        .sum();
-    let parallel_us = us(start.elapsed()) / jobs as f64;
-    std::hint::black_box(total_quads);
-    let speedup = stats[&(Scene::Terrain, 0)].mesh_us / parallel_us;
-    println!(
-        "\nParallel meshing: {threads} threads, {parallel_us:.1} µs per terrain chunk, \
-         {speedup:.1}× one thread.\n"
-    );
-
-    println!("# Whole view distance\n");
-    println!(
-        "View radius {} m, world height {} m, full detail to {} m, surface relief {} m.",
-        args.radius, args.height, args.lod0, args.relief
-    );
-    let mix: Vec<String> = args
-        .mix
-        .iter()
-        .map(|(s, f)| format!("{s} {:.0}%", f * 100.0))
-        .collect();
-    println!("Surface chunks: {}.\n", mix.join(", "));
-    println!(
-        "| LOD | Ring (m) | Chunk (m) | Columns | Chunks | Surface chunks | Quads | Mesh time (1 thread) |"
-    );
-    println!("|---:|---|---:|---:|---:|---:|---:|---:|");
-    let (mut all_chunks, mut all_surface, mut all_quads, mut all_mesh_us, mut all_bytes) =
-        (0.0, 0.0, 0.0, 0.0, 0.0);
-    let mut inner = 0.0;
-    let mut level = 0;
-    while inner < args.radius {
-        let outer = (args.lod0 * f64::from(1 << level)).min(args.radius);
-        let chunk_m = CHUNK_M * f64::from(1 << level);
-        let columns = PI * (outer * outer - inner * inner) / (chunk_m * chunk_m);
-        let per_column = (args.height / chunk_m).ceil();
-        let surface_per_column = ((args.relief / chunk_m).ceil() + 1.0).min(per_column);
-        let chunks = columns * per_column;
-        let surface = columns * surface_per_column;
-        // Levels past the measured ones reuse the last measurement.
-        let measured = level.min(LEVELS - 1);
-        let (mut quads, mut mesh_us, mut bytes) = (0.0, 0.0, 0.0);
-        for &(scene, share) in &args.mix {
-            let s = stats[&(scene, measured)];
-            quads += share * s.quads as f64;
-            mesh_us += share * s.mesh_us;
-            bytes += share * s.bytes as f64;
-        }
-        let uniform_bytes = size_of::<Chunk>() as f64;
-        println!(
-            "| {level} | {inner:.0}–{outer:.0} | {chunk_m} | {columns:.0} | {chunks:.0} | {surface:.0} | {:.0} | {:.0} ms |",
-            surface * quads,
-            surface * mesh_us / 1e3
-        );
-        all_chunks += chunks;
-        all_surface += surface;
-        all_quads += surface * quads;
-        all_mesh_us += surface * mesh_us;
-        all_bytes += surface * bytes + (chunks - surface) * uniform_bytes;
-        inner = outer;
-        level += 1;
-    }
-    // A hash map entry is the 12-byte key and 16-byte chunk padded to 32, plus a control
-    // byte: 17 bytes on top of the chunk, before the map's spare capacity.
-    let map_bytes = all_chunks * 17.0;
-    println!(
-        "\nTotal: {all_chunks:.0} chunks, {all_surface:.0} with surface, {:.1} M quads.\n",
-        all_quads / 1e6
-    );
-
-    let ram = all_bytes + map_bytes;
-    let gpu = all_quads * 8.0;
-    let load_s = all_mesh_us / 1e6 / speedup;
-    let typical = stats[&(Scene::Terrain, 0)];
-
-    println!("| Budget | Target | Result | |");
-    println!("|---|---|---|---|");
-    let row = |name: &str, target: &str, result: String, ok: bool| {
-        println!(
-            "| {name} | {target} | {result} | {} |",
-            if ok { "within" } else { "OVER" }
-        );
-    };
-    row(
-        "Mesh a terrain chunk",
-        "< 200 µs",
-        format!("{:.1} µs", typical.mesh_us),
-        typical.mesh_us < 200.0,
-    );
-    let uniform = size_of::<Chunk>();
-    row(
-        "Uniform chunk",
-        "≤ 16 bytes",
-        format!("{uniform} bytes + ~17 bytes of map"),
-        uniform <= 16,
-    );
-    row(
-        "Voxel data in RAM, whole view",
-        "< 2 GiB",
-        mib(ram),
-        ram < 2.0 * 1024.0 * 1024.0 * 1024.0,
-    );
-    row(
-        "Quads, whole view",
-        "< 20 M",
-        format!("{:.1} M ({} on the GPU)", all_quads / 1e6, mib(gpu)),
-        all_quads < 20e6,
-    );
-    println!(
-        "\nMeshing the whole view at load: {:.0} ms on {threads} threads \
-         (world generation not included).",
-        load_s * 1e3
-    );
+        .for_each_init(ChunkMesher::new, |mesher, _| {
+            black_box(centre.mesh(mesher));
+        });
+    microseconds(start.elapsed()) / count as f64
 }

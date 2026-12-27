@@ -43,25 +43,27 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 
 ## World crate: benchmarks
 
-- [ ] crates/world/benches/scenes/mod.rs
-- [ ] crates/world/benches/world.rs
-- [ ] crates/world/examples/report.rs
+- [x] crates/world/benches/scenes/mod.rs @ 3a26963c4924
+- [x] crates/world/benches/world.rs @ f766cc23ebf9
+- [x] crates/world/examples/report.rs @ e343fb30bceb
 
 ## Mods
 
-- [ ] crates/modding/src/lib.rs
-- [ ] crates/base/src/lib.rs
-- [ ] crates/base/src/blocks.rs
+- [x] crates/modding/src/lib.rs @ e262ec8fb1ef
+- [x] crates/base/src/lib.rs @ dd9332538040
+- [x] crates/base/src/blocks.rs @ 09dbd3287e74
 - [ ] crates/base/src/terrain.rs
-- [ ] crates/base/benches/terrain.rs
-- [ ] crates/mods/src/lib.rs
+- [x] crates/base/benches/terrain.rs @ 41db324d9caf
+- [x] crates/mods/src/lib.rs @ 92301973b52d
 
 ## Multiplayer crate: messages and connections
 
-- [ ] crates/multiplayer/src/lib.rs
-- [ ] crates/multiplayer/src/protocol.rs
-- [ ] crates/multiplayer/src/replication.rs
-- [ ] crates/multiplayer/src/link.rs
+- [x] crates/multiplayer/src/lib.rs @ f6cfb5fad754
+- [x] crates/multiplayer/src/protocol.rs @ 4b3cbba2f156
+- [x] crates/multiplayer/src/replication.rs @ d85450c71b37
+- [x] crates/multiplayer/src/link/mod.rs @ abd57581242c
+- [x] crates/multiplayer/src/link/server.rs @ e72511c43edb
+- [x] crates/multiplayer/src/link/client.rs @ c5dd1a6eea23
 - [ ] crates/multiplayer/src/signals.rs
 
 ## Multiplayer crate: saving
@@ -142,6 +144,8 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 - `crates/multiplayer/src/save/old.rs`: drop the conversion of version 1 saves, its stored world and its tests, as worlds needn't keep opening before 1.0. Decide it when reviewing the saving files.
 - `crates/world/src/face_mask.rs`: once `u64::deposit_bits` and `extract_bits` are stable in Rust, they can replace `spread_bits` and `compact_bits`.
 - `crates/world/src/mesh.rs`: `ChunkMesher::quads` returns its lists in the order of the meshing library. Asking for the quads of a `Face` would be clearer. Decide it when reviewing `src/voxel_world/chunk_mesh.rs`, which uses them most.
-- Lower `MAX_JOIN_CHUNKS` in `protocol.rs`: a bad server can send about a million chunks with one
-  changed voxel each, and each takes about 58 KB once it's built. It also limits how much players can
-  build on honest servers.
+- `crates/multiplayer/src/client.rs`: limit the edits a client stores while joining, as a bad server can send any number of them. It can also fill the memory with valid replicon messages: endless players, or new values for a tick that never comes, which replicon keeps. Decide it when reviewing that file.
+- Make everything a mod, including things like the world crate.
+- `crates/world/src/player/`: maybe make it a crate and a mod of its own.
+- `crates/base/src/terrain.rs`: probably make it a crate of its own. It's a mod already. The terrain will be replaced soon, so its review is skipped.
+- `MAX_JOIN_CHUNKS` in `crates/multiplayer/src/protocol.rs`: find out how reasonable it is, and whether servers are likely to have that many edited chunks. A joining client gets every edited chunk, however far away. Look for a way to prevent that, such as sending only those near the player.
