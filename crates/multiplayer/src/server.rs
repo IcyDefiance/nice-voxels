@@ -34,7 +34,6 @@ use crate::{
     save::{
         SaveError, backups,
         files::Loaded,
-        format::SavedPose,
         saver::{Problem, Saver},
     },
 };
@@ -401,8 +400,8 @@ pub struct ServerWorld {
     /// The number the next edit gets.
     next_edit: u64,
     /// Where the player in this process is, or was when the world was last played.
-    owner: Option<SavedPose>,
-    saved_owner: Option<SavedPose>,
+    owner: Option<PlayerPose>,
+    saved_owner: Option<PlayerPose>,
     /// Missing if the world isn't saved.
     saver: Option<Saver>,
     /// Something about the world's files that the player should know.
@@ -584,12 +583,18 @@ fn accept_hellos(
         players += 1;
         let id = PlayerId(next_id.0);
         next_id.0 += 1;
-        let returning = server.owner.filter(|_| is_local).map(PlayerPose::from);
-        let start = returning.unwrap_or_else(|| PlayerPose {
-            feet: spawn_point(&server.world),
-            yaw: START_YAW,
-            ..default()
-        });
+        let start = match server.owner {
+            // The first tick sorts out the rest: they fall to the ground, or are moved out of it.
+            Some(owner) if is_local => PlayerPose {
+                flying: false,
+                ..owner
+            },
+            _ => PlayerPose {
+                feet: spawn_point(&server.world),
+                yaw: START_YAW,
+                ..default()
+            },
+        };
         let player = commands.spawn((Player(id), start, Replicated)).id();
         let snapshot = server.world.edited_full_detail();
         info!("Player {} joined; sending {} chunks", id.0, snapshot.len());
@@ -777,7 +782,7 @@ fn play(
         let pose = joined.body.pose();
         everyone[i].1 = pose;
         if is_local {
-            server.owner = Some(pose.into());
+            server.owner = Some(pose);
         }
         if let Ok(mut current) = poses.get_mut(joined.player) {
             current.set_if_neq(pose);

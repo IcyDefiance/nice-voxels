@@ -11,6 +11,7 @@ use std::{
 
 use jiff::Timestamp;
 use nice_voxels_world::Registry;
+use uuid::Uuid;
 
 use super::{
     SaveError, backups,
@@ -145,7 +146,7 @@ impl Worlds {
                 relief,
                 generator: generator.id().into(),
                 fingerprint: generator.fingerprint(),
-                number: 1,
+                id: Uuid::new_v4(),
                 saved_at: Timestamp::now().as_second(),
             },
             materials: self.registry.materials().ids(),

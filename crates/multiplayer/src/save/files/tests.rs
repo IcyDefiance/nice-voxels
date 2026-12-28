@@ -196,7 +196,12 @@ fn a_merge_can_stop_at_every_step() {
         drop(files);
 
         let (mut files, loaded) = open(&folder).unwrap();
-        assert_eq!(loaded.notice, None, "{step}");
+        // The old journal is kept, though everything in it is in the new save.
+        let leftover = ["the new save", "half a new journal"].contains(&step);
+        let told = loaded
+            .notice
+            .is_some_and(|notice| notice.contains("nothing is missing"));
+        assert_eq!(told, leftover, "{step}");
         assert_same(&loaded.world, &played(&edits[..200]));
         write(&mut files, &edits[200..]);
         drop(files);
@@ -239,6 +244,23 @@ fn an_unfinished_batch_is_dropped_and_kept_aside() {
     }
 }
 
+/// Backups are restored by copying one over the save, which writes into the file that is there.
+#[test]
+fn restoring_a_backup_leaves_the_others_alone() {
+    let (_temp, folder) = create();
+    let (mut files, _) = open(&folder).unwrap();
+    for (i, edit) in edits(12, 2, 40).into_iter().enumerate() {
+        write(&mut files, &[edit]);
+        files.merge(time(i as i64)).unwrap();
+    }
+    drop(files);
+    let backups = folder.join(backups::FOLDER);
+    let before = contents(&backups);
+    let older = before.iter().map(|(path, _)| path).min().unwrap();
+    fs::copy(older, folder.join(SAVE)).unwrap();
+    assert_eq!(contents(&backups), before);
+}
+
 #[test]
 fn an_older_save_put_back_by_hand_is_used() {
     let (_temp, folder) = create();
@@ -255,9 +277,169 @@ fn an_older_save_put_back_by_hand_is_used() {
     drop(files);
     fs::copy(folder.join(backups::FOLDER).join(backup), folder.join(SAVE)).unwrap();
     let loaded = load(&folder);
-    assert!(loaded.notice.unwrap().contains("newer save"));
+    assert!(loaded.notice.unwrap().contains("another save"));
     assert_same(&loaded.world, &played(&edits[..20]));
     assert_eq!(load(&folder).notice, None);
+}
+
+/// A damaged journal is why someone would put a backup back, so it mustn't be in the way.
+#[test]
+fn a_backup_can_replace_a_world_with_a_damaged_journal() {
+    let (_temp, folder) = create();
+    let edits = edits(13, 40, 40);
+    let (mut files, _) = open(&folder).unwrap();
+    let backup = fs::read(folder.join(SAVE)).unwrap();
+    write(&mut files, &edits[..10]);
+    files.merge(time(0)).unwrap();
+    write(&mut files, &edits[10..20]);
+    write(&mut files, &edits[20..]);
+    drop(files);
+    let mut journal = fs::read(folder.join(JOURNAL)).unwrap();
+    journal[format::JOURNAL_START + 20] ^= 1;
+    fs::write(folder.join(JOURNAL), journal).unwrap();
+    assert!(matches!(open(&folder), Err(SaveError::Damaged(_))));
+
+    fs::write(folder.join(SAVE), backup).unwrap();
+    let loaded = load(&folder);
+    assert!(loaded.notice.unwrap().contains("another save"));
+    assert_eq!(loaded.world.edited_count(), 0);
+}
+
+/// Going back to a backup and playing on makes saves with the same numbers as before.
+#[test]
+fn a_journal_only_continues_its_own_save() {
+    let (_temp, folder) = create();
+    let edits = edits(15, 60, 40);
+    let read = || fs::read(folder.join(SAVE)).unwrap();
+    let first = read();
+    let (mut files, _) = open(&folder).unwrap();
+    write(&mut files, &edits[..20]);
+    files.merge(time(0)).unwrap();
+    let second = read();
+    drop(files);
+
+    // Back to the first, and on in another way.
+    fs::write(folder.join(SAVE), first).unwrap();
+    let (mut files, _) = open(&folder).unwrap();
+    write(&mut files, &edits[20..40]);
+    files.merge(time(60)).unwrap();
+    write(&mut files, &edits[40..]);
+    drop(files);
+
+    fs::write(folder.join(SAVE), second).unwrap();
+    let loaded = load(&folder);
+    assert_same(&loaded.world, &played(&edits[..20]));
+    assert!(loaded.notice.unwrap().contains("another save"));
+}
+
+/// The first save's journal was merged into the second, but this is another journal.
+#[test]
+fn edits_after_going_back_are_kept_when_going_forward_again() {
+    let (_temp, folder) = create();
+    let edits = edits(16, 40, 40);
+    let first = fs::read(folder.join(SAVE)).unwrap();
+    let (mut files, _) = open(&folder).unwrap();
+    write(&mut files, &edits[..20]);
+    files.merge(time(0)).unwrap();
+    drop(files);
+    let second = fs::read(folder.join(SAVE)).unwrap();
+
+    fs::write(folder.join(SAVE), first).unwrap();
+    let (mut files, _) = open(&folder).unwrap();
+    write(&mut files, &edits[20..]);
+    drop(files);
+    let journal = fs::read(folder.join(JOURNAL)).unwrap();
+
+    fs::write(folder.join(SAVE), second).unwrap();
+    let loaded = load(&folder);
+    assert_same(&loaded.world, &played(&edits[..20]));
+    assert!(loaded.notice.unwrap().contains("another save"));
+    let mut files = fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path());
+    assert!(files.any(|path| path.is_file() && fs::read(path).unwrap() == journal));
+}
+
+/// A world from someone else may have links where the game writes.
+#[cfg(unix)]
+#[test]
+fn links_dont_make_the_game_write_elsewhere() {
+    let (temp, folder) = create();
+    let other = temp.path().join("notes.txt");
+    fs::write(&other, "mine").unwrap();
+    for name in ["world.save.tmp", "world.journal.tmp"] {
+        std::os::unix::fs::symlink(&other, folder.join(name)).unwrap();
+    }
+    let (mut files, _) = open(&folder).unwrap();
+    write(&mut files, &edits(14, 5, 40));
+    files.merge(time(0)).unwrap();
+    assert_eq!(fs::read(&other).unwrap(), b"mine");
+}
+
+/// The new save is in place, but the system couldn't confirm that it's on the disk.
+#[cfg(unix)]
+#[test]
+fn a_merge_can_fail_after_replacing_the_save() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (_temp, folder) = create();
+    let allow = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+    let edits = edits(17, 40, 40);
+    let (mut files, _) = open(&folder).unwrap();
+    write(&mut files, &edits[..20]);
+    let before = fs::read(folder.join(SAVE)).unwrap();
+
+    // Files can be changed, but the folder can't be opened to sync it.
+    allow(0o300);
+    let result = files.merge(time(0));
+    allow(0o700);
+    assert!(matches!(result, Err(SaveError::Io { .. })));
+    assert_ne!(fs::read(folder.join(SAVE)).unwrap(), before);
+
+    write(&mut files, &edits[20..]);
+    drop(files);
+    assert_same(&load(&folder).world, &played(&edits));
+}
+
+#[test]
+fn a_failed_backup_is_tried_again() {
+    let (_temp, folder) = create();
+    let (mut files, _) = open(&folder).unwrap();
+    write(&mut files, &edits(18, 5, 40));
+    let in_the_way = folder.join(backups::FOLDER);
+    fs::write(&in_the_way, "").unwrap();
+    let start = Timestamp::from_second(time(0).as_second()).unwrap();
+    let later = start + SignedDuration::from_mins(1);
+    assert!(files.merge(start).is_err());
+    fs::remove_file(&in_the_way).unwrap();
+
+    assert_eq!(files.time_to_merge(later), Some(Duration::ZERO));
+    files.merge(later).unwrap();
+    assert_eq!(backups::list(&folder), [start]);
+    assert_eq!(files.time_to_merge(later), None);
+}
+
+#[test]
+fn saves_go_on_without_backups() {
+    let (_temp, folder) = create();
+    let edits = edits(19, 20, 40);
+    let (mut files, _) = open(&folder).unwrap();
+    fs::write(folder.join(backups::FOLDER), "").unwrap();
+
+    write(&mut files, &edits[..10]);
+    assert!(files.merge(time(0)).is_err());
+    write(&mut files, &edits[10..]);
+    let first = fs::read(folder.join(SAVE)).unwrap();
+    // Only the backup is tried again, until the next save is due.
+    assert!(files.merge(time(1)).is_err());
+    assert_eq!(fs::read(folder.join(SAVE)).unwrap(), first);
+    assert!(files.merge(time(31)).is_err());
+    assert_ne!(fs::read(folder.join(SAVE)).unwrap(), first);
+
+    drop(files);
+    let journal = fs::metadata(folder.join(JOURNAL)).unwrap();
+    assert_eq!(journal.len(), format::JOURNAL_START as u64);
+    assert_same(&load(&folder).world, &played(&edits));
 }
 
 #[test]
@@ -303,119 +485,13 @@ fn a_world_opens_only_once() {
     assert!(open(&folder.join("missing")).is_err());
 }
 
-/// The world in `old/version_1`, which the game wrote before version 2 existed: 40 edits in the
-/// save, and 20 in the journal with a position.
-fn create_version_1() -> (TempDir, PathBuf) {
-    let temp = tempfile::tempdir().unwrap();
-    let folder = temp.path().join("Old world");
-    fs::create_dir(&folder).unwrap();
-    let [save, journal]: [&[u8]; 2] = [
-        include_bytes!("../old/version_1/world.save"),
-        include_bytes!("../old/version_1/world.journal"),
-    ];
-    fs::write(folder.join(SAVE), save).unwrap();
-    fs::write(folder.join(JOURNAL), journal).unwrap();
-    (temp, folder)
-}
-
-/// The edits in that world.
-fn edits_of_version_1() -> Vec<EditCommand> {
-    edits(9, 60, 40)
-}
-
-/// The folders with originals of converted worlds.
+/// The folders with originals of worlds whose materials changed.
 fn originals(folder: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(folder.join(backups::FOLDER)) else {
         return Vec::new();
     };
     let paths = entries.map(|entry| entry.unwrap().path());
     paths.filter(|path| path.is_dir()).collect()
-}
-
-fn version_on_disk(folder: &Path) -> Option<u32> {
-    format::version(&fs::read(folder.join(SAVE)).unwrap())
-}
-
-#[test]
-fn a_version_1_world_is_converted_and_kept() {
-    let (temp, folder) = create_version_1();
-    let original = contents(&folder);
-    let listed = Worlds::new(temp.path(), registry()).list().unwrap();
-    assert_eq!(listed[0].name, "Old world");
-    assert_eq!(listed[0].header.as_ref().unwrap().seed, SEED);
-    assert_eq!(contents(&folder), original, "listing changes nothing");
-
-    let edits = edits_of_version_1();
-    let (mut files, loaded) = open(&folder).unwrap();
-    assert_eq!(loaded.notice, None);
-    assert_eq!((loaded.seed, loaded.relief), (SEED, RELIEF));
-    assert_eq!(loaded.owner, Some(pose(5.0)));
-    assert_same(&loaded.world, &played(&edits));
-    assert_eq!(version_on_disk(&folder), Some(format::VERSION));
-    let [kept] = &originals(&folder)[..] else {
-        panic!("the original is kept once");
-    };
-    let bytes = |files: Vec<(PathBuf, Vec<u8>)>| files.into_iter().map(|f| f.1).collect::<Vec<_>>();
-    assert_eq!(bytes(contents(kept)), bytes(original.clone()));
-
-    // It goes on like any other world, and isn't converted again.
-    let more = self::edits(10, 20, 40);
-    write(&mut files, &more);
-    drop(files);
-    let all = [&edits[..], &more].concat();
-    let loaded = load(&folder);
-    assert_eq!(loaded.owner, Some(pose(5.0)));
-    assert_same(&loaded.world, &played(&all));
-    assert_eq!(originals(&folder).len(), 1);
-
-    // The original can be put back.
-    for (path, bytes) in &original {
-        fs::write(path, bytes).unwrap();
-    }
-    assert_same(&load(&folder).world, &played(&edits));
-    assert_eq!(originals(&folder).len(), 2);
-}
-
-/// A version 1 save from `backups` is put back, next to the journal of the converted world.
-#[test]
-fn an_old_backup_can_replace_a_converted_world() {
-    let (_temp, folder) = create_version_1();
-    let old_save = fs::read(folder.join(SAVE)).unwrap();
-    let (mut files, _) = open(&folder).unwrap();
-    write(&mut files, &edits(10, 5, 40));
-    drop(files);
-    fs::write(folder.join(SAVE), old_save).unwrap();
-    let loaded = load(&folder);
-    assert!(loaded.notice.unwrap().contains("newer save"));
-    assert_same(&loaded.world, &played(&edits_of_version_1()[..40]));
-    assert_eq!(load(&folder).notice, None);
-}
-
-#[test]
-fn converting_can_stop_at_every_step() {
-    let edits = edits_of_version_1();
-    let (_temp, folder) = create_version_1();
-    let journal = fs::read(folder.join(JOURNAL)).unwrap();
-    let before = contents(&folder);
-
-    // The original can't be kept, so nothing changes.
-    fs::write(folder.join(backups::FOLDER), "in the way").unwrap();
-    assert!(matches!(open(&folder), Err(SaveError::Io { .. })));
-    fs::remove_file(folder.join(backups::FOLDER)).unwrap();
-    assert_eq!(contents(&folder), before);
-
-    // The new save can't be written.
-    fs::create_dir(folder.join("world.save.tmp")).unwrap();
-    assert!(matches!(open(&folder), Err(SaveError::Io { .. })));
-    fs::remove_dir(folder.join("world.save.tmp")).unwrap();
-    assert_eq!(contents(&folder), before);
-
-    // The new save is there, but the journal is still the old one.
-    assert_same(&load(&folder).world, &played(&edits));
-    fs::write(folder.join(JOURNAL), journal).unwrap();
-    let loaded = load(&folder);
-    assert_eq!((loaded.notice, loaded.owner), (None, Some(pose(5.0))));
-    assert_same(&loaded.world, &played(&edits));
 }
 
 #[test]
@@ -547,6 +623,39 @@ fn mods_can_come_and_go() {
     assert_same_materials((&loaded.world, &with_ore), (&expected, &registry()));
 }
 
+#[test]
+fn renumbering_can_stop_at_every_step() {
+    let (_temp, folder) = create();
+    let edits = edits(9, 20, 40);
+    let (mut files, _) = open(&folder).unwrap();
+    write(&mut files, &edits);
+    drop(files);
+    let journal = fs::read(folder.join(JOURNAL)).unwrap();
+    let before = contents(&folder);
+    let with_ore = with_ore();
+
+    // The original can't be kept, or the new save can't be written, so nothing changes.
+    let _ = fs::remove_dir_all(folder.join(backups::FOLDER));
+    fs::write(folder.join(backups::FOLDER), "in the way").unwrap();
+    let result = super::open(&folder, &with_ore);
+    assert!(matches!(result, Err(SaveError::Io { .. })));
+    fs::remove_file(folder.join(backups::FOLDER)).unwrap();
+    assert_eq!(contents(&folder), before);
+
+    fs::create_dir(folder.join("world.save.tmp")).unwrap();
+    let result = super::open(&folder, &with_ore);
+    assert!(matches!(result, Err(SaveError::Io { .. })));
+    fs::remove_dir(folder.join("world.save.tmp")).unwrap();
+    assert_eq!(contents(&folder), before);
+
+    // The new save is there, but the journal is still the old one.
+    super::open(&folder, &with_ore).unwrap();
+    fs::write(folder.join(JOURNAL), journal).unwrap();
+    let (_files, loaded) = super::open(&folder, &with_ore).unwrap();
+    assert!(loaded.notice.unwrap().contains("nothing is missing"));
+    assert_same_materials((&loaded.world, &with_ore), (&played(&edits), &registry()));
+}
+
 /// Voxels in the air: of `material` in the save and in the journal, at the returned places.
 fn place_in_both(files: &mut WorldFiles, material: Voxel, x: i32) -> [IVec3; 2] {
     let places = [200, 210].map(|y| ivec3(x, y, 0));
@@ -614,14 +723,22 @@ fn a_backup_from_before_a_mod_can_be_restored() {
     drop(files);
     fs::write(folder.join(SAVE), old_save).unwrap();
     let loaded = load(&folder);
-    assert!(loaded.notice.unwrap().contains("newer save"));
+    assert!(loaded.notice.unwrap().contains("another save"));
     assert_eq!(loaded.world.edited_count(), 0);
 }
 
 /// Damages a world's files at random, half of the time with the checksums made right again. The
 /// result has to be an error that leaves the files alone, or a world.
-fn check_damaged_files(folder: &Path, seed: u64) {
-    let original = contents(folder);
+fn check_damaged_files(seed: u64) {
+    let (_temp, folder) = create();
+    let (mut files, _) = open(&folder).unwrap();
+    write(&mut files, &edits(7, 40, 40));
+    files.merge(time(0)).unwrap();
+    files.write(&batch(0..10)).unwrap();
+    files.write(&batch(10..20)).unwrap();
+    drop(files);
+    fs::remove_dir_all(folder.join(backups::FOLDER)).unwrap();
+    let original = contents(&folder);
     let mut state = seed;
     let mut random = |n: usize| {
         state = state.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(1);
@@ -644,15 +761,15 @@ fn check_damaged_files(folder: &Path, seed: u64) {
             fix_checksums(&mut bytes);
         }
         fs::write(path, &bytes).unwrap();
-        let before = contents(folder);
-        match open(folder) {
+        let before = contents(&folder);
+        match open(&folder) {
             Err(_) => {
                 errors += 1;
-                assert_eq!(contents(folder), before, "round {round}");
+                assert_eq!(contents(&folder), before, "round {round}");
             }
             Ok(_) => worlds += 1,
         }
-        for (path, _) in contents(folder) {
+        for (path, _) in contents(&folder) {
             fs::remove_file(path).unwrap();
         }
         for (path, bytes) in &original {
@@ -666,40 +783,21 @@ fn check_damaged_files(folder: &Path, seed: u64) {
     );
 }
 
-/// The same, for a world of today's version.
-fn check_damaged_new_files(seed: u64) {
-    let (_temp, folder) = create();
-    let (mut files, _) = open(&folder).unwrap();
-    write(&mut files, &edits(7, 40, 40));
-    files.merge(time(0)).unwrap();
-    files.write(&batch(0..10)).unwrap();
-    files.write(&batch(10..20)).unwrap();
-    drop(files);
-    fs::remove_dir_all(folder.join(backups::FOLDER)).unwrap();
-    check_damaged_files(&folder, seed);
-}
-
 // Several tests, so they run at the same time.
 
 #[test]
-fn damaged_old_files_never_panic_or_get_overwritten() {
-    let (_temp, folder) = create_version_1();
-    check_damaged_files(&folder, 4);
-}
-
-#[test]
 fn damaged_files_never_panic_or_get_overwritten_1() {
-    check_damaged_new_files(1);
+    check_damaged_files(1);
 }
 
 #[test]
 fn damaged_files_never_panic_or_get_overwritten_2() {
-    check_damaged_new_files(2);
+    check_damaged_files(2);
 }
 
 #[test]
 fn damaged_files_never_panic_or_get_overwritten_3() {
-    check_damaged_new_files(3);
+    check_damaged_files(3);
 }
 
 /// Makes the checksums match the contents again, as far as the lengths still make sense.
@@ -720,7 +818,7 @@ fn fix_checksums(bytes: &mut [u8]) {
             at = end;
         }
     } else if bytes.len() >= format::JOURNAL_START {
-        set(bytes, 20, format::CRC.checksum(&bytes[12..20]));
+        set(bytes, 28, format::CRC.checksum(&bytes[12..28]));
         at = format::JOURNAL_START;
         while bytes.len() >= at + 12 {
             let length = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());

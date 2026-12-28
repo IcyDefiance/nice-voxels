@@ -6,7 +6,7 @@ tags: [saving, architecture, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/multiplayer/src/save
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-25T15:28:55Z"
+  at: "2026-12-27T22:43:02Z"
 ---
 
 # Overview
@@ -16,7 +16,6 @@ The server saves its world; [the decision](/decisions/saving.md) says why it wor
 | Module | Purpose |
 | --- | --- |
 | `format` | Turns a save and a journal into bytes and back, and checks them. |
-| `old` | What older versions of the format held, and how to convert it. |
 | `files` | One world's folder: opening, adding to the journal, merging. |
 | `backups` | Making backups and choosing which to delete. |
 | `saver` | The thread that does the writing while the server runs. |
@@ -31,8 +30,7 @@ Worlds are in `nice-voxels/worlds` in the user's data folder: `~/.local/share` o
 | `world.save` | The whole world at one moment: name, seed, relief, [the generator's id and fingerprint](/decisions/mods.md#generators), the ids of [the materials](/decisions/mods.md#materials) in the order of the numbers they had, the edited full-detail chunks as `ChunkDiff`s, and the owner's position. Never changed, only replaced. |
 | `world.journal` | What happened since: `EditCommand`s in order, and the owner's position. |
 | `backups/<UTC time>.save` | Earlier versions of `world.save`. |
-| `backups/format-<version>-<UTC time>-1/` | The save and journal as they were before [converting](#older-versions) them. Never deleted by the game. |
-| `backups/materials-<UTC time>-1/` | The same, from before [materials changed](#changed-materials). |
+| `backups/materials-<UTC time>-1/` | The save and journal as they were before [materials changed](#changed-materials). Never deleted by the game. |
 | `lock` | Locked while a program has the world open, so a second one can't open it. The system releases it after a crash. |
 
 Coarse chunks aren't saved; `EditedWorld::from_diffs` rebuilds them.
@@ -48,36 +46,24 @@ Coarse chunks aren't saved; `EditedWorld::from_diffs` rebuilds them.
 # Crash safety
 
 * A new save is written to a temporary file, flushed, and renamed over the old one. Then a new journal starts.
-* Each journal names the save it continues. If a crash comes between those two steps, the old journal is ignored, as its contents are already in the new save.
+* Each save has a random id (UUID v4), and each journal has the id of the save it continues. A journal of any other save is set aside, never used or deleted. If a crash comes between those two steps, that happens to the old journal too, although its contents are already in the new save. The two cases look the same, so the player is told about both.
 * A crash can leave the last batch unfinished. It is dropped, the original journal is kept as a copy, and the pause menu says so. **A crash loses about the last second.**
 
 # Damaged files and versions
 
 * Every part has a checksum, and every value is checked before use, as files may come from someone else.
 * Damage anywhere but in an unfinished last batch is an error. Nothing on the disk is changed, and the message says where the backups are.
-* The format version is `format::VERSION`. Newer versions and unknown sections are refused, so an older game can't drop data it doesn't know.
+* The format version is `format::VERSION`. Other versions and unknown sections are refused, so an older game can't drop data it doesn't know.
 * A world is also refused, with a message naming the cause, if the game doesn't have its generator, or if the generator makes different terrain now.
 * **Raise the version when the layout changes, or when `EditedWorld::apply` does something else with the same edit,** as journals are replayed with it. The test `the_layout_stays_the_same` compares the written bytes with a stored checksum, and says what to do when it fails. It doesn't notice a change in `EditedWorld::apply`.
 
 # Older versions
 
-A world in an older format is converted when it's opened, which is safe to interrupt at any point:
+Worlds in an older format are refused, and their files are left alone. Until 1.0, [existing worlds needn't keep opening](/decisions/saving.md).
 
-1. The save and journal are read, converted in memory and checked by building the world. If anything is wrong, the files stay as they are.
-2. The originals are copied to a folder in `backups`.
-3. The new save is written, with the journal's edits in it. Then a new journal starts.
+The game could convert version 1 until 2026-12-27. That code is in [`old.rs`](https://github.com/IcyDefiance/nice-voxels/blob/957322520e14873e0cb8cdb5427eb3a99db057b1/crates/multiplayer/src/save/old.rs) and its callers, for when worlds have to keep opening.
 
-The list of worlds reads old headers without converting anything.
-
-| Version | What the next one changed |
-| --- | --- |
-| 1 | It had the eight base materials and one generator, known only by its fingerprint. Version 2 added the list of materials and the generator's id. |
-
-To add a version:
-
-1. Before changing the layout, let the game write a small world with a journal. Store it in `crates/multiplayer/src/save/old/version_<n>`.
-2. Raise `format::VERSION`, move the old types to `old`, and write their conversion to the next version.
-3. Copy the tests for version 1 in `files/tests.rs`: opening, stopping halfway, and damaged files.
+Version 3 stores the owner's position as it is in the game, where version 2 rounded it. It also gives saves ids instead of numbers that count up. Those repeated after going back to a backup, so a journal could be used with the wrong save.
 
 # Changed materials
 
@@ -86,7 +72,7 @@ A material's number depends on the plugins, so a world may have been saved with 
 * **Materials that are still there** get their new number, and [renamed ones](/decisions/mods.md#renaming-a-material) that of their new id.
 * **Materials whose plugin is gone** become [Missing](/decisions/mods.md#missing-materials), for good. The log lists them, and the pause menu shows the first few and where the original is.
 
-The result is saved the same way as a conversion, before play starts, so a journal never holds a number that means something else in its save. This also happens if plugins only added materials or changed their order.
+This is safe to interrupt at any point. The new numbers are checked in memory by building the world, then the originals are copied to a folder in `backups`, and only then are the new save and an empty journal written. All of it happens before play starts, so a journal never holds a number that means something else in its save. This also happens if plugins only added materials or changed their order.
 
 Edits in a journal are only renumbered and checked if it continues the save. Otherwise an older save couldn't be put back next to a journal with newer materials.
 
@@ -96,9 +82,9 @@ This is done by hand:
 
 1. Close the game or stop the server.
 2. Copy the chosen file from `backups` over `world.save`.
-3. Start again. The journal belongs to a newer save, so it is set aside under another name rather than used.
+3. Start again. The journal belongs to another save, so it is set aside under another name rather than used. If the game still says that the start of the journal is damaged, move `world.journal` away too.
 
-To undo a conversion, for example to go back to an older version of the game, copy both files from the `format-` folder instead. A `materials-` folder is restored the same way.
+To undo a change of materials, copy both files from the `materials-` folder instead.
 
 # Running it
 
@@ -140,7 +126,7 @@ cargo run --release -p nice-voxels-multiplayer --example measure_saving
 * All edited chunks stay in memory, twice: once in the server's world and once as differences for the saver.
 * Leaving during a merge waits for it to finish.
 * A world hosted for others keeps only its owner's position.
-* The owner's position is stored as the eye, in `f32`, as it was before players could walk. Far from the origin it is rounded, and the player is moved to the nearest free place when the world opens. Whether they were flying isn't saved.
+* An owner who was flying starts walking when the world opens again.
 
 # Not tested
 

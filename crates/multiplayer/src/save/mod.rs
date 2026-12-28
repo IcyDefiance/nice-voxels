@@ -6,7 +6,6 @@
 //! `backups`. A crash at any point leaves files that still load.
 //!
 //! - [`mod@format`] turns worlds into bytes and back, and trusts nothing it reads.
-//! - `old` converts what older versions of the game wrote.
 //! - [`files`] reads and writes a world's files.
 //! - [`backups`] decides which backups to keep.
 //! - [`saver`] writes on a thread of its own, so the server never waits for the disk.
@@ -15,7 +14,6 @@
 pub mod backups;
 pub mod files;
 pub mod format;
-mod old;
 pub mod saver;
 pub mod worlds;
 
@@ -54,6 +52,7 @@ pub enum SaveError {
 }
 
 impl SaveError {
+    /// Adds what failed to an error. `doing` is a word such as "Reading".
     fn io(doing: &str, path: &Path) -> impl FnOnce(io::Error) -> Self {
         let doing = format!("{doing} {}", path.display());
         move |error| SaveError::Io { doing, error }

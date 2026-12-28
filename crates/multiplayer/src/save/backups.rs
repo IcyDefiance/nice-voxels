@@ -22,23 +22,21 @@ const KEEP_DAYS: usize = 7;
 /// The time in UTC, so that names sort by time even when clocks change.
 const NAME: &str = "%Y-%m-%dT%H-%M-%SZ.save";
 
-/// Backs up `save`, a file that must never be changed afterwards, only replaced. Then deletes the
-/// backups that aren't worth keeping.
+/// Backs up the file `save`. Then deletes the backups that aren't worth keeping.
 pub(super) fn add(world: &Path, save: &Path, now: Timestamp) -> Result<(), SaveError> {
     let folder = world.join(FOLDER);
     fs::create_dir_all(&folder).map_err(SaveError::io("Creating", &folder))?;
-    let backup = folder.join(now.strftime(NAME).to_string());
-    if !backup.exists() && fs::hard_link(save, &backup).is_err() {
-        // Not every disk can give one file two names.
-        let unfinished = backup.with_extension("tmp");
-        fs::copy(save, &unfinished)
-            .and_then(|_| fs::rename(&unfinished, &backup))
-            .map_err(SaveError::io("Writing", &backup))?;
-    }
+
+    // A real copy: a hard link would change as well when someone writes into the save, as
+    // restoring a backup by hand does.
+    let bytes = fs::read(save).map_err(SaveError::io("Reading", save))?;
+    replace(&folder.join(now.strftime(NAME).to_string()), &bytes)?;
+
     for time in outdated(list(world), &TimeZone::system()) {
         let path = folder.join(time.strftime(NAME).to_string());
         fs::remove_file(&path).map_err(SaveError::io("Deleting", &path))?;
     }
+
     Ok(())
 }
 
@@ -51,9 +49,10 @@ pub(super) fn keep_original(
     now: Timestamp,
 ) -> Result<PathBuf, SaveError> {
     let time = now.strftime("%Y-%m-%dT%H-%M-%SZ");
-    let names = (1..).map(|i| world.join(FOLDER).join(format!("{label}-{time}-{i}")));
-    let kept = { names }.find(|path| !path.exists());
+    let mut names = (1..).map(|i| world.join(FOLDER).join(format!("{label}-{time}-{i}")));
+    let kept = names.find(|path| !path.exists());
     let kept = kept.expect("there's always another number");
+
     // Gets its name once it's complete.
     let unfinished = kept.with_extension("tmp");
     fs::create_dir_all(&unfinished).map_err(SaveError::io("Creating", &unfinished))?;
@@ -64,6 +63,7 @@ pub(super) fn keep_original(
             replace(&unfinished.join(name), &bytes)?;
         }
     }
+
     rename(&unfinished, &kept).map_err(SaveError::io("Writing", &kept))?;
     Ok(kept)
 }
@@ -77,6 +77,7 @@ pub fn list(world: &Path) -> Vec<Timestamp> {
     names.filter_map(|name| parse(&name)).collect()
 }
 
+/// When the backup with this file name was made.
 fn parse(name: &str) -> Option<Timestamp> {
     let time = DateTime::strptime(NAME, name).ok()?;
     TimeZone::UTC.to_timestamp(time).ok()
@@ -85,14 +86,19 @@ fn parse(name: &str) -> Option<Timestamp> {
 /// The backups to delete: all but the newest, and the last of each of the most recent days.
 fn outdated(mut backups: Vec<Timestamp>, zone: &TimeZone) -> Vec<Timestamp> {
     backups.sort_unstable_by(|a, b| b.cmp(a));
+
     let mut days = HashSet::new();
-    let mut index = 0;
-    backups.retain(|time| {
-        let last_of_day = days.insert(zone.to_datetime(*time).date()) && days.len() <= KEEP_DAYS;
-        index += 1;
-        index > KEEP_NEWEST && !last_of_day
-    });
-    backups
+    let mut outdated = Vec::new();
+
+    for (index, time) in backups.into_iter().enumerate() {
+        let last_of_day = days.insert(zone.to_datetime(time).date());
+
+        if index >= KEEP_NEWEST && !(last_of_day && days.len() <= KEEP_DAYS) {
+            outdated.push(time);
+        }
+    }
+
+    outdated
 }
 
 #[cfg(test)]

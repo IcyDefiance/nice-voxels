@@ -9,7 +9,7 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 ## World crate: storage
 
 - [x] crates/world/src/lib.rs @ 201e4f135f11
-- [x] crates/world/src/material.rs @ 2aa1c3098f61
+- [x] crates/world/src/material.rs @ 233c025fcbaf
 - [x] crates/world/src/packed.rs @ 495ed4400c2b
 - [x] crates/world/src/chunk.rs @ 94757e42c24f
 - [x] crates/world/src/positions.rs @ 88dec0bb99b2
@@ -64,15 +64,14 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 - [x] crates/multiplayer/src/link/mod.rs @ abd57581242c
 - [x] crates/multiplayer/src/link/server.rs @ e72511c43edb
 - [x] crates/multiplayer/src/link/client.rs @ c5dd1a6eea23
-- [ ] crates/multiplayer/src/signals.rs
+- [x] crates/multiplayer/src/signals.rs @ 354804269881
 
 ## Multiplayer crate: saving
 
-- [ ] crates/multiplayer/src/save/mod.rs
-- [ ] crates/multiplayer/src/save/format.rs
-- [ ] crates/multiplayer/src/save/old.rs
-- [ ] crates/multiplayer/src/save/backups.rs
-- [ ] crates/multiplayer/src/save/files.rs
+- [x] crates/multiplayer/src/save/mod.rs @ f41512060bd8
+- [x] crates/multiplayer/src/save/format.rs @ 683b4d87987a
+- [x] crates/multiplayer/src/save/backups.rs @ a6f185ac7970
+- [x] crates/multiplayer/src/save/files.rs @ 6ab2aa9c5ded
 - [ ] crates/multiplayer/src/save/files/tests.rs
 - [ ] crates/multiplayer/src/save/saver.rs
 - [ ] crates/multiplayer/src/save/worlds.rs
@@ -141,11 +140,13 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 
 ## Ideas for later
 
-- `crates/multiplayer/src/save/old.rs`: drop the conversion of version 1 saves, its stored world and its tests, as worlds needn't keep opening before 1.0. Decide it when reviewing the saving files.
 - `crates/world/src/face_mask.rs`: once `u64::deposit_bits` and `extract_bits` are stable in Rust, they can replace `spread_bits` and `compact_bits`.
 - `crates/world/src/mesh.rs`: `ChunkMesher::quads` returns its lists in the order of the meshing library. Asking for the quads of a `Face` would be clearer. Decide it when reviewing `src/voxel_world/chunk_mesh.rs`, which uses them most.
 - `crates/multiplayer/src/client.rs`: limit the edits a client stores while joining, as a bad server can send any number of them. It can also fill the memory with valid replicon messages: endless players, or new values for a tick that never comes, which replicon keeps. Decide it when reviewing that file.
 - Make everything a mod, including things like the world crate.
 - `crates/world/src/player/`: maybe make it a crate and a mod of its own.
 - `crates/base/src/terrain.rs`: probably make it a crate of its own. It's a mod already. The terrain will be replaced soon, so its review is skipped.
-- `MAX_JOIN_CHUNKS` in `crates/multiplayer/src/protocol.rs`: find out how reasonable it is, and whether servers are likely to have that many edited chunks. A joining client gets every edited chunk, however far away. Look for a way to prevent that, such as sending only those near the player.
+- Only load the edits in view, and on the server those in view of any player. Now every edited chunk is always in memory: in the server's world, again as differences for saving, and in each client's world, as joining sends all of them however far away. Far away, only the coarse levels are needed, but those are worked out from full detail and aren't saved. So this needs a save that can be read in parts, and sending chunks as players move. Saving every level of detail as well would let the server read from the disk only the levels that some player can see. Consider a database such as SQLite for finding and replacing single chunks in a file; each chunk in it can still be encoded with postcard. `knowledge/decisions/saving.md` has measurements of redb, which was hardly faster than rewriting the save and made a file five times as big.
+- Machines should keep running when no player is near. Ideally the server loads only the logical machine, without its mesh or its whole chunk.
+- Machines could belong to a player or a team, so that a server can pause them while nobody of the team is logged in. That needs accounts.
+- `MAX_JOIN_CHUNKS` in `crates/multiplayer/src/protocol.rs`: find out how reasonable it is, and whether servers are likely to have that many edited chunks. Loading only the edits in view (above) would remove the need for it, or make it much smaller.
