@@ -150,3 +150,5 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 - Machines should keep running when no player is near. Ideally the server loads only the logical machine, without its mesh or its whole chunk.
 - Machines could belong to a player or a team, so that a server can pause them while nobody of the team is logged in. That needs accounts.
 - `MAX_JOIN_CHUNKS` in `crates/multiplayer/src/protocol.rs`: find out how reasonable it is, and whether servers are likely to have that many edited chunks. Loading only the edits in view (above) would remove the need for it, or make it much smaller.
+- Restore a backup from the list of worlds, instead of copying files by hand as `knowledge/tech/saving.md` describes. It could show when each backup was made, set the current save and journal aside first so that it can be undone, and offer it when a world is damaged and won't open. `backups::list` already returns the times.
+- Consider other UI libraries for the menus, such as `bevy-react`, before building much more UI, like restoring backups (above).
