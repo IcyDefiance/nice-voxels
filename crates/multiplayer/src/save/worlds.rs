@@ -3,7 +3,7 @@
 use std::{
     fs::{self, File},
     hash::{BuildHasher, RandomState},
-    io::Read,
+    io::{self, Read},
     path::{Path, PathBuf},
     sync::Arc,
     time::SystemTime,
@@ -11,6 +11,7 @@ use std::{
 
 use jiff::Timestamp;
 use nice_voxels_world::Registry;
+use thiserror::Error;
 use uuid::Uuid;
 
 use super::{
@@ -30,13 +31,6 @@ pub const DEFAULT_RELIEF: f32 = 300.0;
 pub fn random_seed() -> u64 {
     // The standard library makes these differ every time, to protect its hash maps.
     RandomState::new().hash_one(())
-}
-
-/// Where worlds are kept.
-#[derive(Clone, Debug)]
-pub struct Worlds {
-    root: PathBuf,
-    registry: Arc<Registry>,
 }
 
 /// A world in the list.
@@ -61,6 +55,31 @@ impl Listed {
     }
 }
 
+/// Why a world can't be made, or found by its name. Its text is for the player.
+#[derive(Debug, Error)]
+pub enum CreateError {
+    #[error("a world's name needs 1 to {MAX_NAME} characters")]
+    Name,
+    #[error("the relief has to be from 0 to {MAX_RELIEF}")]
+    Relief,
+    /// There is one with this name, but not with the seed or relief asked for.
+    #[error("the world \"{name}\" already exists, with seed {seed} and relief {relief}")]
+    Different {
+        name: String,
+        seed: u64,
+        relief: f32,
+    },
+    #[error(transparent)]
+    Files(#[from] SaveError),
+}
+
+/// Where worlds are kept.
+#[derive(Clone, Debug)]
+pub struct Worlds {
+    root: PathBuf,
+    registry: Arc<Registry>,
+}
+
 impl Worlds {
     /// The worlds in a folder, for a program with these plugins.
     pub fn new(root: impl Into<PathBuf>, registry: Arc<Registry>) -> Self {
@@ -80,7 +99,7 @@ impl Worlds {
     pub fn list(&self) -> Result<Vec<Listed>, SaveError> {
         let entries = match fs::read_dir(&self.root) {
             Ok(entries) => entries,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(e) => return Err(SaveError::io("Reading", &self.root)(e)),
         };
         let folders = entries.filter_map(|entry| Some(entry.ok()?.path()));
@@ -94,9 +113,16 @@ impl Worlds {
         Ok(worlds)
     }
 
-    /// The world called `name`. One that can't be read goes by its folder's name.
+    /// The world called `name`, or the last played of several. One that can't be read is found by
+    /// the folder that a world with this name gets.
     pub fn find(&self, name: &str) -> Result<Option<Listed>, SaveError> {
-        Ok(self.list()?.into_iter().find(|world| world.name == name))
+        let name = name.trim();
+        let folder = folder_name(name);
+        let is_wanted = |world: &Listed| match &world.header {
+            Ok(header) => header.name.trim() == name,
+            Err(_) => world.name == folder,
+        };
+        Ok(self.list()?.into_iter().find(is_wanted))
     }
 
     /// The folder of the world called `name`, which is made if there is none. Fails if there is one
@@ -106,38 +132,41 @@ impl Worlds {
         name: &str,
         seed: Option<u64>,
         relief: Option<f32>,
-    ) -> Result<PathBuf, String> {
-        let Some(found) = self.find(name).map_err(|e| e.to_string())? else {
+    ) -> Result<PathBuf, CreateError> {
+        let Some(found) = self.find(name)? else {
             let seed = seed.unwrap_or_else(random_seed);
             let relief = relief.unwrap_or(DEFAULT_RELIEF);
-            return self.create(name, seed, relief).map_err(|e| e.to_string());
+            return self.create(name, seed, relief);
         };
+
         // One that can't be read fails with a better message when it's opened.
         if let Ok(header) = &found.header
             && (seed.is_some_and(|s| s != header.seed)
                 || relief.is_some_and(|r| r != header.relief))
         {
-            return Err(format!(
-                "the world \"{name}\" already exists, with seed {} and relief {}",
-                header.seed, header.relief
-            ));
+            return Err(CreateError::Different {
+                name: header.name.clone(),
+                seed: header.seed,
+                relief: header.relief,
+            });
         }
+
         Ok(found.folder)
     }
 
     /// Makes a world, and returns its folder. Several may have the same name.
-    pub fn create(&self, name: &str, seed: u64, relief: f32) -> Result<PathBuf, SaveError> {
+    pub fn create(&self, name: &str, seed: u64, relief: f32) -> Result<PathBuf, CreateError> {
         let name = name.trim();
         if name.is_empty() || name.chars().count() > MAX_NAME {
-            let problem = format!("a world's name needs 1 to {MAX_NAME} characters");
-            return Err(SaveError::Io {
-                doing: "Creating the world".into(),
-                error: std::io::Error::other(problem),
-            });
+            return Err(CreateError::Name);
         }
-        debug_assert!((0.0..=MAX_RELIEF).contains(&relief));
+        if !(0.0..=MAX_RELIEF).contains(&relief) {
+            return Err(CreateError::Relief);
+        }
+
         fs::create_dir_all(&self.root).map_err(SaveError::io("Creating", &self.root))?;
         let folder = self.create_folder(&folder_name(name))?;
+
         let generator = self.registry.default_generator();
         let save = Save {
             header: Header {
@@ -153,6 +182,7 @@ impl Worlds {
             chunks: Default::default(),
             owner: None,
         };
+
         files::replace(&folder.join(SAVE), &format::write_save(&save))?;
         Ok(folder)
     }
@@ -162,15 +192,15 @@ impl Worlds {
         let mut folder = self.root.join(name);
         for number in 2.. {
             match fs::create_dir(&folder) {
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                Ok(()) => break,
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
                     folder = self.root.join(format!("{name} {number}"));
                 }
-                result => {
-                    result.map_err(SaveError::io("Creating", &folder))?;
-                    break;
-                }
+                Err(e) => return Err(SaveError::io("Creating", &folder)(e)),
             }
         }
+
+        files::sync_folder(&self.root).map_err(SaveError::io("Writing", &self.root))?;
         Ok(folder)
     }
 
@@ -235,6 +265,8 @@ fn folder_name(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
     use crate::save::format::tests::registry;
 
@@ -263,9 +295,15 @@ mod tests {
             other.folder
         );
         let error = worlds.find_or_create("Other", Some(8), None).unwrap_err();
-        assert!(error.contains("seed 7"), "{error}");
-        assert!(worlds.create(" ", 1, 1.0).is_err());
-        assert!(worlds.create(&"x".repeat(MAX_NAME + 1), 1, 1.0).is_err());
+        assert!(matches!(error, CreateError::Different { seed: 7, .. }));
+        for name in [" ", &"x".repeat(MAX_NAME + 1)] {
+            let result = worlds.create(name, 1, 1.0);
+            assert!(matches!(result, Err(CreateError::Name)));
+        }
+        for relief in [-1.0, MAX_RELIEF + 1.0, f32::NAN] {
+            let result = worlds.create("Other", 1, relief);
+            assert!(matches!(result, Err(CreateError::Relief)));
+        }
 
         let open = files::open(&a, &registry()).unwrap();
         assert!(matches!(worlds.delete(&a), Err(SaveError::InUse)));
@@ -273,6 +311,34 @@ mod tests {
         worlds.delete(&a).unwrap();
         assert_eq!(names(&worlds), ["My world", "Other"]);
         assert!(b.exists());
+    }
+
+    #[test]
+    fn the_last_played_world_comes_first() {
+        let temp = tempfile::tempdir().unwrap();
+        let worlds = Worlds::new(temp.path(), registry());
+        let now = SystemTime::now();
+        let played = |file: PathBuf, minutes_ago: u64| {
+            let file = File::options().append(true).open(file).unwrap();
+            let time = now - Duration::from_secs(minutes_ago * 60);
+            file.set_modified(time).unwrap();
+        };
+        let [old, new, newest] = [30, 20, 10].map(|minutes_ago| {
+            let folder = worlds.create("Test", 1, 30.0).unwrap();
+            played(folder.join(SAVE), minutes_ago);
+            folder
+        });
+        let folders = || {
+            let list = worlds.list().unwrap().into_iter();
+            list.map(|world| world.folder).collect::<Vec<_>>()
+        };
+        assert_eq!(folders(), [&newest, &new, &old].map(PathBuf::clone));
+
+        // Playing changes the journal long before the save.
+        fs::write(old.join(JOURNAL), "").unwrap();
+        played(old.join(JOURNAL), 5);
+        assert_eq!(folders(), [&old, &newest, &new].map(PathBuf::clone));
+        assert_eq!(worlds.find("Test").unwrap().unwrap().folder, old);
     }
 
     #[test]
@@ -289,6 +355,47 @@ mod tests {
         assert!(matches!(list[0].header, Err(SaveError::NotASave)));
         worlds.delete(&list[0].folder).unwrap();
         assert!(temp.path().join("something else").exists());
+    }
+
+    /// Otherwise a server would start with an empty world after an update that can't read the old
+    /// one.
+    #[test]
+    fn an_unreadable_world_isnt_replaced_by_a_new_one() {
+        let temp = tempfile::tempdir().unwrap();
+        let worlds = Worlds::new(temp.path(), registry());
+        let folder = worlds.create("Bob's world", 5, 30.0).unwrap();
+        fs::write(folder.join(SAVE), "nonsense").unwrap();
+        let found = worlds.find_or_create("Bob's world", None, None).unwrap();
+        assert_eq!(found, folder);
+    }
+
+    #[test]
+    fn spaces_around_a_name_dont_matter() {
+        let temp = tempfile::tempdir().unwrap();
+        let worlds = Worlds::new(temp.path(), registry());
+        let folder = worlds.find_or_create(" Test ", None, None).unwrap();
+        for name in [" Test ", "Test"] {
+            assert_eq!(worlds.find_or_create(name, None, None).unwrap(), folder);
+        }
+    }
+
+    /// Trying again would otherwise make a second one.
+    #[cfg(unix)]
+    #[test]
+    fn a_world_that_wasnt_created_isnt_listed() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let worlds = Worlds::new(temp.path(), registry());
+        let allow = |mode| {
+            fs::set_permissions(temp.path(), fs::Permissions::from_mode(mode)).unwrap();
+        };
+        // Folders can be made in it, but it can't be opened to sync it.
+        allow(0o300);
+        let result = worlds.create("Test", 5, 30.0);
+        allow(0o700);
+        assert!(matches!(result, Err(CreateError::Files(_))));
+        assert!(names(&worlds).is_empty());
     }
 
     #[test]

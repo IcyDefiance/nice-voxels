@@ -69,12 +69,15 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 ## Multiplayer crate: saving
 
 - [x] crates/multiplayer/src/save/mod.rs @ f41512060bd8
-- [x] crates/multiplayer/src/save/format.rs @ 683b4d87987a
-- [x] crates/multiplayer/src/save/backups.rs @ a6f185ac7970
-- [x] crates/multiplayer/src/save/files.rs @ 6ab2aa9c5ded
-- [ ] crates/multiplayer/src/save/files/tests.rs
-- [ ] crates/multiplayer/src/save/saver.rs
-- [ ] crates/multiplayer/src/save/worlds.rs
+- [x] crates/multiplayer/src/save/format.rs @ 0120ee450698
+- [x] crates/multiplayer/src/save/backups.rs @ 55908781c883
+- [x] crates/multiplayer/src/save/files.rs @ a9ec70276423
+- [x] crates/multiplayer/src/save/files/tests.rs @ 01ffde4fbb85
+- [x] crates/multiplayer/src/save/files/tests/damage.rs @ 53c40689afac
+- [x] crates/multiplayer/src/save/files/tests/materials.rs @ 63a06a15abed
+- [x] crates/multiplayer/src/save/files/tests/restoring.rs @ 54d7c8fcad51
+- [x] crates/multiplayer/src/save/saver.rs @ e7feb0de07ac
+- [x] crates/multiplayer/src/save/worlds.rs @ 51d55871d3e5
 
 ## Multiplayer crate: server and client
 

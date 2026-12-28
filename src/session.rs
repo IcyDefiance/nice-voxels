@@ -111,7 +111,6 @@ impl LocalServer {
     /// What the player should know about the world's files.
     pub fn message(&self) -> Option<String> {
         let problem = self.thread.save_problem();
-        let problem = problem.map(|p| format!("The world isn't being saved: {p}"));
         problem.or_else(|| self.thread.notice())
     }
 }
@@ -151,7 +150,8 @@ fn start_server(
         WorldChoice::Folder(folder) => Some(folder),
         WorldChoice::Named(name) => {
             let worlds = world.resource::<SavedWorlds>().get()?;
-            Some(worlds.find_or_create(&name, None, None)?)
+            let folder = worlds.find_or_create(&name, None, None);
+            Some(folder.map_err(|e| e.to_string())?)
         }
     };
     let config = ServerConfig {

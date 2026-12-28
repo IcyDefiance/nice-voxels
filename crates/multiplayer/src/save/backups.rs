@@ -30,10 +30,10 @@ pub(super) fn add(world: &Path, save: &Path, now: Timestamp) -> Result<(), SaveE
     // A real copy: a hard link would change as well when someone writes into the save, as
     // restoring a backup by hand does.
     let bytes = fs::read(save).map_err(SaveError::io("Reading", save))?;
-    replace(&folder.join(now.strftime(NAME).to_string()), &bytes)?;
+    replace(&path(world, now), &bytes)?;
 
     for time in outdated(list(world), &TimeZone::system()) {
-        let path = folder.join(time.strftime(NAME).to_string());
+        let path = path(world, time);
         fs::remove_file(&path).map_err(SaveError::io("Deleting", &path))?;
     }
 
@@ -66,6 +66,11 @@ pub(super) fn keep_original(
 
     rename(&unfinished, &kept).map_err(SaveError::io("Writing", &kept))?;
     Ok(kept)
+}
+
+/// Where a world's backup from this time is.
+pub(super) fn path(world: &Path, time: Timestamp) -> PathBuf {
+    world.join(FOLDER).join(time.strftime(NAME).to_string())
 }
 
 /// When each of a world's backups was made. Leaves out files that aren't named like one.
