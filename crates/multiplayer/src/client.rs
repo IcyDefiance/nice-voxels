@@ -511,7 +511,7 @@ fn predict_movement(
     mut messages: MessageWriter<ActionMessage>,
 ) {
     player.tick(control.input, &*world.0);
-    messages.write_batch(player.unsent(false, control.yaw, control.pitch));
+    messages.write_batch(player.take_unsent(false, control.yaw, control.pitch));
 }
 
 /// Whether an edit would put voxels where a player is, and will be refused for that.
@@ -551,7 +551,7 @@ fn predict_edits(
                 return EditResult::default();
             };
             // The server has to know where the player is by now.
-            messages.write_batch(player.unsent(true, control.yaw, control.pitch));
+            messages.write_batch(player.take_unsent(true, control.yaw, control.pitch));
             messages.write(ActionMessage::Edit { id, command });
             result
         });

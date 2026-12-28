@@ -228,9 +228,7 @@ fn leave(world: &mut World) {
     {
         let mut notice = world.resource_mut::<Notice>();
         let before = notice.0.take().map(|n| n + "\n").unwrap_or_default();
-        notice.0 = Some(format!(
-            "{before}The last changes to the world weren't saved: {error}"
-        ));
+        notice.0 = Some(before + &error);
     }
 }
 
@@ -239,7 +237,7 @@ fn stop_server_on_exit(world: &mut World) {
     if let Some(server) = world.remove_resource::<LocalServer>()
         && let Err(error) = server.thread.stop()
     {
-        error!("The last changes to the world weren't saved: {error}");
+        error!("{error}");
     }
 }
 
@@ -295,6 +293,7 @@ mod tests {
     use nice_voxels_modding::registered_by;
     use nice_voxels_multiplayer::{
         client::{PlayerControl, SimWorld, WorldSettings},
+        protocol::Player,
         save::files,
     };
     use nice_voxels_world::player::PlayerInput;
@@ -391,6 +390,35 @@ mod tests {
         app.update();
         // Only once the server let go of it.
         files::open(&folder, &registry).unwrap();
+    }
+
+    /// Has the game's mods, and one that crashes a while after someone joined.
+    fn crashing_mods(app: &mut App) {
+        nice_voxels_mods::plugin(app);
+        app.add_systems(
+            Update,
+            |mut updates: Local<u32>, players: Query<&Player>| {
+                *updates += players.iter().count() as u32;
+                assert!(*updates < 20, "crashing on purpose");
+            },
+        );
+    }
+
+    #[test]
+    fn a_crash_of_the_server_is_explained() {
+        let mut app = test_app();
+        app.world_mut().resource_mut::<NewWorld>().0.mods = crashing_mods;
+        play(app.world_mut(), Play::Alone(WorldChoice::Unsaved));
+        update_until(&mut app, |app| {
+            app.world().contains_resource::<LocalServer>()
+        });
+        update_until(&mut app, |app| {
+            !app.world().contains_resource::<LocalServer>()
+        });
+        assert_eq!(*app.world().resource::<State<Screen>>(), Screen::Title);
+        // Unsaved worlds are lost anyway, so it says nothing about that.
+        let notice = app.world().resource::<Notice>().0.as_deref();
+        assert_eq!(notice, Some("The server stopped.\nThe server crashed."));
     }
 
     #[test]
