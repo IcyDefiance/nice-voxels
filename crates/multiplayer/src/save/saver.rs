@@ -226,8 +226,12 @@ fn write_soon(
                 problem.set_writing(None);
                 return Ok(());
             }
-            Err(error) if stopping => return Err(error.to_string()),
-            Err(error) => problem.set_writing(Some(error.to_string())),
+            Err(error) => {
+                problem.set_writing(Some(error.to_string()));
+                if stopping {
+                    return Err(error.to_string());
+                }
+            }
         }
         wait = RETRY;
     }

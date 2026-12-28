@@ -282,7 +282,8 @@ fn nobody_outruns_time() {
         cheater.moves(sprint, 2, start);
         cheater.update(1);
     }
-    let seconds = 10.0 + 1.0;
+    // They may catch up on 2 seconds.
+    let seconds = 10.0 + 2.0;
     let distance = cheater.feet().distance(start);
     assert!(distance < feel::SPRINT_SPEED * seconds * 1.02, "{distance}");
     assert!(cheater.correction().is_some());

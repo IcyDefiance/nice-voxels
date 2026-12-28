@@ -3,7 +3,8 @@
 //! Both sides run the same [`step`] for the same inputs in the same order, so they agree on where
 //! the player is. The client says where it got to with each move. Only if the server got somewhere
 //! else, because its world was different at that moment, does it send a correction. The server
-//! never guesses an input that's late, so a slow or uneven connection alone changes nothing.
+//! never guesses an input that's late, so a slow or uneven connection alone changes nothing. Only
+//! if nothing arrives for more than 2 seconds is the player moved back.
 
 use std::{collections::VecDeque, time::Duration};
 
@@ -22,12 +23,10 @@ const HISTORY: usize = 600;
 /// Differences smaller than this, in metres, aren't corrected. There shouldn't be any.
 const TOLERANCE: f64 = 1e-4;
 
-/// Ticks a client may be behind and catch up on at once: 1 second.
-const MAX_BUDGET: f64 = TICK_RATE;
+/// Ticks a client may be behind and catch up on at once: 2 seconds. Beyond that they are dropped.
+const MAX_BEHIND: usize = 120;
 /// Ticks each second. A little more than real time, as computers' clocks differ slightly.
 const REFILL_RATE: f64 = TICK_RATE * 1.01;
-/// Ticks that may wait for the time they take. Beyond that they are dropped.
-const MAX_WAITING_TICKS: usize = 120;
 /// Actions of any kind that may wait.
 const MAX_WAITING_ACTIONS: usize = 256;
 
@@ -111,7 +110,7 @@ impl PredictedPlayer {
     }
 
     /// The ticks to send now: once there are enough, or any there are if `now` is set.
-    pub(crate) fn unsent(&mut self, now: bool, yaw: f32, pitch: f32) -> Option<ActionMessage> {
+    pub(crate) fn take_unsent(&mut self, now: bool, yaw: f32, pitch: f32) -> Option<ActionMessage> {
         let enough = if now { 1 } else { TICKS_PER_MOVE };
         (self.unsent.len() >= enough).then(|| {
             ActionMessage::Move(MoveMessage {
@@ -134,12 +133,14 @@ impl PredictedPlayer {
         if ticks > self.ticks || !state.is_valid() {
             return Err("the server sent an impossible position");
         }
+
         let before = self.state.feet;
         let since = usize::try_from(self.ticks - ticks).unwrap_or(HISTORY);
         (self.state, self.previous) = (state, state);
         for i in self.history.len().saturating_sub(since)..self.history.len() {
             self.advance(self.history[i], solids);
         }
+
         self.corrections = self.corrections.wrapping_add(1);
         self.shift += before - self.state.feet;
         Ok(())
@@ -171,7 +172,7 @@ impl SimulatedPlayer {
             pitch: start.pitch,
             waiting: VecDeque::new(),
             waiting_ticks: 0,
-            budget: MAX_BUDGET,
+            budget: MAX_BEHIND as f64,
             ticks: 0,
             corrections: 0,
             needs_correction: false,
@@ -197,10 +198,8 @@ impl SimulatedPlayer {
             ActionMessage::Edit { .. } => false,
         };
         self.waiting.push_back(action);
-        if too_long
-            || self.waiting_ticks > MAX_WAITING_TICKS
-            || self.waiting.len() > MAX_WAITING_ACTIONS
-        {
+
+        if too_long || self.waiting_ticks > MAX_BEHIND || self.waiting.len() > MAX_WAITING_ACTIONS {
             self.waiting
                 .retain(|action| matches!(action, ActionMessage::Edit { .. }));
             self.ticks += self.waiting_ticks as u64;
@@ -211,7 +210,8 @@ impl SimulatedPlayer {
 
     /// Lets time pass, which allows more ticks.
     pub fn refill(&mut self, passed: Duration) {
-        self.budget = (self.budget + passed.as_secs_f64() * REFILL_RATE).min(MAX_BUDGET);
+        let refilled = self.budget + passed.as_secs_f64() * REFILL_RATE;
+        self.budget = refilled.min(MAX_BEHIND as f64);
     }
 
     /// Moves the player as far as they may go now, up to their next edit. That's returned for the
@@ -238,9 +238,11 @@ impl SimulatedPlayer {
         self.budget -= count as f64;
         self.waiting_ticks -= count;
         self.ticks += count as u64;
+
         if message.yaw.is_finite() && message.pitch.is_finite() {
             (self.yaw, self.pitch) = (message.yaw, message.pitch);
         }
+
         // Until the client has the last correction, it can't be right.
         let agrees = message.feet.distance(self.state.feet) <= TOLERANCE;
         if message.corrections == self.corrections && !agrees {
@@ -254,5 +256,113 @@ impl SimulatedPlayer {
             self.corrections = self.corrections.wrapping_add(1);
             (self.ticks, self.state)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nice_voxels_world::{EditOp, EditShape, VoxelPos, player::WalkInput};
+
+    use super::*;
+
+    /// Flat ground.
+    struct Ground;
+
+    impl Solids for Ground {
+        fn blocked(&self, min: VoxelPos, _: VoxelPos) -> bool {
+            min.y < 0
+        }
+
+        fn solid_below(&self) -> i32 {
+            0
+        }
+    }
+
+    const FORWARD: PlayerInput = PlayerInput::Walk(WalkInput {
+        direction: Vec2::X,
+        sprint: false,
+        jump: false,
+        crouch: false,
+    });
+
+    /// A client and a server, with a connection that can stall.
+    struct Pair {
+        client: PredictedPlayer,
+        server: SimulatedPlayer,
+        on_the_way: Vec<ActionMessage>,
+    }
+
+    impl Pair {
+        fn new() -> Self {
+            let start = PlayerPose {
+                feet: DVec3::ZERO,
+                ..PlayerPose::default()
+            };
+            Self {
+                client: PredictedPlayer::new(start.feet, false),
+                server: SimulatedPlayer::new(start),
+                on_the_way: Vec::new(),
+            }
+        }
+
+        fn walk(&mut self, ticks: usize, stalled: bool) {
+            for _ in 0..ticks {
+                self.client.tick(FORWARD, &Ground);
+                self.on_the_way
+                    .extend(self.client.take_unsent(false, 0.0, 0.0));
+                if !stalled {
+                    for action in self.on_the_way.drain(..) {
+                        self.server.receive(action);
+                    }
+                }
+
+                self.server.refill(Duration::from_secs_f64(1.0 / TICK_RATE));
+                assert_eq!(self.server.play(&Ground, false), None);
+                if let Some((ticks, state)) = self.server.take_correction() {
+                    self.client.correct(ticks, state, &Ground).unwrap();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_short_stall_is_caught_up_on_at_once() {
+        let mut pair = Pair::new();
+        for ticks in [30, 60, 90, 117] {
+            pair.walk(300, false);
+            pair.walk(ticks, true);
+            pair.walk(3, false);
+            assert_eq!(pair.server.waiting_ticks, 0, "after {ticks} ticks");
+            assert_eq!(pair.server.state(), pair.client.state());
+        }
+        assert_eq!(pair.client.corrections(), 0);
+    }
+
+    #[test]
+    fn a_long_stall_moves_the_player_back() {
+        let mut pair = Pair::new();
+        pair.walk(300, false);
+        pair.walk(180, true);
+        pair.walk(3, false);
+        assert_eq!(pair.client.corrections(), 1);
+        assert!(pair.client.take_shift().x > 1.0);
+        pair.walk(300, false);
+        assert_eq!(pair.client.corrections(), 1);
+        assert_eq!(pair.server.state(), pair.client.state());
+    }
+
+    #[test]
+    fn edits_survive_when_moves_are_dropped() {
+        let mut pair = Pair::new();
+        let command = EditCommand {
+            shape: EditShape::Block(IVec3::ZERO),
+            op: EditOp::Remove,
+        };
+        pair.walk(180, true);
+        pair.server.receive(ActionMessage::Edit { id: 7, command });
+        for action in pair.on_the_way.drain(..) {
+            pair.server.receive(action);
+        }
+        assert_eq!(pair.server.play(&Ground, false), Some((7, command)));
     }
 }

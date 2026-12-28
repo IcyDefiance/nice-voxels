@@ -41,7 +41,7 @@ The reasons are in [the decision](/decisions/player-movement.md).
 
 # What the server refuses
 
-* **Speed:** ticks are handled no faster than time passes (1% more, as clocks differ), with one second to catch up after a delay. More than two seconds waiting is dropped and corrected.
+* **Speed:** ticks are handled no faster than time passes (1% more, as clocks differ), with two seconds to catch up at once after a delay. If more is waiting, it is dropped and the player is moved back.
 * **Positions:** the reported one is only compared, never used.
 * **Flying,** with `--no-flying`, for the server program and for a world played or hosted from the game. Flying input then counts as standing still. Flying is limited to 2,000 m/s.
 * **Edits out of reach:** more than 4.5 m from the body's eye. The view may lag behind the body on steps, so the game checks what the player aims at against the body too, with the same function (`PlayerState::can_reach`). Clicks are sent in the frame they are made in, before the next tick. So both sides ask about the same moment, and no allowance is needed.

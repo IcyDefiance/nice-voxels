@@ -10,6 +10,8 @@
 * **Saving**: A failed backup is tried again every minute, while new saves go on as usual. A disk error right after a new save replaced the old one no longer sends later edits to the old journal.
 * **Saving**: The pause menu no longer says that the world isn't being saved when only a backup failed.
 * **Saving**: `--world` no longer makes a new world when the existing one can't be read, or when the name has spaces around it.
+* **Saving**: After a crash of the server, the title screen says whether the world was saved. It used to say that the last changes were lost, though they weren't.
+* **Player movement**: After up to two seconds without a connection, the server [catches up at once](/tech/player-movement.md). After more than one second, it used to stay behind for up to 100 seconds.
 
 ## 2026-12-26
 

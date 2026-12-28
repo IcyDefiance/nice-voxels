@@ -76,14 +76,16 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 - [x] crates/multiplayer/src/save/files/tests/damage.rs @ 53c40689afac
 - [x] crates/multiplayer/src/save/files/tests/materials.rs @ 63a06a15abed
 - [x] crates/multiplayer/src/save/files/tests/restoring.rs @ 54d7c8fcad51
-- [x] crates/multiplayer/src/save/saver.rs @ e7feb0de07ac
+- [x] crates/multiplayer/src/save/saver.rs @ ccf2541c7171
 - [x] crates/multiplayer/src/save/worlds.rs @ 51d55871d3e5
 
 ## Multiplayer crate: server and client
 
-- [ ] crates/multiplayer/src/movement.rs
-- [ ] crates/multiplayer/src/prediction.rs
-- [ ] crates/multiplayer/src/server.rs
+- [x] crates/multiplayer/src/movement.rs @ 682ca3da72ce
+- [x] crates/multiplayer/src/prediction.rs @ bb01e1ec76a3
+- [~] crates/multiplayer/src/server.rs, next: `Joined`
+- [x] crates/multiplayer/src/server/thread.rs @ 65ab2b997abf
+- [x] crates/multiplayer/src/server/world.rs @ 5e600a5339cf
 - [ ] crates/multiplayer/src/client.rs
 
 ## Multiplayer crate: integration tests and measurements

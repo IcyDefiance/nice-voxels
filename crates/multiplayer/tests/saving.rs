@@ -13,7 +13,7 @@ use nice_voxels_multiplayer::{
     movement::PredictedPlayer,
     protocol::PlayerPose,
     save::worlds::Worlds,
-    server::{self, ServerConfig},
+    server::{self, ServerConfig, ServerThread, ServerWorld},
 };
 use nice_voxels_world::{
     AIR, Chunk, ChunkPos, ChunkSource, EditCommand, EditOp, EditShape, EditedWorld, VOXEL_SIZE_F32,
@@ -296,4 +296,78 @@ fn owners_saved_inside_the_ground_or_in_the_air_can_walk() {
             server::shut_down(server).unwrap();
         }
     }
+}
+
+/// After a mistake such as a port that's taken, the player can try again right away.
+#[test]
+fn a_server_that_cant_listen_lets_go_of_its_world() {
+    let temp = tempfile::tempdir().unwrap();
+    let taken = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let mut config = saved_config(temp.path());
+    config.listen = Some(taken.local_addr().unwrap());
+    assert!(server::build(&config, []).is_err());
+
+    config.listen = Some("127.0.0.1:0".parse().unwrap());
+    // Any number will do, even the largest.
+    config.max_players = usize::MAX;
+    server::shut_down(server::build(&config, []).unwrap()).unwrap();
+}
+
+/// Changes the world, and then crashes.
+fn crash_after_an_edit(app: &mut App) {
+    mods(app);
+    app.add_systems(
+        Update,
+        |mut updates: Local<u32>, mut server: ResMut<ServerWorld>| {
+            *updates += 1;
+            if *updates == 3 {
+                server.apply(&place(0)).unwrap();
+                panic!("crashing on purpose");
+            }
+        },
+    );
+}
+
+#[test]
+fn a_crash_loses_no_edits() {
+    let temp = tempfile::tempdir().unwrap();
+    let config = saved_config(temp.path());
+    let crashing = ServerConfig {
+        mods: crash_after_an_edit,
+        ..config.clone()
+    };
+    let (mut end, server_end) = local_link();
+    let mut server = ServerThread::start(crashing, server_end).unwrap();
+    // The connection ends when the server crashes.
+    while end.receive().is_ok() {
+        std::thread::yield_now();
+    }
+    assert_eq!(server.check_started(), Some(Ok(())));
+    assert_eq!(
+        server.stop(),
+        Err("The server crashed. The world was saved.".into())
+    );
+
+    let server = server::build(&config, []).unwrap();
+    assert_eq!(server_world(&server).edited_full_detail().len(), 1);
+}
+
+#[test]
+fn a_crash_doesnt_hide_that_saving_failed() {
+    let temp = tempfile::tempdir().unwrap();
+    let config = ServerConfig {
+        mods: crash_after_an_edit,
+        ..saved_config(temp.path())
+    };
+    let folder = config.saved_world.clone().unwrap();
+    // Takes the name of a file the server needs.
+    std::fs::create_dir(folder.join("world.journal.tmp")).unwrap();
+    let (mut end, server_end) = local_link();
+    let mut server = ServerThread::start(config, server_end).unwrap();
+    while end.receive().is_ok() {
+        std::thread::yield_now();
+    }
+    assert_eq!(server.check_started(), Some(Ok(())));
+    let error = server.stop().unwrap_err();
+    assert!(error.contains("isn't being saved"), "{error}");
 }
