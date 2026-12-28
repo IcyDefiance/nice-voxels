@@ -219,8 +219,7 @@ impl MaterialRegistry {
     }
 
     /// Changes the numbers in a saved world, and in the edits made to it since, to those of this
-    /// registry. `ids` is the list saved with the world: the first is what 1 meant, and an empty one
-    /// was unused.
+    /// registry. `ids` is the list saved with the world: the first is what 1 meant.
     ///
     /// Renamed materials are found under their new ids. Those that aren't registered become
     /// [`MISSING`], for good. Returns the ids of those that were in use.
@@ -234,18 +233,17 @@ impl MaterialRegistry {
         edits: &mut [EditCommand],
     ) -> Option<Vec<String>> {
         let mut seen = FxHashSet::default();
-        let mut named = ids.iter().filter(|id| !id.is_empty());
 
-        if ids.len() > MAX_MATERIALS || !named.all(|id| is_valid_id(id) && seen.insert(id)) {
+        if ids.len() > MAX_MATERIALS || !ids.iter().all(|id| is_valid_id(id) && seen.insert(id)) {
             return None;
         }
 
         let number = |id: &String| {
             let id = self.renames.get(id).unwrap_or(id);
-            (!id.is_empty()).then(|| self.number(id).unwrap_or(MISSING))
+            self.number(id).unwrap_or(MISSING)
         };
 
-        let numbers: Vec<Option<Voxel>> = ids.iter().map(number).collect();
+        let numbers: Vec<Voxel> = ids.iter().map(number).collect();
         let mut lost = BTreeSet::new();
 
         let placed = edits.iter_mut().filter_map(|edit| match &mut edit.op {
@@ -257,7 +255,7 @@ impl MaterialRegistry {
 
         for voxel in in_chunks.chain(placed).filter(|voxel| **voxel != AIR) {
             let old = usize::from(voxel.number()) - 1;
-            *voxel = (*numbers.get(old)?)?;
+            *voxel = *numbers.get(old)?;
 
             if *voxel == MISSING && ids[old] != MISSING_ID {
                 lost.insert(old);
@@ -517,7 +515,7 @@ mod tests {
     fn worlds_get_the_registrys_numbers() {
         let registry = register(&["a:a", "a:b", "a:c"]).unwrap();
         let open = |ids: &[&str], used: &[u16]| reopened(&registry, ids, used);
-        let (after, lost) = open(&["a:c", "a:a", "", "a:b"], &[1, 2, 4, 1]).unwrap();
+        let (after, lost) = open(&["a:c", "a:a", "a:b"], &[1, 2, 3, 1]).unwrap();
         assert_eq!(after, ["a:c", "a:a", "a:b", "a:c"]);
         assert!(lost.is_empty());
 
@@ -541,9 +539,9 @@ mod tests {
             (&["gone:x", "gone:x"], &[1]),
             (&["a:a", "b"], &[1]),
             (&too_many, &[1]),
+            (&["a:a", "", "a:b"], &[1]),
             // Numbers that aren't in the list.
             (&["a:a", "a:b"], &[1, 3]),
-            (&["a:a", "", "a:b"], &[2]),
             (&["a:a"], &[u16::MAX]),
         ] {
             assert_eq!(open(ids, used), None);

@@ -5,7 +5,7 @@ description: "Bevy plugins register materials and terrain generators under perma
 tags: [modding, materials, terrain, saving, multiplayer]
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-26T01:20:14Z"
+  at: "2026-12-27T22:43:02Z"
 ---
 
 # Status
@@ -17,7 +17,7 @@ All of this is built: first in the seven pull requests under [the order of the w
 * Clients must have the same materials as the server. Refusing any other build is fine.
 * Servers and clients come in pairs, made from the same plugins. A mismatch only needs a general message, not a list of what differs.
 * The work is split into small pull requests.
-* Old saves are backed up and converted when opened, by a basic migration system.
+* Old saves are backed up and converted when opened, by a basic migration system. This was built, and [removed](#migrations) on 2026-12-27.
 * Ids start with `base:` for what basically every game on this platform will have, and with `nice:` for what belongs to Nice Voxels itself. Everything so far is `base:`.
 * There won't be more materials to pick from until there is something like an inventory, so the controls stay as they are.
 
@@ -79,14 +79,9 @@ The server program moved because it needs every mod, and a mod with machines wil
 
 # Migrations
 
-[Saving](/tech/saving.md#older-versions) says how it works and how to add another.
+There are none until 1.0, as [existing worlds needn't keep opening](/decisions/saving.md) before that. A save in another format is refused.
 
-* Each old format version keeps its own reader, and one function that turns its contents into the next version's. Opening an old world runs them in order, so a new format only needs one new step.
-* The steps run in memory, on the save and its journal together. Only if the whole world loads is the original backed up and the new save written. If anything fails, the files stay as they are.
-* The list of worlds reads old headers the same way. Old backups can be restored too, as they are converted when opened.
-* A small save and journal of every old version are kept in the repository, and a test opens each.
-* A save from a newer version of the game is still refused.
-* **The first step, 1 to 2:** numbers 1 to 8 get the ids of today's materials (`base:stone`, `base:dirt`, `base:grass`, `base:snow`, `base:wood`, `base:brick`, `base:white`, `base:dark_grey`), and today's fingerprint becomes `base:hills`. Version 1 saves from earlier hills have another fingerprint, so they are still refused.
+The first design converted each old version to the next one when a world was opened, and did so for version 1. The maintainer had it removed on 2026-12-27; [Saving](/tech/saving.md#older-versions) says where the code is.
 
 # Renaming a material
 

@@ -148,7 +148,10 @@ fn a_terminated_server_saves_everything() {
         let confirmed = build_for(Duration::from_millis(800), &program.address, before);
         assert!(confirmed.len() > 5);
         send("-TERM");
-        assert!(program.process.wait().unwrap().success());
+        // Logging out sends both. The second mustn't cut off the saving.
+        send("-HUP");
+        let status = program.process.wait().unwrap();
+        assert!(status.success(), "{status}");
         assert!(placed(&load(&folder)) >= before + confirmed.len() as i32);
     }
 }

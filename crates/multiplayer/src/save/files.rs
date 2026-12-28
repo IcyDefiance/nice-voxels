@@ -12,11 +12,13 @@ use bevy::log::{info, warn};
 use jiff::{SignedDuration, Timestamp};
 use nice_voxels_world::{ChunkSource, EditCommand, EditedWorld, MISSING, Registry, replay};
 use rayon::ThreadPoolBuilder;
+use uuid::Uuid;
 
 use super::{
     SaveError, backups,
-    format::{self, Batch, Save, SavedPose},
+    format::{self, Batch, Save},
 };
+use crate::protocol::PlayerPose;
 
 pub(super) const SAVE: &str = "world.save";
 pub(super) const JOURNAL: &str = "world.journal";
@@ -24,6 +26,27 @@ const LOCK: &str = "lock";
 
 /// Time between merging the journal into the save, which also makes a backup.
 pub const MERGE_INTERVAL: Duration = Duration::from_secs(30 * 60);
+
+/// An open journal that continues the current save.
+struct Journal {
+    file: File,
+    /// Where the last complete batch ends.
+    end: u64,
+}
+
+impl Journal {
+    /// Adds a batch, and returns once it's on the disk. After a failure, the next call overwrites
+    /// whatever was written.
+    fn add(&mut self, batch: &Batch) -> io::Result<()> {
+        let bytes = format::write_batch(batch);
+        self.file.set_len(self.end)?;
+        self.file.seek(SeekFrom::Start(self.end))?;
+        self.file.write_all(&bytes)?;
+        self.file.sync_data()?;
+        self.end += bytes.len() as u64;
+        Ok(())
+    }
+}
 
 /// The files of a world that this program has open.
 pub struct WorldFiles {
@@ -37,250 +60,25 @@ pub struct WorldFiles {
     journaled: Vec<EditCommand>,
     /// Whether the journal holds anything that `world.save` doesn't.
     unmerged: bool,
+    /// Whether the last save still needs a backup.
+    backup_due: bool,
     /// Missing if it has yet to be started, for example because the disk was full.
     journal: Option<Journal>,
     merge_interval: Duration,
 }
 
-/// A world read from its files.
-pub struct Loaded {
-    pub world: EditedWorld,
-    pub seed: u64,
-    pub relief: f32,
-    /// The id and fingerprint of the generator that made the terrain.
-    pub generator: String,
-    pub fingerprint: u64,
-    pub owner: Option<SavedPose>,
-    /// Something about the files that the player should know.
-    pub notice: Option<String>,
-}
-
-/// An open journal that continues the current save.
-struct Journal {
-    file: File,
-    /// Where the last complete batch ends.
-    end: u64,
-}
-
-impl Journal {
-    /// Adds a batch, and returns once it's on the disk. After a failure, the next call overwrites
-    /// whatever was written.
-    fn add(&mut self, batch: &Batch) -> std::io::Result<()> {
-        let bytes = format::write_batch(batch);
-        self.file.set_len(self.end)?;
-        self.file.seek(SeekFrom::Start(self.end))?;
-        self.file.write_all(&bytes)?;
-        self.file.sync_data()?;
-        self.end += bytes.len() as u64;
-        Ok(())
-    }
-}
-
-/// Keeps other programs from opening the world until the result is dropped.
-pub(super) fn lock(folder: &Path) -> Result<File, SaveError> {
-    let path = folder.join(LOCK);
-    let options = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&path);
-    let file = options.map_err(SaveError::io("Opening", &path))?;
-    match file.try_lock() {
-        Ok(()) => Ok(file),
-        Err(TryLockError::WouldBlock) => Err(SaveError::InUse),
-        Err(TryLockError::Error(error)) => Err(SaveError::io("Locking", &path)(error)),
-    }
-}
-
-/// Puts `bytes` at `path` in one step. After a crash or power cut there's either the old file or
-/// the new one, never a mix.
-pub(super) fn replace(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
-    let mut unfinished = OsString::from(path);
-    unfinished.push(".tmp");
-    let write = || {
-        let mut file = File::create(&unfinished)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        rename(&unfinished, path)
-    };
-    write().map_err(SaveError::io("Writing", path))
-}
-
-/// Renames a file or folder within its folder, and returns once that's on the disk.
-pub(super) fn rename(from: impl AsRef<Path>, to: &Path) -> std::io::Result<()> {
-    fs::rename(from, to)?;
-    // Windows can't open folders like this.
-    #[cfg(unix)]
-    if let Some(folder) = to.parent() {
-        File::open(folder)?.sync_all()?;
-    }
-    Ok(())
-}
-
-/// Opens a world to play in, for a program with these plugins. Uses all of the computer's threads.
-///
-/// A world from an older version of the game is converted, and one from other plugins gets the numbers
-/// that materials have now. Materials that are gone are replaced for good. All of this is saved before
-/// this returns, and the original is kept with the backups. So a journal never holds a number that
-/// means something else in the save next to it.
-///
-/// Changes nothing on the disk if it fails.
-pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), SaveError> {
-    let path = folder.join(SAVE);
-    // First, so that a mistyped folder doesn't get a lock file.
-    if !path.exists() {
-        let missing = std::io::ErrorKind::NotFound.into();
-        return Err(SaveError::io("Reading", &path)(missing));
-    }
-    let lock = lock(folder)?;
-    let bytes = fs::read(&path).map_err(SaveError::io("Reading", &path))?;
-    let mut save = format::read_save(&bytes, registry)?;
-    let materials = registry.materials();
-    let generator = registry.generator(&save.header.generator);
-    let generator = generator.expect("reading the save checked it");
-    let mut journal = read_journal(folder)?;
-
-    let number = save.header.number;
-    let continues = |found: &FoundJournal| found.contents.number == number;
-    let edits = match &mut journal {
-        Some(found) if continues(found) => &mut found.contents.edits[..],
-        _ => &mut [],
-    };
-    let lost = materials
-        .renumber(&save.materials, &mut save.chunks, edits)
-        .ok_or_else(|| SaveError::Damaged("its materials make no sense".into()))?;
-    format::check_edits(edits, materials)?;
-    let ids = materials.ids();
-    let renumbered = save.materials != ids;
-    save.materials = ids;
-    let (seed, relief) = (save.header.seed, save.header.relief);
-    let generate = || generator.build(seed, relief, materials);
-    let terrain = generate();
-    let damaged = |error| SaveError::Damaged(format!("{error}"));
-    replay(&*terrain, &mut save.chunks, edits).map_err(damaged)?;
-    let world = EditedWorld::from_diffs(generate(), save.chunks.clone()).map_err(damaged)?;
-
-    // Everything is fine, so files may change from here on.
-    let old_version = format::version(&bytes).filter(|version| *version != format::VERSION);
-    let change = match old_version {
-        Some(version) => Some((
-            format!("format-{version}"),
-            format!(
-                "Converting the world from save format {version} to {}",
-                format::VERSION
-            ),
-        )),
-        None if renumbered => Some((
-            "materials".into(),
-            "The game's materials have changed since the world was saved".into(),
-        )),
-        None => None,
-    };
-    let mut notices = Vec::new();
-    if let Some((label, what)) = &change {
-        let kept = backups::keep_original(folder, &[SAVE, JOURNAL], label, Timestamp::now())?;
-        info!("{what}. The original is in {}.", kept.display());
-        if !lost.is_empty() {
-            let count: usize = save.chunks.values().map(|diff| diff.count(MISSING)).sum();
-            let all = lost.join(", ");
-            info!("Replaced {all}. The world has {count} voxels of missing materials now.");
-            notices.push(format!(
-                "Some of the world's materials aren't in the game any more, and were replaced: \
-                 {}. The original world was kept as {}.",
-                first_few(&lost),
-                kept.display()
-            ));
-        }
-    }
-    let mut files = WorldFiles {
-        folder: folder.into(),
-        _lock: lock,
-        terrain,
-        save,
-        journaled: Vec::new(),
-        unmerged: false,
-        journal: None,
-        merge_interval: MERGE_INTERVAL,
-    };
-    match journal {
-        Some(found) if continues(&found) => {
-            notices.extend(files.continue_journal(found)?);
-        }
-        // Someone put an older save back. Its edits don't fit that save, but may be missed.
-        Some(found) if found.contents.number > number => {
-            let kept = files.set_aside_as("newer")?;
-            fs::rename(&found.path, &kept).map_err(SaveError::io("Renaming", &found.path))?;
-            notices.push(format!(
-                "The world's journal belongs to a newer save, so it wasn't used. It was kept as {}.",
-                kept.display()
-            ));
-        }
-        // Everything in an older journal is in the save already.
-        _ => {}
-    }
-    if change.is_some() {
-        // The edits in the old journal are in `save.chunks` by now.
-        files.write_save(Timestamp::now())?;
-        files.start_journal()?;
-    }
-    for notice in &notices {
-        warn!("{notice}");
-    }
-    let loaded = Loaded {
-        world,
-        seed,
-        relief,
-        generator: files.save.header.generator.clone(),
-        fingerprint: files.save.header.fingerprint,
-        owner: files.save.owner,
-        notice: (!notices.is_empty()).then(|| notices.join(" ")),
-    };
-    Ok((files, loaded))
-}
-
-struct FoundJournal {
-    path: PathBuf,
-    contents: format::JournalContents,
-    /// The size of the file, including any incomplete batch.
-    size: usize,
-}
-
-fn read_journal(folder: &Path) -> Result<Option<FoundJournal>, SaveError> {
-    let path = folder.join(JOURNAL);
-    let bytes = match fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(SaveError::io("Reading", &path)(e)),
-    };
-    Ok(Some(FoundJournal {
-        contents: format::read_journal(&bytes)?,
-        size: bytes.len(),
-        path,
-    }))
-}
-
-/// The first few ids, and how many more there are, as a message must fit on the screen.
-fn first_few(ids: &[String]) -> String {
-    const SHOWN: usize = 5;
-    let shown = ids[..ids.len().min(SHOWN)].join(", ");
-    match ids.len().saturating_sub(SHOWN) {
-        0 => shown,
-        more => format!("{shown} and {more} more"),
-    }
-}
-
 impl WorldFiles {
-    /// Carries on with the journal that was there. Returns what to tell the player if its last
-    /// batch was incomplete.
-    fn continue_journal(&mut self, found: FoundJournal) -> Result<Option<String>, SaveError> {
-        let FoundJournal {
-            path,
-            contents,
-            size,
-        } = found;
+    /// Carries on with the journal that was there, a file of `size` bytes. Returns what to tell the
+    /// player if its last batch was incomplete.
+    fn continue_journal(
+        &mut self,
+        contents: &format::JournalContents,
+        size: usize,
+    ) -> Result<Option<String>, SaveError> {
+        let path = self.folder.join(JOURNAL);
         let mut notice = None;
         if contents.complete < size {
-            let kept = self.set_aside_as("unfinished")?;
+            let kept = self.set_aside_as("unfinished");
             fs::copy(&path, &kept).map_err(SaveError::io("Writing", &kept))?;
             notice = Some(format!(
                 "The game stopped while saving, so the last second or so may be missing. The \
@@ -288,6 +86,7 @@ impl WorldFiles {
                 kept.display()
             ));
         }
+
         let file = OpenOptions::new().write(true).open(&path);
         self.journal = Some(Journal {
             file: file.map_err(SaveError::io("Opening", &path))?,
@@ -298,12 +97,25 @@ impl WorldFiles {
         Ok(notice)
     }
 
+    /// Renames a journal that belongs to another save. Its edits may not fit this one, but may
+    /// be missed. Returns what to tell the player.
+    fn set_foreign_journal_aside(&self) -> Result<String, SaveError> {
+        let path = self.folder.join(JOURNAL);
+        let kept = self.set_aside_as("foreign");
+        rename(&path, &kept).map_err(SaveError::io("Renaming", &path))?;
+        Ok(format!(
+            "The world's journal belongs to another save, so it wasn't used. If you didn't put a \
+             backup back, nothing is missing. It was kept as {}.",
+            kept.display()
+        ))
+    }
+
     /// An unused name to keep a journal under.
-    fn set_aside_as(&self, why: &str) -> Result<PathBuf, SaveError> {
+    fn set_aside_as(&self, why: &str) -> PathBuf {
         let now = Timestamp::now().strftime("%Y-%m-%dT%H-%M-%SZ");
-        let names = (1..).map(|i| self.folder.join(format!("{JOURNAL}.{why}-{now}-{i}")));
-        let mut unused = names.filter(|path| !path.exists());
-        Ok(unused.next().expect("there's always another number"))
+        let mut names = (1..).map(|i| self.folder.join(format!("{JOURNAL}.{why}-{now}-{i}")));
+        let unused = names.find(|path| !path.exists());
+        unused.expect("there's always another number")
     }
 
     /// Adds what happened to the journal, and returns once it's on the disk.
@@ -322,14 +134,22 @@ impl WorldFiles {
         Ok(())
     }
 
-    /// How long until the journal should be merged. `None` if there's nothing to merge.
+    /// How long until [`merge`](Self::merge) should be called. `None` if there's nothing to do.
     pub fn time_to_merge(&self, now: Timestamp) -> Option<Duration> {
+        if self.backup_due {
+            return Some(Duration::ZERO);
+        }
+
+        self.time_to_save(now)
+    }
+
+    /// How long until a new save is due. `None` if there's nothing new.
+    fn time_to_save(&self, now: Timestamp) -> Option<Duration> {
         if !self.unmerged {
             return None;
         }
-        let age = now.duration_since(
-            Timestamp::from_second(self.save.header.saved_at).unwrap_or(Timestamp::MIN),
-        );
+
+        let age = now.duration_since(self.saved_at());
         // A save from the future means that the clock was wrong, then or now.
         if age < SignedDuration::ZERO {
             return Some(Duration::ZERO);
@@ -337,16 +157,32 @@ impl WorldFiles {
         Some(self.merge_interval.saturating_sub(age.unsigned_abs()))
     }
 
-    /// Merges the journal into a new save, and backs it up.
-    ///
-    /// The order matters: once the new save is there, the old journal is ignored, as it continues
-    /// an older one.
-    pub fn merge(&mut self, now: Timestamp) -> Result<(), SaveError> {
-        self.write_save(now)?;
-        self.start_journal()?;
-        backups::add(&self.folder, &self.folder.join(SAVE), now)
+    fn saved_at(&self) -> Timestamp {
+        Timestamp::from_second(self.save.header.saved_at).unwrap_or(Timestamp::MIN)
     }
 
+    /// Merges the journal into a new save, and backs it up. After a failure, the next call goes on
+    /// where this one stopped.
+    ///
+    /// The order matters: once the new save is there, the old journal is set aside when loading,
+    /// as it continues another one.
+    pub fn merge(&mut self, now: Timestamp) -> Result<(), SaveError> {
+        // If only the backup failed, the save can wait for its time.
+        if !self.backup_due || self.time_to_save(now) == Some(Duration::ZERO) {
+            self.write_save(now)?;
+            self.backup_due = true;
+        }
+        if self.journal.is_none() {
+            self.start_journal()?;
+        }
+
+        // Named after the save's own time, so that trying again doesn't make more of them.
+        backups::add(&self.folder, &self.folder.join(SAVE), self.saved_at())?;
+        self.backup_due = false;
+        Ok(())
+    }
+
+    /// Writes a new save with everything in the journal, which is no longer used after that.
     fn write_save(&mut self, now: Timestamp) -> Result<(), SaveError> {
         // The game is running, so leave most threads to it.
         let threads = (rayon::current_num_threads() / 4).max(1);
@@ -359,24 +195,32 @@ impl WorldFiles {
         pool.install(|| replay(&*self.terrain, &mut self.save.chunks, &self.journaled))
             .map_err(|e| SaveError::Damaged(e.to_string()))?;
         self.journaled.clear();
-        let mut header = self.save.header.clone();
-        header.number += 1;
-        header.saved_at = now.as_second();
-        let previous = std::mem::replace(&mut self.save.header, header);
-        let result = replace(&self.folder.join(SAVE), &format::write_save(&self.save));
-        if result.is_err() {
-            self.save.header = previous;
-            return result;
+
+        let old_header = self.save.header.clone();
+        self.save.header.id = Uuid::new_v4();
+        self.save.header.saved_at = now.as_second();
+        let path = self.folder.join(SAVE);
+        let bytes = format::write_save(&self.save);
+        if let Err(error) = replace(&path, &bytes) {
+            // It may have failed after the new save got its name, and then the old journal is over.
+            let replaced = fs::read(&path).is_ok_and(|saved| saved == bytes);
+            if !replaced {
+                self.save.header = old_header;
+                return Err(error);
+            }
+            warn!("The new save may not be on the disk yet: {error}");
         }
-        // It would be ignored when loading, so nothing more may go in it.
+
+        // It would be set aside when loading, so nothing more may go in it.
         self.journal = None;
         self.unmerged = false;
         Ok(())
     }
 
+    /// Replaces the journal with an empty one that continues the current save.
     fn start_journal(&mut self) -> Result<&mut Journal, SaveError> {
         let path = self.folder.join(JOURNAL);
-        let bytes = format::start_journal(self.save.header.number);
+        let bytes = format::start_journal(self.save.header.id);
         replace(&path, &bytes)?;
         let file = OpenOptions::new().write(true).open(&path);
         Ok(self.journal.insert(Journal {
@@ -384,6 +228,214 @@ impl WorldFiles {
             end: bytes.len() as u64,
         }))
     }
+}
+
+/// A world read from its files.
+pub struct Loaded {
+    pub world: EditedWorld,
+    pub seed: u64,
+    pub relief: f32,
+    /// The id and fingerprint of the generator that made the terrain.
+    pub generator: String,
+    pub fingerprint: u64,
+    pub owner: Option<PlayerPose>,
+    /// Something about the files that the player should know.
+    pub notice: Option<String>,
+}
+
+/// Opens a world to play in, for a program with these plugins. Uses all of the computer's threads.
+///
+/// A world from other plugins gets the numbers that materials have now. Materials that are gone are
+/// replaced for good. All of this is saved before this returns, and the original is kept with the
+/// backups. So a journal never holds a number that means something else in the save next to it.
+///
+/// If it fails, no edits are lost, but files may have been renamed or replaced.
+pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), SaveError> {
+    let path = folder.join(SAVE);
+    // First, so that a mistyped folder doesn't get a lock file.
+    if !path.exists() {
+        let missing = io::ErrorKind::NotFound.into();
+        return Err(SaveError::io("Reading", &path)(missing));
+    }
+
+    let lock = lock(folder)?;
+    let bytes = fs::read(&path).map_err(SaveError::io("Reading", &path))?;
+    let mut save = format::read_save(&bytes, registry)?;
+    let mut journal = read_journal(folder, save.header.id)?;
+    let edits = match &mut journal {
+        FoundJournal::Current { contents, .. } => &mut contents.edits[..],
+        _ => &mut [],
+    };
+
+    let materials = registry.materials();
+    let lost = materials
+        .renumber(&save.materials, &mut save.chunks, edits)
+        .ok_or_else(|| SaveError::Damaged("its materials make no sense".into()))?;
+    format::check_edits(edits, materials)?;
+    let ids = materials.ids();
+    let renumbered = save.materials != ids;
+    save.materials = ids;
+
+    let (seed, relief) = (save.header.seed, save.header.relief);
+    let generator = registry.generator(&save.header.generator);
+    let generator = generator.expect("reading the save checked it");
+    let generate = || generator.build(seed, relief, materials);
+    let terrain = generate();
+    let damaged = |error| SaveError::Damaged(format!("{error}"));
+    replay(&*terrain, &mut save.chunks, edits).map_err(damaged)?;
+    let world = EditedWorld::from_diffs(generate(), save.chunks.clone()).map_err(damaged)?;
+
+    // Everything is fine, so files may change from here on.
+    let mut notices = Vec::new();
+    if renumbered {
+        let kept = backups::keep_original(folder, &[SAVE, JOURNAL], "materials", Timestamp::now())?;
+        info!(
+            "The game's materials have changed since the world was saved. The original is in {}.",
+            kept.display()
+        );
+        notices.extend(describe_lost(&lost, &save, &kept));
+    }
+
+    let mut files = WorldFiles {
+        folder: folder.into(),
+        _lock: lock,
+        terrain,
+        save,
+        journaled: Vec::new(),
+        unmerged: false,
+        backup_due: false,
+        journal: None,
+        merge_interval: MERGE_INTERVAL,
+    };
+    notices.extend(match journal {
+        FoundJournal::Current { contents, size } => files.continue_journal(&contents, size)?,
+        FoundJournal::Foreign => Some(files.set_foreign_journal_aside()?),
+        FoundJournal::Missing => None,
+    });
+    if renumbered {
+        // The edits in the old journal are in `save.chunks` by now.
+        files.write_save(Timestamp::now())?;
+        files.start_journal()?;
+    }
+
+    for notice in &notices {
+        warn!("{notice}");
+    }
+    let loaded = Loaded {
+        world,
+        seed,
+        relief,
+        generator: files.save.header.generator.clone(),
+        fingerprint: files.save.header.fingerprint,
+        owner: files.save.owner,
+        notice: (!notices.is_empty()).then(|| notices.join(" ")),
+    };
+    Ok((files, loaded))
+}
+
+/// The journal next to a save.
+enum FoundJournal {
+    /// It continues the save. `size` is that of the file, including any incomplete batch.
+    Current {
+        contents: format::JournalContents,
+        size: usize,
+    },
+    /// It continues another save. Either someone put a backup back, or the game stopped while
+    /// merging and everything in it is in the save already.
+    Foreign,
+    Missing,
+}
+
+/// Reads the journal, but only if it continues the save with this id. Otherwise its contents may
+/// be damaged, which can be why someone put a backup back.
+fn read_journal(folder: &Path, save: Uuid) -> Result<FoundJournal, SaveError> {
+    let path = folder.join(JOURNAL);
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(FoundJournal::Missing),
+        Err(e) => return Err(SaveError::io("Reading", &path)(e)),
+    };
+
+    if format::continued_save(&bytes)? != save {
+        return Ok(FoundJournal::Foreign);
+    }
+
+    Ok(FoundJournal::Current {
+        contents: format::read_journal(&bytes)?,
+        size: bytes.len(),
+    })
+}
+
+/// Logs which materials were replaced in `save`, and returns what to tell the player, if there are
+/// any. The original world is in `kept`.
+fn describe_lost(lost: &[String], save: &Save, kept: &Path) -> Option<String> {
+    if lost.is_empty() {
+        return None;
+    }
+
+    let count: usize = save.chunks.values().map(|diff| diff.count(MISSING)).sum();
+    let all = lost.join(", ");
+    info!("Replaced {all}. The world has {count} voxels of missing materials now.");
+    Some(format!(
+        "Some of the world's materials aren't in the game any more, and were replaced: {}. The \
+         original world was kept as {}.",
+        first_few(lost),
+        kept.display()
+    ))
+}
+
+/// The first few ids, and how many more there are, as a message must fit on the screen.
+fn first_few(ids: &[String]) -> String {
+    const SHOWN: usize = 5;
+    let shown = ids[..ids.len().min(SHOWN)].join(", ");
+    match ids.len().saturating_sub(SHOWN) {
+        0 => shown,
+        more => format!("{shown} and {more} more"),
+    }
+}
+
+/// Keeps other programs from opening the world until the result is dropped.
+pub(super) fn lock(folder: &Path) -> Result<File, SaveError> {
+    let path = folder.join(LOCK);
+    let file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path);
+    let file = file.map_err(SaveError::io("Opening", &path))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => Err(SaveError::InUse),
+        Err(TryLockError::Error(error)) => Err(SaveError::io("Locking", &path)(error)),
+    }
+}
+
+/// Puts `bytes` at `path` in one step. After a crash or power cut there's either the old file or
+/// the new one, never a mix.
+pub(super) fn replace(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
+    let mut unfinished = OsString::from(path);
+    unfinished.push(".tmp");
+    let write = || {
+        // What a crash left. It could also be a link in a world from someone else, and writing
+        // into it would change another file.
+        let _ = fs::remove_file(&unfinished);
+        let mut file = File::create_new(&unfinished)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        rename(&unfinished, path)
+    };
+    write().map_err(SaveError::io("Writing", path))
+}
+
+/// Renames a file or folder within its folder, and returns once that's on the disk.
+pub(super) fn rename(from: impl AsRef<Path>, to: &Path) -> io::Result<()> {
+    fs::rename(from, to)?;
+    // Windows can't open folders like this.
+    #[cfg(unix)]
+    if let Some(folder) = to.parent() {
+        File::open(folder)?.sync_all()?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

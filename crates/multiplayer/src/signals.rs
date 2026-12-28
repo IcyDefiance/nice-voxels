@@ -30,12 +30,16 @@ fn listen() -> std::io::Result<()> {
     if !matches!(before, SigHandler::SigIgn) {
         signals.add_signal(SIGHUP)?;
     }
+
     std::thread::Builder::new()
         .name("signals".into())
         .spawn(move || {
-            for _ in signals.forever() {
+            // Only for the first signal: Bevy exits without saving when it's asked again, as when
+            // logging out sends two signals.
+            if signals.forever().next().is_some() {
                 TerminalCtrlCHandlerPlugin::gracefully_exit();
             }
         })?;
+
     Ok(())
 }

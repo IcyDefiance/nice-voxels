@@ -1,32 +1,28 @@
 //! The bytes of saves and journals.
 //!
 //! Both start with a marker and [`VERSION`]. A save then has four sections in a fixed order:
-//! header, materials, chunks and owner. A journal has the number of the save it continues, then batches.
-//! Everything has a checksum.
+//! header, materials, chunks and owner. A journal has the id of the save it continues, then
+//! batches. Everything has a checksum.
 //!
 //! **Raise [`VERSION`] when anything here changes,** including the types it holds, such as
 //! `ChunkDiff` and `EditCommand`, and what applying an edit does. A test notices when the layout
-//! does. Then add to `old` how to convert the previous version. Files with a newer version are
-//! refused, so an older game never drops what it doesn't know.
+//! does. Files with another version are refused, so an older game never drops what it doesn't know.
 
-use bevy::math::{DVec3, Vec3};
 use crc::{CRC_32_ISO_HDLC, Crc, Table};
 use nice_voxels_world::{
-    ChunkDiff, ChunkDiffs, ChunkPos, EditCommand, MaterialRegistry, Registry, VOXEL_SIZE_F32,
-    WORLD_LIMIT, is_valid_id, player::feel::EYE_HEIGHT,
+    ChunkDiff, ChunkDiffs, ChunkPos, EditCommand, MaterialRegistry, Registry, is_valid_id,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use uuid::Uuid;
 
-use super::{SaveError, old::version_1};
+use super::SaveError;
 use crate::protocol::{MAX_RELIEF, PlayerPose};
 
 /// The usual CRC-32, as in zip files.
 pub(super) static CRC: Crc<u32, Table<16>> = Crc::<u32, Table<16>>::new(&CRC_32_ISO_HDLC);
 
 /// The version of the file format.
-pub const VERSION: u32 = 2;
-/// The oldest version that can still be read.
-const OLDEST: u32 = 1;
+pub const VERSION: u32 = 3;
 /// The most characters in a world's name.
 pub const MAX_NAME: usize = 60;
 
@@ -38,8 +34,8 @@ const START: usize = 12;
 const SECTION_START: usize = 16;
 /// Enough of a save to read its header.
 pub const HEADER_BYTES: u64 = 4096;
-/// The start of a journal: marker, version, save number and checksum.
-pub const JOURNAL_START: usize = START + 12;
+/// The start of a journal: marker, version, the save's id and its checksum.
+pub const JOURNAL_START: usize = START + 20;
 /// A batch's length, the length's checksum, and the contents' checksum.
 const BATCH_START: usize = 12;
 
@@ -54,80 +50,36 @@ pub struct Header {
     pub generator: String,
     /// Its [`fingerprint`](nice_voxels_world::Generator::fingerprint) when the world was made.
     pub fingerprint: u64,
-    /// Counts up with every save of this world, so a journal can name the one it continues.
-    pub number: u64,
+    /// Different for every save, so a journal can name the one it continues.
+    pub id: Uuid,
     /// When it was saved, in seconds since 1970.
     pub saved_at: i64,
-}
-
-/// Where a player was. Worlds saved before players could walk have the same layout, with the place
-/// of a flying camera. Loading puts the player there, and the first tick sorts out the rest: they
-/// fall to the ground, or are moved out of it.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SavedPose {
-    /// The eye of the player when standing, in metres.
-    pub eye: Vec3,
-    pub yaw: f32,
-    pub pitch: f32,
-}
-
-impl From<PlayerPose> for SavedPose {
-    fn from(pose: PlayerPose) -> Self {
-        Self {
-            eye: (pose.feet + DVec3::Y * EYE_HEIGHT).as_vec3(),
-            yaw: pose.yaw,
-            pitch: pose.pitch,
-        }
-    }
-}
-
-impl From<SavedPose> for PlayerPose {
-    fn from(saved: SavedPose) -> Self {
-        Self {
-            feet: saved.eye.as_dvec3() - DVec3::Y * EYE_HEIGHT,
-            yaw: saved.yaw,
-            pitch: saved.pitch,
-            ..Self::default()
-        }
-    }
-}
-
-impl SavedPose {
-    fn is_valid(&self) -> bool {
-        self.eye.is_finite()
-            && self.eye.abs().max_element() <= WORLD_LIMIT as f32 * VOXEL_SIZE_F32
-            && self.yaw.is_finite()
-            && self.pitch.is_finite()
-    }
 }
 
 /// A whole world at one moment.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Save {
     pub header: Header,
-    /// The ids of the materials when it was saved. The first had number 1. Unused numbers have an
-    /// empty id.
+    /// The ids of the materials when it was saved. The first had number 1.
     pub materials: Vec<String>,
     pub chunks: ChunkDiffs,
     /// Where the player who runs the world was.
-    pub owner: Option<SavedPose>,
+    pub owner: Option<PlayerPose>,
 }
 
 /// What happened in about a second: one entry of a journal.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Batch {
     pub edits: Vec<EditCommand>,
-    pub owner: Option<SavedPose>,
+    pub owner: Option<PlayerPose>,
 }
 
 /// The contents of a journal.
 #[derive(Clone, Debug, PartialEq)]
 pub struct JournalContents {
-    /// The [`Header::number`] of the save it continues.
-    pub number: u64,
     pub edits: Vec<EditCommand>,
     /// The last one written.
-    pub owner: Option<SavedPose>,
+    pub owner: Option<PlayerPose>,
     /// How many bytes are complete. Less than all of them if writing the last batch was cut short.
     pub complete: usize,
 }
@@ -140,6 +92,7 @@ fn to_bytes(value: &impl Serialize) -> Vec<u8> {
     postcard::to_stdvec(value).expect("the save's types can always be written")
 }
 
+/// Reads a value that takes up all of `bytes`.
 fn from_bytes<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, SaveError> {
     match postcard::take_from_bytes(bytes) {
         Ok((value, [])) => Ok(value),
@@ -155,17 +108,18 @@ fn u64_at(bytes: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_le_bytes(*bytes.get(at..)?.first_chunk()?))
 }
 
+/// The start of a file: the marker and the version.
 fn start(marker: [u8; 8]) -> Vec<u8> {
     [&marker[..], &VERSION.to_le_bytes()].concat()
 }
 
-/// Returns the version of the file, which is one that can be read.
-fn check_start(bytes: &[u8], marker: [u8; 8]) -> Result<u32, SaveError> {
+/// Checks the marker and the version.
+fn check_start(bytes: &[u8], marker: [u8; 8]) -> Result<(), SaveError> {
     if !bytes.starts_with(&marker) {
         return Err(SaveError::NotASave);
     }
     match u32_at(bytes, marker.len()) {
-        Some(version @ OLDEST..=VERSION) => Ok(version),
+        Some(VERSION) => Ok(()),
         Some(other) => Err(SaveError::Version(other)),
         None => Err(SaveError::NotASave),
     }
@@ -181,6 +135,7 @@ fn section_checksum(tag: [u8; 4], contents: &[u8]) -> u32 {
     hasher.finalize()
 }
 
+/// Adds a section to `out`: the tag, the length and the checksum, then the contents.
 fn write_section(out: &mut Vec<u8>, tag: [u8; 4], value: &impl Serialize) {
     let contents = to_bytes(value);
     out.extend(tag);
@@ -192,9 +147,11 @@ fn write_section(out: &mut Vec<u8>, tag: [u8; 4], value: &impl Serialize) {
 /// Reads the section at the start of `bytes`, and moves past it.
 fn read_section<T: DeserializeOwned>(bytes: &mut &[u8], tag: [u8; 4]) -> Result<T, SaveError> {
     let name = String::from_utf8_lossy(&tag).to_lowercase();
+
     if !bytes.starts_with(&tag) {
         return Err(damaged(format!("the {name} section is missing")));
     }
+
     let contents = u64_at(bytes, 4)
         .and_then(|length| usize::try_from(length).ok()?.checked_add(SECTION_START))
         .and_then(|end| bytes.get(SECTION_START..end))
@@ -202,77 +159,74 @@ fn read_section<T: DeserializeOwned>(bytes: &mut &[u8], tag: [u8; 4]) -> Result<
     if u32_at(bytes, 12) != Some(section_checksum(tag, contents)) {
         return Err(damaged(format!("the {name} section has changed")));
     }
+
     *bytes = &bytes[SECTION_START + contents.len()..];
     from_bytes(contents)
 }
 
+/// The bytes of a save. The same world always gives the same bytes.
 pub fn write_save(save: &Save) -> Vec<u8> {
     let mut chunks: Vec<(&ChunkPos, &ChunkDiff)> = save.chunks.iter().collect();
     chunks.sort_unstable_by_key(|(pos, _)| pos.to_array());
+
     let mut out = start(SAVE_MARKER);
     write_section(&mut out, *b"HEAD", &save.header);
     write_section(&mut out, *b"MATL", &save.materials);
     write_section(&mut out, *b"CHNK", &chunks);
     write_section(&mut out, *b"OWNR", &save.owner);
-    out
-}
 
-/// The version of a save that was read before.
-pub fn version(save: &[u8]) -> Option<u32> {
-    u32_at(save, SAVE_MARKER.len())
+    out
 }
 
 /// Reads the header from the first [`HEADER_BYTES`] of a save, or all of it. Checks that the game's
 /// plugins still generate the world's terrain.
 pub fn read_header(bytes: &[u8], registry: &Registry) -> Result<Header, SaveError> {
-    start_of_save(bytes, registry).map(|(_, header, _)| header)
+    start_of_save(bytes, registry).map(|(header, _)| header)
 }
 
-/// The version, the header, and the sections after it.
+/// The header, and the sections after it.
 fn start_of_save<'a>(
     bytes: &'a [u8],
     registry: &Registry,
-) -> Result<(u32, Header, &'a [u8]), SaveError> {
-    let version = check_start(bytes, SAVE_MARKER)?;
+) -> Result<(Header, &'a [u8]), SaveError> {
+    check_start(bytes, SAVE_MARKER)?;
     let mut rest = &bytes[START..];
-    let header: Header = match version {
-        1 => read_section::<version_1::Header>(&mut rest, *b"HEAD")?.into(),
-        _ => read_section(&mut rest, *b"HEAD")?,
-    };
+    let header: Header = read_section(&mut rest, *b"HEAD")?;
+
     if !(0.0..=MAX_RELIEF).contains(&header.relief)
         || header.name.chars().count() > MAX_NAME
         || !is_valid_id(&header.generator)
     {
         return Err(damaged("impossible settings"));
     }
+
     match registry.generator(&header.generator) {
         None => Err(SaveError::UnknownGenerator(header.generator)),
         Some(generator) if generator.fingerprint() != header.fingerprint => {
             Err(SaveError::ChangedGenerator(header.generator))
         }
-        Some(_) => Ok((version, header, rest)),
+        Some(_) => Ok((header, rest)),
     }
 }
 
-/// Reads a save of any version, as today's. Doesn't check the list of materials, which
-/// `MaterialRegistry::renumber` does, or the chunks' contents, which `ChunkDiff` does when it's applied.
+/// Reads a save. Doesn't check the list of materials, which `MaterialRegistry::renumber` does, or
+/// the chunks' contents, which `ChunkDiff` does when it's applied.
 pub fn read_save(bytes: &[u8], registry: &Registry) -> Result<Save, SaveError> {
-    let (version, header, mut rest) = start_of_save(bytes, registry)?;
-    let materials = match version {
-        1 => version_1::materials(),
-        _ => read_section(&mut rest, *b"MATL")?,
-    };
+    let (header, mut rest) = start_of_save(bytes, registry)?;
+    let materials = read_section(&mut rest, *b"MATL")?;
     let list: Vec<(ChunkPos, ChunkDiff)> = read_section(&mut rest, *b"CHNK")?;
     let owner = read_section(&mut rest, *b"OWNR")?;
     if !rest.is_empty() {
         return Err(damaged("there's something after its end"));
     }
     check_owner(owner)?;
+
     let count = list.len();
     let chunks: ChunkDiffs = list.into_iter().collect();
     if chunks.len() != count {
         return Err(damaged("a chunk is there twice"));
     }
+
     Ok(Save {
         header,
         materials,
@@ -281,7 +235,7 @@ pub fn read_save(bytes: &[u8], registry: &Registry) -> Result<Save, SaveError> {
     })
 }
 
-fn check_owner(owner: Option<SavedPose>) -> Result<(), SaveError> {
+fn check_owner(owner: Option<PlayerPose>) -> Result<(), SaveError> {
     match owner {
         Some(pose) if !pose.is_valid() => Err(damaged("the owner's position is impossible")),
         _ => Ok(()),
@@ -290,14 +244,15 @@ fn check_owner(owner: Option<SavedPose>) -> Result<(), SaveError> {
 
 // ---- Journals ----
 
-/// The start of a journal that continues save `number`.
-pub fn start_journal(number: u64) -> Vec<u8> {
+/// The start of a journal that continues the save with this id.
+pub fn start_journal(save: Uuid) -> Vec<u8> {
     let mut out = start(JOURNAL_MARKER);
-    out.extend(number.to_le_bytes());
-    out.extend(CRC.checksum(&number.to_le_bytes()).to_le_bytes());
+    out.extend(save.as_bytes());
+    out.extend(CRC.checksum(save.as_bytes()).to_le_bytes());
     out
 }
 
+/// The bytes of a batch, to add to the end of a journal.
 pub fn write_batch(batch: &Batch) -> Vec<u8> {
     let contents = to_bytes(batch);
     let length = u32::try_from(contents.len()).expect("a batch is far smaller than 4 GiB");
@@ -308,19 +263,25 @@ pub fn write_batch(batch: &Batch) -> Vec<u8> {
     out
 }
 
-/// The contents of the batch at the start of `bytes`, if it's complete.
-fn complete_batch(bytes: &[u8]) -> Option<&[u8]> {
+/// The contents of the batch at the start of `bytes`, if its length is intact and that many bytes
+/// follow. They may be damaged.
+fn batch_contents(bytes: &[u8]) -> Option<&[u8]> {
     let length = bytes.get(..4)?;
     if u32_at(bytes, 4)? != CRC.checksum(length) {
         return None;
     }
-    let end = BATCH_START.checked_add(u32_at(bytes, 0)? as usize)?;
-    let contents = bytes.get(BATCH_START..end)?;
-    (u32_at(bytes, 8)? == CRC.checksum(contents)).then_some(contents)
+
+    let length = u32_at(bytes, 0)? as usize;
+    bytes.get(BATCH_START..)?.get(..length)
 }
 
-/// Checks a journal's edits, with the numbers materials have now. They may have any of them, not only
-/// those that players can place.
+/// The contents of the batch at the start of `bytes`, if it's complete.
+fn complete_batch(bytes: &[u8]) -> Option<&[u8]> {
+    batch_contents(bytes).filter(|contents| u32_at(bytes, 8) == Some(CRC.checksum(contents)))
+}
+
+/// Checks a journal's edits, with the numbers materials have now. They may have any of them, not
+/// only those that players can place.
 pub fn check_edits(edits: &[EditCommand], materials: &MaterialRegistry) -> Result<(), SaveError> {
     match edits.iter().all(|edit| edit.validate(materials).is_ok()) {
         true => Ok(()),
@@ -328,24 +289,33 @@ pub fn check_edits(edits: &[EditCommand], materials: &MaterialRegistry) -> Resul
     }
 }
 
-/// Reads a journal. All versions so far have the same layout.
+/// The id of the save that a journal continues.
+pub fn continued_save(bytes: &[u8]) -> Result<Uuid, SaveError> {
+    check_start(bytes, JOURNAL_MARKER)?;
+    let id: &[u8; 16] = bytes[START..]
+        .first_chunk()
+        .ok_or_else(|| damaged("the journal is cut short"))?;
+    if u32_at(bytes, START + id.len()) != Some(CRC.checksum(id)) {
+        return Err(damaged("the start of the journal has changed"));
+    }
+
+    Ok(Uuid::from_bytes(*id))
+}
+
+/// Reads a journal.
 ///
 /// Each batch reaches the disk before the next is written, so only the last can
-/// be incomplete, after a crash. Anything wrong before a good batch is damage.
+/// be incomplete, after a crash. Anything wrong before another batch is damage.
 ///
 /// Doesn't check the edits; see [`check_edits`].
 pub fn read_journal(bytes: &[u8]) -> Result<JournalContents, SaveError> {
-    check_start(bytes, JOURNAL_MARKER)?;
-    let number = u64_at(bytes, START).ok_or_else(|| damaged("the journal is cut short"))?;
-    if u32_at(bytes, START + 8) != Some(CRC.checksum(&number.to_le_bytes())) {
-        return Err(damaged("the start of the journal has changed"));
-    }
+    continued_save(bytes)?;
     let mut journal = JournalContents {
-        number,
         edits: Vec::new(),
         owner: None,
         complete: JOURNAL_START,
     };
+
     while let Some(contents) = complete_batch(&bytes[journal.complete..]) {
         let batch: Batch = from_bytes(contents)?;
         check_owner(batch.owner)?;
@@ -353,10 +323,13 @@ pub fn read_journal(bytes: &[u8]) -> Result<JournalContents, SaveError> {
         journal.owner = batch.owner.or(journal.owner);
         journal.complete += BATCH_START + contents.len();
     }
+
+    // Doesn't check the contents: a file could be made so that this takes minutes.
     let after = journal.complete + 1;
-    if (after..bytes.len()).any(|at| complete_batch(&bytes[at..]).is_some()) {
+    if (after..bytes.len()).any(|at| batch_contents(&bytes[at..]).is_some()) {
         return Err(damaged("part of the journal has changed"));
     }
+
     Ok(journal)
 }
 
@@ -364,7 +337,7 @@ pub fn read_journal(bytes: &[u8]) -> Result<JournalContents, SaveError> {
 pub(super) mod tests {
     use std::sync::{Arc, LazyLock};
 
-    use bevy::math::{IVec3, ivec3, vec3};
+    use bevy::math::{IVec3, dvec3, ivec3};
     use nice_voxels_base::terrain::Hills;
     use nice_voxels_modding::{Game, ModdingPlugin, registered_by};
     use nice_voxels_world::{EditOp, EditShape, MAX_ID_BYTES, MaterialRegistry, Voxel, replay};
@@ -395,11 +368,12 @@ pub(super) mod tests {
         Hills::new(seed, relief, [2, 3, 4, 5].map(Voxel::from_number))
     }
 
-    pub fn pose(x: f32) -> SavedPose {
-        SavedPose {
-            eye: vec3(x, 2.0, 3.0),
+    pub fn pose(x: f64) -> PlayerPose {
+        PlayerPose {
+            feet: dvec3(x, 2.0, 3.0),
             yaw: 1.0,
             pitch: -0.5,
+            ..PlayerPose::default()
         }
     }
 
@@ -412,7 +386,7 @@ pub(super) mod tests {
 
     pub fn batch(range: std::ops::Range<i32>) -> Batch {
         Batch {
-            owner: (range.start % 2 == 0).then(|| pose(range.start as f32)),
+            owner: (range.start % 2 == 0).then(|| pose(range.start.into())),
             edits: range.map(edit).collect(),
         }
     }
@@ -429,26 +403,29 @@ pub(super) mod tests {
                 relief: 30.0,
                 generator: "base:hills".into(),
                 fingerprint: registry().default_generator().fingerprint(),
-                number: 4,
+                id: Uuid::from_u128(4),
                 saved_at: 1_766_500_000,
             },
-            // As in saves from before there was `MISSING`.
-            materials: registry().materials().ids()[1..].to_vec(),
+            materials: registry().materials().ids(),
             chunks,
             owner: Some(pose(1.0)),
         }
     }
 
     /// If this fails, the layout has changed and saves that players have can't be loaded any more:
-    /// raise [`VERSION`], convert the old ones as `old` says, and store the new checksum here.
+    /// raise [`VERSION`], and store the new checksum here.
     #[test]
     fn the_layout_stays_the_same() {
         let mut save = save();
         // Changes with the terrain, not the layout.
         save.header.fingerprint = 0;
-        let journal = [start_journal(4), write_batch(&batch(0..20))].concat();
+        let journal = [
+            start_journal(Uuid::from_u128(4)),
+            write_batch(&batch(0..20)),
+        ]
+        .concat();
         let sums = [write_save(&save), journal].map(|bytes| CRC.checksum(&bytes));
-        assert_eq!((VERSION, sums), (2, [422_879_597, 613_751_347]));
+        assert_eq!((VERSION, sums), (3, [2_990_175_930, 3_578_595_485]));
     }
 
     #[test]
@@ -512,7 +489,7 @@ pub(super) mod tests {
             |s: &mut Save| s.header.relief = -1.0,
             |s: &mut Save| s.header.generator = "\u{1b}[2J".into(),
             |s: &mut Save| s.header.name = "x".repeat(MAX_NAME + 1),
-            |s: &mut Save| s.owner = Some(pose(f32::INFINITY)),
+            |s: &mut Save| s.owner = Some(pose(f64::INFINITY)),
         ] {
             let mut bad = save();
             change(&mut bad);
@@ -523,7 +500,7 @@ pub(super) mod tests {
 
     /// The journal of three batches, and where each ends.
     fn journal() -> (Vec<u8>, Vec<usize>) {
-        let mut bytes = start_journal(4);
+        let mut bytes = start_journal(Uuid::from_u128(4));
         let mut ends = vec![bytes.len()];
         for range in [0..3, 3..10, 10..11] {
             bytes.extend(write_batch(&batch(range)));
@@ -582,6 +559,11 @@ pub(super) mod tests {
             changed[i] ^= 0x10;
             assert_eq!(read_journal(&changed).unwrap().edits.len(), 10);
         }
+        // Two damaged batches at the end aren't one that wasn't finished.
+        let mut changed = bytes;
+        changed[ends[2] - 1] ^= 0x10;
+        changed[ends[3] - 1] ^= 0x10;
+        assert!(read_journal(&changed).is_err());
     }
 
     #[test]
@@ -594,7 +576,7 @@ pub(super) mod tests {
             edits: vec![far],
             owner: None,
         };
-        let bytes = [start_journal(1), write_batch(&batch)].concat();
+        let bytes = [start_journal(Uuid::from_u128(1)), write_batch(&batch)].concat();
         assert!(matches!(
             check_edits(&read_journal(&bytes).unwrap().edits, registry().materials()),
             Err(SaveError::Damaged(_))
@@ -609,7 +591,7 @@ pub(super) mod tests {
             material.placeable = false;
             registry.register(material).unwrap();
         }
-        let bytes = [start_journal(1), write_batch(&batch(0..8))].concat();
+        let bytes = [start_journal(Uuid::from_u128(1)), write_batch(&batch(0..8))].concat();
         let read = read_journal(&bytes).unwrap();
         assert_eq!(read.edits.len(), 8);
         check_edits(&read.edits, &registry).unwrap();

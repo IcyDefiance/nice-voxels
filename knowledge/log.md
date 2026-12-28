@@ -1,5 +1,14 @@
 # Directory Update Log
 
+## 2026-12-27
+
+* **Saving**: Worlds in save format 1 are [no longer converted](/tech/saving.md#older-versions) but refused, as worlds needn't keep opening until 1.0.
+* **Saving**: Save format 3 stores the owner's position without rounding, has no unused material numbers, and gives each save a random id. A journal can no longer be used with the wrong save after going back to a backup. Worlds in format 2 are refused.
+* **Saving**: Logging out no longer cuts off the last save. It sends two signals, and the second one ended the program at once.
+* **Saving**: Backups are real copies. They used to be hard links to `world.save`, so copying an older backup over it also changed the newest one.
+* **Saving**: A backup can be [put back](/tech/saving.md#restoring-a-backup) next to a damaged journal, and links in a world's folder no longer make the game write into other files.
+* **Saving**: A failed backup is tried again every minute, while new saves go on as usual. A disk error right after a new save replaced the old one no longer sends later edits to the old journal.
+
 ## 2026-12-26
 
 * **Voxels**: Loading a world and merging saves [run on rayon](/tech/voxel-storage.md) instead of threads of our own. Loading 100,000 edits within 100 m takes about 33 instead of 160 ms, as each chunk now works out the coarse voxels above it by itself. Rebuilding a joined world also needs far less memory when whole chunks were changed: 0.2 instead of 2.6 GB for 300 of them.

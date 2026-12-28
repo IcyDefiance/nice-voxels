@@ -26,6 +26,7 @@ dirs = "7"
 jiff = "1"
 # In plain Rust: the faster `crc32fast` crashes when built with Cranelift, as CI does for tests.
 crc = "3"
+uuid = { version = "1", features = ["serde", "v4"] }
 
 # For saving when the system ends the program.
 [target.'cfg(unix)'.dependencies]
