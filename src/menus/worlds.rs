@@ -217,7 +217,7 @@ fn create(
     let created = seed_from(&seed.value().to_string()).and_then(|seed| {
         let name = name.value().to_string();
         let created = saved.get()?.create(&name, seed, DEFAULT_RELIEF);
-        created.map_err(|e| e.to_string())
+        created.map_err(|e| format!("It wasn't created: {e}"))
     });
     match created {
         Ok(_) => next_menu.set(Menu::Worlds),

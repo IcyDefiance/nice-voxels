@@ -337,30 +337,34 @@ pub fn read_journal(bytes: &[u8]) -> Result<JournalContents, SaveError> {
 pub(super) mod tests {
     use std::sync::{Arc, LazyLock};
 
-    use bevy::math::{IVec3, dvec3, ivec3};
+    use bevy::{
+        app::App,
+        math::{IVec3, dvec3, ivec3},
+    };
     use nice_voxels_base::terrain::Hills;
     use nice_voxels_modding::{Game, ModdingPlugin, registered_by};
     use nice_voxels_world::{EditOp, EditShape, MAX_ID_BYTES, MaterialRegistry, Voxel, replay};
 
     use super::*;
 
+    /// Adds the base blocks and terrain.
+    pub fn base(app: &mut App) {
+        app.add_plugins((
+            ModdingPlugin {
+                game: Game {
+                    name: "Test",
+                    version: "1",
+                },
+                default_generator: "base:hills",
+            },
+            nice_voxels_base::blocks::plugin,
+            nice_voxels_base::terrain::plugin,
+        ));
+    }
+
     /// The base blocks and terrain. One for all tests, as working out a fingerprint takes a moment.
     pub fn registry() -> Arc<Registry> {
-        static REGISTRY: LazyLock<Arc<Registry>> = LazyLock::new(|| {
-            registered_by(|app| {
-                app.add_plugins((
-                    ModdingPlugin {
-                        game: Game {
-                            name: "Test",
-                            version: "1",
-                        },
-                        default_generator: "base:hills",
-                    },
-                    nice_voxels_base::blocks::plugin,
-                    nice_voxels_base::terrain::plugin,
-                ));
-            })
-        });
+        static REGISTRY: LazyLock<Arc<Registry>> = LazyLock::new(|| registered_by(base));
         REGISTRY.clone()
     }
 

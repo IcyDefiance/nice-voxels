@@ -8,6 +8,8 @@
 * **Saving**: Backups are real copies. They used to be hard links to `world.save`, so copying an older backup over it also changed the newest one.
 * **Saving**: A backup can be [put back](/tech/saving.md#restoring-a-backup) next to a damaged journal, and links in a world's folder no longer make the game write into other files.
 * **Saving**: A failed backup is tried again every minute, while new saves go on as usual. A disk error right after a new save replaced the old one no longer sends later edits to the old journal.
+* **Saving**: The pause menu no longer says that the world isn't being saved when only a backup failed.
+* **Saving**: `--world` no longer makes a new world when the existing one can't be read, or when the name has spaces around it.
 
 ## 2026-12-26
 

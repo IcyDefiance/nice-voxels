@@ -334,7 +334,7 @@ impl ServerThread {
         self.started.as_ref()?.notice.clone()
     }
 
-    /// Why saving doesn't work at the moment, if it doesn't.
+    /// What the player should know if saving or making backups doesn't work at the moment.
     pub fn save_problem(&self) -> Option<String> {
         self.started.as_ref()?.problem.get()
     }

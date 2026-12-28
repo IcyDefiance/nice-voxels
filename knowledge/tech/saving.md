@@ -41,7 +41,7 @@ Coarse chunks aren't saved; `EditedWorld::from_diffs` rebuilds them.
 * The owner's position is saved once a minute if it changed, and when the server stops.
 * Every half hour, counted across sessions, the thread merges: it replays the journal onto its own copy of the chunk differences and writes a new save. It never reads the server's world, so the server never waits for it.
 * Stopping writes what's left. That covers quitting to the title, closing the window, Ctrl+C, `systemctl stop` and `docker stop`.
-* If writing fails, for example because the disk is full, the edits stay queued and it tries again every 5 seconds. The pause menu and the log say so.
+* If writing fails, for example because the disk is full, the edits stay queued and it tries again every 5 seconds. The pause menu and the log say so. If only a merge or a backup fails, they say that the changes are saved, and it tries again every minute.
 
 # Crash safety
 

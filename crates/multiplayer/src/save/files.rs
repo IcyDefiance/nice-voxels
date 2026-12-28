@@ -64,7 +64,6 @@ pub struct WorldFiles {
     backup_due: bool,
     /// Missing if it has yet to be started, for example because the disk was full.
     journal: Option<Journal>,
-    merge_interval: Duration,
 }
 
 impl WorldFiles {
@@ -154,7 +153,7 @@ impl WorldFiles {
         if age < SignedDuration::ZERO {
             return Some(Duration::ZERO);
         }
-        Some(self.merge_interval.saturating_sub(age.unsigned_abs()))
+        Some(MERGE_INTERVAL.saturating_sub(age.unsigned_abs()))
     }
 
     fn saved_at(&self) -> Timestamp {
@@ -305,7 +304,6 @@ pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), 
         unmerged: false,
         backup_due: false,
         journal: None,
-        merge_interval: MERGE_INTERVAL,
     };
     notices.extend(match journal {
         FoundJournal::Current { contents, size } => files.continue_journal(&contents, size)?,
@@ -430,9 +428,13 @@ pub(super) fn replace(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
 /// Renames a file or folder within its folder, and returns once that's on the disk.
 pub(super) fn rename(from: impl AsRef<Path>, to: &Path) -> io::Result<()> {
     fs::rename(from, to)?;
+    to.parent().map_or(Ok(()), sync_folder)
+}
+
+/// Returns once the names of the files in a folder are on the disk.
+pub(super) fn sync_folder(folder: &Path) -> io::Result<()> {
     // Windows can't open folders like this.
-    #[cfg(unix)]
-    if let Some(folder) = to.parent() {
+    if cfg!(unix) {
         File::open(folder)?.sync_all()?;
     }
     Ok(())
