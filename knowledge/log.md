@@ -2,6 +2,8 @@
 
 ## 2026-12-28
 
+* **Networking**: Joining a world with many edits is [about 40% faster](/tech/networking.md#measurements), as the server compares chunks with the terrain on all threads.
+* **Saving**: The [measurements](/tech/saving.md#measurements) are up to date. Loading takes a third to a tenth of the time it took on 24 December.
 * **Networking**: Refused clients can no longer stay connected by [saying hello again](/tech/networking.md#untrusted-input). A client keeps a limited number of edits while joining, and applies them on other threads instead of freezing the game.
 
 ## 2026-12-27

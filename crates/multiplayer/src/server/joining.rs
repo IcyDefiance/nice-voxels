@@ -10,6 +10,7 @@ use bevy::{
 use bevy_replicon::{prelude::*, shared::protocol::ProtocolHash};
 use nice_voxels_modding::Game;
 use nice_voxels_world::{Chunk, ChunkDiff, ChunkPos, EditedWorld, player::spawn_point};
+use rayon::prelude::*;
 
 use super::{
     ServerWorld,
@@ -26,9 +27,13 @@ const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a goodbye gets to arrive before disconnecting.
 const GOODBYE_TIME: Duration = Duration::from_millis(500);
 /// Edited chunks that one task compares with the terrain, for a joining client.
-const CHUNKS_PER_TASK: usize = 16;
+const CHUNKS_PER_TASK: usize = 256;
 /// Such tasks running at once for each joining client.
-const TASKS_PER_JOIN: usize = 32;
+const TASKS_PER_JOIN: usize = 2;
+/// The most chunks in a message.
+const CHUNKS_PER_BATCH: usize = 16;
+/// While more messages than this are ready to send, no more chunks are compared.
+const MAX_READY: usize = 32;
 /// Roughly how large a message of chunks may be, unless a single chunk is larger.
 const BATCH_BYTES: usize = 256 * 1024;
 /// How much a joining client may be sent before it confirms having received any.
@@ -91,14 +96,14 @@ impl Joining {
 
     /// Starts comparing more chunks if there's room, and collects the results in order.
     fn prepare(&mut self, world: &Arc<EditedWorld>) {
-        while self.tasks.len() < TASKS_PER_JOIN && self.ready.len() < TASKS_PER_JOIN {
+        while self.tasks.len() < TASKS_PER_JOIN && self.ready.len() < MAX_READY {
             let chunks: Vec<_> = self.snapshot.by_ref().take(CHUNKS_PER_TASK).collect();
             if chunks.is_empty() {
                 break;
             }
 
             let world = world.clone();
-            let task = AsyncComputeTaskPool::get().spawn(async move { batches(&world, &chunks) });
+            let task = AsyncComputeTaskPool::get().spawn(async move { compare(&world, &chunks) });
             self.tasks.push_back(task);
         }
 
@@ -123,6 +128,15 @@ impl Joining {
     fn is_done(&self) -> bool {
         self.ready.is_empty() && self.tasks.is_empty() && self.snapshot.len() == 0
     }
+}
+
+/// Compares chunks with the terrain, and splits the differences into messages. Uses all threads, as
+/// most of the time that joining takes is spent here.
+fn compare(world: &EditedWorld, chunks: &[(ChunkPos, Arc<Chunk>)]) -> Vec<Batch> {
+    chunks
+        .par_chunks(CHUNKS_PER_BATCH)
+        .flat_map_iter(|chunks| batches(world, chunks))
+        .collect()
 }
 
 /// Finds what edits changed in each chunk, and groups the results into messages.

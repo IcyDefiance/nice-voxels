@@ -131,6 +131,17 @@ pub fn join_local(end: LocalEnd) -> App {
 /// optimised.
 pub const TIME_LIMIT: Duration = Duration::from_secs(120);
 
+/// How long some work takes, and its result.
+pub fn timed<T>(work: impl FnOnce() -> T) -> (Duration, T) {
+    let started = Instant::now();
+    let result = work();
+    (started.elapsed(), result)
+}
+
+pub fn ms(duration: Duration) -> f64 {
+    duration.as_secs_f64() * 1e3
+}
+
 /// Updates every app once, in this order.
 pub fn update_all(apps: &mut [&mut App]) {
     for app in apps {

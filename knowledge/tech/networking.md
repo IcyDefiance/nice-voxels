@@ -6,7 +6,7 @@ tags: [multiplayer, networking, architecture, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/multiplayer
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-25T04:33:02Z"
+  at: "2026-12-29T01:57:36Z"
 ---
 
 # Overview
@@ -69,7 +69,7 @@ Each player is an entity with `Player` and `PlayerPose`, which replicon sends to
 
 # Measurements
 
-Measured 2026-12-23 on a Ryzen 9 9950X3D, release build, server and clients on the same computer over real QUIC:
+Measured 2026-12-28 on a Ryzen 9 9950X3D, release build, server and clients on the same computer over real QUIC, while another program used about five cores:
 
 ```sh
 cargo run --release -p nice-voxels-multiplayer --example measure
@@ -77,14 +77,14 @@ cargo run --release -p nice-voxels-multiplayer --example measure
 
 | Edits before joining | Spread over | Chunks sent | Size | Joined after (median of 5) |
 | ---: | ---: | ---: | ---: | ---: |
-| 1,000 | 100 m | 76 | 17 KiB | 73 ms |
-| 10,000 | 312 m | 690 | 159 KiB | 0.24 s |
-| 100,000 | 1 km | 7,003 | 1.6 MiB | 2.3 s |
-| 100,000 | 100 m | 86 | 796 KiB | 0.19 s |
+| 1,000 | 100 m | 76 | 17 KiB | 66 ms |
+| 10,000 | 312 m | 690 | 159 KiB | 0.13 s |
+| 100,000 | 1 km | 7,003 | 1.6 MiB | 0.97 s |
+| 100,000 | 100 m | 86 | 796 KiB | 68 ms |
 
 * The edits are random single voxels and 1 m blocks near the ground, which is close to the worst case for size. Real buildings should compress better.
-* Joining excludes drawing the world. About half of the 2.3 s is rebuilding on the client. Rebuilding one chunk at a time took 6.3 s; all threads take 1.2 s.
-* **An edit reaches another player after 9.5 ms** (median of 300; 99% within 17 ms), mostly waiting for the server's next update, 60 times a second. Add the network's own delay for real play.
+* Joining excludes drawing the world. About a third of the 0.97 s is rebuilding on the client. Most of the rest is the server comparing the edited chunks with the terrain, to send only what's different. Both use all threads; when the server only used Bevy's background threads, at most four, joining took 1.6 s.
+* **An edit reaches another player after 10 ms** (median of 300; 99% within 17 ms), mostly waiting for the server's next update, 60 times a second. Add the network's own delay for real play.
 * **Single-player edits are as fast as before:** shown after 1.2 to 1.4 ms (medians of the three benchmark cases, two runs), against 1.3 to 1.5 ms without a server. See [edit timings](/tech/voxel-storage.md#edit-timings).
 
 # Known limits

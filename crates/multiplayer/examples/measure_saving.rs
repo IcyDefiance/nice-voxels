@@ -27,8 +27,10 @@ const UPDATES: u32 = 600;
 
 fn main() {
     let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
+    std::fs::create_dir_all(&target).unwrap();
     let temp = tempfile::tempdir_in(target).unwrap();
     let worlds = Worlds::new(temp.path(), registry());
+
     println!("Files (random single voxels and 1 m blocks, near the ground):");
     let mut large = None;
     // Edits, and the width in voxels of the square they're spread over.
@@ -45,52 +47,50 @@ fn random_edits(count: usize, spread: i32) -> Vec<EditCommand> {
         .collect()
 }
 
-fn write(files: &mut WorldFiles, edits: &[EditCommand]) {
-    let batch = Batch {
-        edits: edits.to_vec(),
-        owner: None,
-    };
-    files.write(&batch).unwrap();
+/// Writes edits to the journal, this many at a time.
+fn write(files: &mut WorldFiles, edits: &[EditCommand], at_once: usize) {
+    for edits in edits.chunks(at_once) {
+        let batch = Batch {
+            edits: edits.to_vec(),
+            owner: None,
+        };
+        files.write(&batch).unwrap();
+    }
 }
 
-/// Returns the folder of the world it made.
+/// Saves a world with random edits and loads it again. Returns its folder.
 fn measure_files(worlds: &Worlds, count: usize, spread: i32) -> PathBuf {
     let folder = worlds.create("Measure", SEED, RELIEF).unwrap();
     let kib = |name| std::fs::metadata(folder.join(name)).unwrap().len() as f64 / 1024.0;
+
     let (mut files, _) = open_files(&folder);
-    random_edits(count, spread)
-        .chunks(1_000)
-        .for_each(|edits| write(&mut files, edits));
+    write(&mut files, &random_edits(count, spread), 1_000);
     let journal = kib("world.journal");
     drop(files);
     let (from_journal, (mut files, _)) = timed(|| open_files(&folder));
     files.merge(Timestamp::now()).unwrap();
+
     // A second of building at the limit for one player.
     let second = random_edits(20, spread);
-    let mut flushes: Vec<f64> = (0..100)
-        .map(|_| timed(|| write(&mut files, &second)).0)
-        .collect();
-    flushes.sort_by(f64::total_cmp);
+    let mut writes = [(); 100].map(|_| timed(|| write(&mut files, &second, 20)).0);
+    writes.sort();
+
     files.merge(Timestamp::now()).unwrap();
     drop(files);
     let (from_save, _) = timed(|| open_files(&folder));
+
     println!(
-        "  {count} edits over {:.0} m: save {:.0} KiB, journal {journal:.0} KiB; loading {from_save:.0} ms, \
-         or {from_journal:.0} ms if all are in the journal; \
+        "  {count} edits over {:.0} m: save {:.0} KiB, journal {journal:.0} KiB; loading {:.0} ms, \
+         or {:.0} ms if all are in the journal; \
          writing 20 edits {:.2} ms (worst of 100: {:.2} ms)",
         spread as f32 * VOXEL_SIZE_F32,
         kib("world.save"),
-        flushes[50],
-        flushes[99],
+        ms(from_save),
+        ms(from_journal),
+        ms(writes[50]),
+        ms(writes[99]),
     );
     folder
-}
-
-/// The time in milliseconds, and the result.
-fn timed<T>(work: impl FnOnce() -> T) -> (f64, T) {
-    let started = Instant::now();
-    let result = work();
-    (started.elapsed().as_secs_f64() * 1e3, result)
 }
 
 /// Times a server's updates in the large world while someone builds, with and without saving.
@@ -98,12 +98,12 @@ fn measure_server(folder: &Path) {
     println!("Server updates in the last world, with 20 edits a second:");
     let mut unsaved = server::build(&config(), []).unwrap();
     prepare(&mut unsaved, 1, 100_000, 4_000);
-    time_updates("not saved", unsaved);
+    measure_updates("not saved", unsaved);
     let config = ServerConfig {
         saved_world: Some(folder.into()),
         ..config()
     };
-    time_updates("saved", server::build(&config, []).unwrap());
+    measure_updates("saved", server::build(&config, []).unwrap());
 
     // Half an hour of building at the limit for one player, merged while the server runs. It has
     // files of its own here, to start the merge at a known time.
@@ -111,8 +111,8 @@ fn measure_server(folder: &Path) {
     std::fs::create_dir(&copy).unwrap();
     std::fs::copy(folder.join("world.save"), copy.join("world.save")).unwrap();
     let (mut files, _) = open_files(&copy);
-    let edits = random_edits(36_000, 4_000);
-    edits.chunks(1_000).for_each(|e| write(&mut files, e));
+    write(&mut files, &random_edits(36_000, 4_000), 1_000);
+
     let (start, started) = std::sync::mpsc::channel();
     let merge = std::thread::spawn(move || {
         started.recv().unwrap();
@@ -120,17 +120,16 @@ fn measure_server(folder: &Path) {
     });
     let server = server::build(&config, []).unwrap();
     start.send(()).unwrap();
-    time_updates("while merging", server);
-    println!(
-        "  that merge, of 36,000 edits, took {:.0} ms",
-        merge.join().unwrap()
-    );
+    measure_updates("while merging", server);
+    let merging = merge.join().unwrap();
+    println!("  that merge, of 36,000 edits, took {:.0} ms", ms(merging));
 }
 
-fn time_updates(case: &str, mut server: App) {
+/// Times updates while someone builds as fast as they may, and then stopping.
+fn measure_updates(case: &str, mut server: App) {
     let edits = random_edits(UPDATES as usize, 4_000);
     let mut next = Instant::now();
-    let mut times: Vec<f64> = Vec::new();
+    let mut times = Vec::new();
     for (i, edit) in edits.iter().enumerate() {
         std::thread::sleep(next.saturating_duration_since(Instant::now()));
         next += Duration::from_secs(1) / 60;
@@ -144,13 +143,16 @@ fn time_updates(case: &str, mut server: App) {
         times.push(time);
     }
     let (stopping, ()) = timed(|| server::shut_down(server).unwrap());
-    let first: f64 = times[..60].iter().copied().fold(0.0, f64::max);
-    times.sort_by(f64::total_cmp);
+
+    let first = *times[..60].iter().max().unwrap();
+    times.sort();
     println!(
-        "  {case}: median {:.2} ms, 99% within {:.2} ms, worst {:.2} ms ({first:.2} ms in the first \
-         second); stopping {stopping:.1} ms",
-        times[times.len() / 2],
-        times[times.len() * 99 / 100],
-        times[times.len() - 1],
+        "  {case}: median {:.2} ms, 99% within {:.2} ms, worst {:.2} ms ({:.2} ms in the first \
+         second); stopping {:.1} ms",
+        ms(times[times.len() / 2]),
+        ms(times[times.len() * 99 / 100]),
+        ms(times[times.len() - 1]),
+        ms(first),
+        ms(stopping),
     );
 }
