@@ -1,4 +1,4 @@
-//! Clients that are out of date, cheat, send nonsense or disappear.
+//! Clients that are out of date, cheat, send nonsense or disappear, and servers that do.
 
 mod common;
 
@@ -10,35 +10,26 @@ use bevy_quinnet::{
     },
     shared::channels::ChannelConfig,
 };
-use bevy_replicon::shared::{
-    backend::{channels::RepliconChannels, connected_client::ConnectedClient},
-    protocol::ProtocolHash,
-};
+use bevy_replicon::shared::{backend::channels::RepliconChannels, protocol::ProtocolHash};
 use bytes::Bytes;
 use common::*;
 use nice_voxels_modding::{Material, RegisterExt};
 use nice_voxels_multiplayer::{
     link::{LocalEnd, local_link},
     protocol::{
-        ActionMessage, Goodbye, Hello, JoinProgress, MAX_SERVER_MESSAGE, MoveMessage, Player,
-        PlayerId, PlayerPose, WorldMessage,
+        ActionMessage, Goodbye, Hello, JoinProgress, MAX_SERVER_MESSAGE, MoveMessage, PlayerId,
+        PlayerPose, WorldMessage,
     },
     server::{self, EditLimits, ServerConfig, ServerWorld},
 };
 use nice_voxels_world::{
-    CHUNK_VOLUME, Chunk, ChunkDiff, ChunkPos, ChunkSource, EditCommand, EditOp, EditShape,
-    MAX_MATERIALS, Voxel,
+    CHUNK_VOLUME, Chunk, ChunkDiff, ChunkPos, ChunkSource, EditCommand, EditOp, MAX_MATERIALS,
+    Voxel,
     player::{PlayerInput, PlayerState},
 };
 use serde::{Serialize, de::DeserializeOwned};
 
-/// Channel numbers, after those replicon uses itself. `Hello` and `Goodbye` must never move, or
-/// older versions can't be told why they are refused.
-const HELLO: usize = 1;
-const ACTION: usize = 2;
 const CLIENT_CHANNELS: usize = 4;
-const GOODBYE: usize = 2;
-const WORLD: usize = 3;
 const SERVER_CHANNELS: usize = 4;
 
 fn send(end: &LocalEnd, channel: usize, message: &impl Serialize) {
@@ -67,13 +58,6 @@ fn update(app: &mut App, times: usize) {
     }
 }
 
-/// `base:hills` and its fingerprint.
-fn generator() -> (String, u64) {
-    let registry = registry();
-    let generator = registry.default_generator();
-    (generator.id().into(), generator.fingerprint())
-}
-
 /// Flies for some ticks. The position isn't where that leads.
 fn moving(ticks: usize, velocity: Vec3) -> ActionMessage {
     ActionMessage::Move(MoveMessage {
@@ -83,13 +67,6 @@ fn moving(ticks: usize, velocity: Vec3) -> ActionMessage {
         feet: DVec3::ZERO,
         corrections: 0,
     })
-}
-
-fn place(at: IVec3) -> EditCommand {
-    EditCommand {
-        shape: EditShape::Voxel(at),
-        op: EditOp::Place(WOOD),
-    }
 }
 
 #[test]
@@ -126,8 +103,8 @@ fn other_versions_are_refused() {
     for (client, (_, goodbye)) in clients.iter_mut().zip(&changes) {
         assert_eq!(receive::<Goodbye>(client, GOODBYE), [*goodbye]);
     }
-    let world = server.world_mut();
-    assert_eq!(world.query::<&Player>().iter(world).count(), 0);
+    assert!(poses(&mut server).is_empty());
+
     run_until("disconnecting", &mut [&mut server], |_| {
         clients.iter_mut().all(|c| c.receive().is_err())
     });
@@ -138,12 +115,8 @@ fn the_player_is_told_why() {
     let (client, fake_server) = local_link();
     let mut app = join_local(client);
     send(&fake_server, GOODBYE, &Goodbye::DifferentVersion);
-    let mut reason = None;
-    run_until("ending", &mut [&mut app], |apps| {
-        reason = ended(apps[0]);
-        reason.is_some()
-    });
-    assert_eq!(reason, Some(Goodbye::DifferentVersion.to_string()));
+    let reason = run_until_ended(&mut [&mut app]);
+    assert_eq!(reason, Goodbye::DifferentVersion.to_string());
 }
 
 #[test]
@@ -158,17 +131,10 @@ fn a_full_server_says_so() {
     run_until("joining", &mut [&mut server, &mut first], |apps| {
         is_playing(apps[1])
     });
+
     let mut second = join(&to);
-    let mut reason = None;
-    run_until(
-        "refusing",
-        &mut [&mut server, &mut first, &mut second],
-        |apps| {
-            reason = ended(apps[2]);
-            reason.is_some()
-        },
-    );
-    assert_eq!(reason, Some(Goodbye::Full.to_string()));
+    let reason = run_until_ended(&mut [&mut server, &mut first, &mut second]);
+    assert_eq!(reason, Goodbye::Full.to_string());
     assert!(is_playing(&first));
 }
 
@@ -179,12 +145,8 @@ fn nobody_there() {
     let to = socket.local_addr().unwrap().to_string();
     drop(socket);
     let mut app = join(&to);
-    let mut reason = None;
-    run_until("giving up", &mut [&mut app], |apps| {
-        reason = ended(apps[0]);
-        reason.is_some()
-    });
-    assert!(reason.unwrap().starts_with("Couldn't connect"));
+    let reason = run_until_ended(&mut [&mut app]);
+    assert!(reason.starts_with("Couldn't connect"), "{reason}");
 }
 
 #[test]
@@ -204,7 +166,7 @@ fn edits_are_limited() {
     let ground = ivec3(4, terrain().height(0, 0) + 12, 0);
     let edit = |id, at| ActionMessage::Edit {
         id,
-        command: place(at),
+        command: wood_at(at),
     };
 
     // Before joining, nothing works.
@@ -257,7 +219,7 @@ fn some_materials_cant_be_placed() {
     let registry = server.world().resource::<ServerWorld>().registry.clone();
     let bedrock = registry.materials().number("test:bedrock").unwrap();
     let at = ivec3(4, terrain().height(0, 0) + 12, 0);
-    let wood = place(at);
+    let wood = wood_at(at);
     let unplaceable = EditCommand {
         op: EditOp::Place(bedrock),
         ..wood
@@ -285,15 +247,11 @@ fn some_materials_cant_be_placed() {
 fn a_refused_edit_is_taken_back() {
     let config = ServerConfig {
         edit_limits: EditLimits::default(),
-        ..config()
+        ..closed_config()
     };
-    let mut server = server::build(&config, []).unwrap();
-    let mut app = join(&address(&server));
-    run_until("joining", &mut [&mut server, &mut app], |apps| {
-        is_playing(apps[1])
-    });
+    let (mut server, mut app) = server_and_client(&config);
     let at = ivec3(0, terrain().height(0, 0) + 100, 0);
-    edit(&mut app, place(at));
+    edit(&mut app, wood_at(at));
     app.update();
     let world = client_world(&app);
     assert_eq!(world.voxel(0, at), WOOD);
@@ -326,14 +284,7 @@ fn nonsense(random: &mut Random, samples: &[Vec<u8>]) -> Bytes {
 #[test]
 fn nonsense_from_clients_does_no_harm() {
     let (good, good_end) = local_link();
-    let mut ends = Vec::new();
-    let bad: Vec<LocalEnd> = (0..40)
-        .map(|_| {
-            let (bad, end) = local_link();
-            ends.push(end);
-            bad
-        })
-        .collect();
+    let (bad, ends): (Vec<_>, Vec<_>) = (0..40).map(|_| local_link()).unzip();
     let config = ServerConfig {
         max_players: 100,
         edit_limits: EditLimits::default(),
@@ -342,21 +293,28 @@ fn nonsense_from_clients_does_no_harm() {
     let mut server = server::build(&config, ends.into_iter().chain([good_end])).unwrap();
     let mut good = join_local(good);
     let hello = hello(&server);
-    let command = place(ivec3(0, terrain().height(0, 0), 0));
-
-    let samples = [
+    let mut samples = vec![
         postcard::to_stdvec(&hello).unwrap(),
-        postcard::to_stdvec(&ActionMessage::Edit { id: 1, command }).unwrap(),
         postcard::to_stdvec(&JoinProgress { batches: 3 }).unwrap(),
         postcard::to_stdvec(&moving(3, Vec3::X)).unwrap(),
     ];
-    let mut random = Random(77);
-    for (i, end) in bad.iter().enumerate() {
-        // Half of them join properly first.
-        if i % 2 == 0 {
-            send(end, HELLO, &hello);
-        }
+    // Within reach, but not inside anyone.
+    let ground = ivec3(4, terrain().height(0, 0) + 12, 0);
+    for id in 0..9 {
+        let command = wood_at(ground + ivec3(0, id / 3, id % 3));
+        let action = ActionMessage::Edit {
+            id: id as u32,
+            command,
+        };
+        samples.push(postcard::to_stdvec(&action).unwrap());
     }
+
+    // Half of them join properly first.
+    for end in bad.iter().step_by(2) {
+        send(end, HELLO, &hello);
+    }
+
+    let mut random = Random(77);
     for _ in 0..100 {
         for end in &bad {
             for _ in 0..20 {
@@ -367,6 +325,9 @@ fn nonsense_from_clients_does_no_harm() {
         server.update();
         good.update();
     }
+    // Some of it was a valid edit.
+    assert!(server_world(&server).edited_count() > 0);
+
     // Channels that don't exist get a client disconnected.
     for (i, mut end) in bad.into_iter().enumerate() {
         let _ = end.send(CLIENT_CHANNELS + i * 1000, Bytes::from_static(b"?"));
@@ -377,6 +338,12 @@ fn nonsense_from_clients_does_no_harm() {
     run_until("matching", &mut [&mut server, &mut good], |apps| {
         is_playing(apps[1]) && same_worlds(&server_world(apps[0]), &client_world(apps[1]))
     });
+}
+
+fn send_over_network(client: &mut App, channel: usize, message: Vec<u8>) {
+    let mut quinnet = client.world_mut().resource_mut::<QuinnetClient>();
+    let connection = quinnet.connection_mut();
+    connection.send_payload_on(channel as u8, message).unwrap();
 }
 
 /// The same over the network, where `bevy_replicon_quinnet` would panic.
@@ -402,232 +369,30 @@ fn an_unknown_channel_over_the_network_only_disconnects_the_sender() {
             defaultables,
         })
         .unwrap();
-    let clients = |server: &mut App| {
-        let world = server.world_mut();
-        world.query::<&ConnectedClient>().iter(world).count()
-    };
-    run_until(
-        "connecting",
-        &mut [&mut server, &mut good, &mut bad],
-        |apps| {
-            let connected = apps[2].world().resource::<QuinnetClient>().is_connected();
-            is_playing(apps[1]) && connected && clients(apps[0]) == 2
-        },
-    );
-    let mut quinnet = bad.world_mut().resource_mut::<QuinnetClient>();
-    quinnet
-        .connection_mut()
-        .send_payload_on(29u8, Bytes::from_static(b"?"))
-        .unwrap();
+
+    run_until("connecting", &mut [&mut server, &mut bad], |apps| {
+        apps[1].world().resource::<QuinnetClient>().is_connected()
+    });
+
+    // Joins properly first, as those who never do are disconnected anyway.
+    let hello = postcard::to_stdvec(&hello(&server)).unwrap();
+    send_over_network(&mut bad, HELLO, hello);
+    run_until("joining", &mut [&mut server, &mut good, &mut bad], |apps| {
+        is_playing(apps[1]) && poses(apps[0]).len() == 2
+    });
+    send_over_network(&mut bad, 29, b"?".into());
     run_until(
         "disconnecting",
         &mut [&mut server, &mut good, &mut bad],
-        |apps| clients(apps[0]) == 1,
+        |apps| poses(apps[0]).len() == 1,
     );
+
     // The other client doesn't notice.
     let at = ivec3(0, terrain().height(0, 0) + 10, 0);
-    edit(&mut good, place(at));
+    edit(&mut good, wood_at(at));
     run_until("editing", &mut [&mut server, &mut good], |apps| {
         server_world(apps[0]).voxel(0, at) == WOOD
     });
-}
-
-/// What a server sends on replicon's two channels while players join, move and leave.
-fn record_replication() -> [Vec<Vec<u8>>; 2] {
-    let (mut watcher, end) = local_link();
-    let mut ends = vec![end];
-    let mut others = Vec::new();
-    for _ in 0..3 {
-        let (other, end) = local_link();
-        ends.push(end);
-        others.push(other);
-    }
-    let mut server = server::build(&closed_config(), ends).unwrap();
-    let hello = hello(&server);
-    send(&watcher, HELLO, &hello);
-    update(&mut server, 3);
-    for other in others {
-        send(&other, HELLO, &hello);
-        update(&mut server, 3);
-        for i in 0..5 {
-            send(&other, ACTION, &moving(3, Vec3::X * (i + 1) as f32));
-            update(&mut server, 3);
-        }
-    }
-    update(&mut server, 5);
-    let mut out = [Vec::new(), Vec::new()];
-    while let Ok(Some((channel, message))) = watcher.receive() {
-        if let Some(out) = out.get_mut(channel) {
-            out.push(message.to_vec());
-        }
-    }
-    let counts = out.each_ref().map(Vec::len);
-    assert!(counts[0] >= 4 && counts[1] >= 4, "{counts:?}");
-    out
-}
-
-/// A client must survive a bad server too.
-#[test]
-fn nonsense_from_a_server_does_no_harm() {
-    let (generator, fingerprint) = generator();
-    let start = WorldMessage::Start {
-        player: PlayerId(0),
-        seed: 1,
-        relief: 30.0,
-        generator: generator.clone(),
-        fingerprint,
-        materials: registry().materials().fingerprint(),
-        start: PlayerPose::default(),
-        flying: true,
-        chunks: 1,
-        next_edit: 0,
-    };
-    let edit = WorldMessage::Edit {
-        number: 0,
-        by: PlayerId(1),
-        id: 0,
-        command: place(IVec3::ZERO),
-    };
-    let correction = WorldMessage::Correction {
-        ticks: 0,
-        state: PlayerState::default(),
-    };
-    let world = {
-        let mut server = server::build(&closed_config(), []).unwrap();
-        prepare(&mut server, 1, 5, 10);
-        server_world(&server)
-    };
-    let (pos, chunk) = &world.edited_full_detail()[0];
-    let chunks = WorldMessage::Chunks(vec![(*pos, world.diff(*pos, chunk))]);
-    let own: Vec<Vec<u8>> = [&start, &edit, &chunks, &correction]
-        .map(|m| postcard::to_stdvec(m).unwrap())
-        .into();
-    let recorded = record_replication();
-    let samples = [&recorded[0], &recorded[1], &own, &own];
-    let mut random = Random(5);
-    for round in 0..300 {
-        let (client, end) = local_link();
-        let mut app = join_local(client);
-        app.update();
-        // Get to different stages before the nonsense starts.
-        for sample in [&start, &chunks].into_iter().take(round % 3) {
-            send(&end, WORLD, sample);
-            update(&mut app, 2);
-        }
-        for _ in 0..30 {
-            let channel = random.next(SERVER_CHANNELS as i32) as usize;
-            let _ = end.send(channel, nonsense(&mut random, samples[channel]));
-            app.update();
-        }
-    }
-    // Worlds that make no sense, and gaps in the edits, end the session.
-    let materials = registry().materials().fingerprint();
-    let bad_start = |relief, chunks| WorldMessage::Start {
-        player: PlayerId(0),
-        seed: 1,
-        relief,
-        generator: generator.clone(),
-        fingerprint,
-        materials,
-        start: PlayerPose::default(),
-        flying: true,
-        chunks,
-        next_edit: 1,
-    };
-    for messages in [
-        vec![bad_start(f32::NAN, 0)],
-        vec![bad_start(-1.0, 0)],
-        vec![bad_start(30.0, u32::MAX)],
-        vec![bad_start(30.0, 0), chunks.clone()],
-        vec![bad_start(30.0, 0), edit.clone()],
-        vec![edit],
-    ] {
-        let (client, end) = local_link();
-        let mut app = join_local(client);
-        for message in &messages {
-            send(&end, WORLD, message);
-        }
-        run_until("ending", &mut [&mut app], |apps| ended(apps[0]).is_some());
-    }
-}
-
-/// The server's game and version are right, but its terrain or materials aren't.
-#[test]
-fn other_terrain_or_materials_end_the_session() {
-    let (id, fingerprint) = generator();
-    let materials = registry().materials().fingerprint();
-    for (id, fingerprint, materials) in [
-        (id.clone(), fingerprint ^ 1, materials),
-        ("my_mod:islands".into(), fingerprint, materials),
-        (id, fingerprint, materials ^ 1),
-    ] {
-        let (client, end) = local_link();
-        let mut app = join_local(client);
-        let start = WorldMessage::Start {
-            player: PlayerId(0),
-            seed: 1,
-            relief: 30.0,
-            generator: id,
-            fingerprint,
-            materials,
-            start: PlayerPose::default(),
-            flying: true,
-            chunks: 0,
-            next_edit: 0,
-        };
-        send(&end, WORLD, &start);
-        run_until("ending", &mut [&mut app], |apps| ended(apps[0]).is_some());
-        let reason = Goodbye::DifferentVersion.to_string();
-        assert_eq!(ended(&app), Some(reason));
-    }
-}
-
-/// A chunk with a material that doesn't exist ends the session as soon as it arrives.
-#[test]
-fn unknown_materials_end_the_session() {
-    let (client, end) = local_link();
-    let mut app = join_local(client);
-    let (generator, fingerprint) = generator();
-    let start = WorldMessage::Start {
-        player: PlayerId(0),
-        seed: 1,
-        relief: 30.0,
-        generator,
-        fingerprint,
-        materials: registry().materials().fingerprint(),
-        start: PlayerPose::default(),
-        flying: true,
-        // One more than arrives.
-        chunks: 2,
-        next_edit: 0,
-    };
-    let unknown = Voxel::from_number(MAX_MATERIALS as u16);
-    let diff = ChunkDiff::between(&Chunk::AIR, &Chunk::Uniform(unknown));
-
-    send(&end, WORLD, &start);
-    send(
-        &end,
-        WORLD,
-        &WorldMessage::Chunks(vec![(ChunkPos::ZERO, diff)]),
-    );
-    run_until("ending", &mut [&mut app], |apps| ended(apps[0]).is_some());
-
-    let reason = "Disconnected: the server sent an impossible chunk.";
-    assert_eq!(ended(&app).as_deref(), Some(reason));
-}
-
-/// The chunk with the most to send still fits: every voxel is different from its neighbour, with the
-/// highest numbers.
-#[test]
-fn any_chunk_fits_in_a_message() {
-    let high = MAX_MATERIALS as u16;
-    let voxels: Vec<Voxel> = (0..CHUNK_VOLUME)
-        .map(|i| Voxel::from_number(high - (i % 2) as u16))
-        .collect();
-    let diff = ChunkDiff::between(&Chunk::AIR, &Chunk::from_dense(&voxels));
-    let message = WorldMessage::Chunks(vec![(ChunkPos(IVec3::MIN), diff)]);
-    let bytes = postcard::to_stdvec(&message).unwrap().len();
-    assert!(bytes + 1024 < MAX_SERVER_MESSAGE, "{bytes}");
 }
 
 /// The client's process disappears without saying anything.
@@ -640,8 +405,7 @@ fn a_silent_client_is_removed() {
     });
     drop(app);
     run_until("removing", &mut [&mut server], |apps| {
-        let world = apps[0].world_mut();
-        world.query::<&Player>().iter(world).count() == 0
+        poses(apps[0]).is_empty()
     });
 }
 
@@ -663,40 +427,250 @@ fn refused_clients_have_to_leave() {
     assert_eq!(goodbyes, 1);
 }
 
+/// What a server sends on replicon's two channels while players join, move and leave.
+fn record_replication() -> [Vec<Vec<u8>>; 2] {
+    let (mut watcher, end) = local_link();
+    let (others, mut ends): (Vec<_>, Vec<_>) = (0..3).map(|_| local_link()).unzip();
+    ends.push(end);
+    let mut server = server::build(&closed_config(), ends).unwrap();
+    let hello = hello(&server);
+    send(&watcher, HELLO, &hello);
+    update(&mut server, 3);
+    for other in others {
+        send(&other, HELLO, &hello);
+        update(&mut server, 3);
+        for i in 0..5 {
+            send(&other, ACTION, &moving(3, Vec3::X * (i + 1) as f32));
+            update(&mut server, 3);
+        }
+    }
+    update(&mut server, 5);
+
+    let mut out = [Vec::new(), Vec::new()];
+    while let Ok(Some((channel, message))) = watcher.receive() {
+        if let Some(out) = out.get_mut(channel) {
+            out.push(message.to_vec());
+        }
+    }
+    let counts = out.each_ref().map(Vec::len);
+    assert!(counts[0] >= 4 && counts[1] >= 4, "{counts:?}");
+    out
+}
+
+/// The start of a world, by default a valid one without any chunks.
+struct Start {
+    relief: f32,
+    generator: String,
+    fingerprint: u64,
+    materials: u64,
+    chunks: u32,
+    next_edit: u64,
+}
+
+impl Start {
+    fn message(self) -> WorldMessage {
+        WorldMessage::Start {
+            player: PlayerId(0),
+            seed: SEED,
+            relief: self.relief,
+            generator: self.generator,
+            fingerprint: self.fingerprint,
+            materials: self.materials,
+            start: PlayerPose::default(),
+            flying: true,
+            chunks: self.chunks,
+            next_edit: self.next_edit,
+        }
+    }
+}
+
+impl Default for Start {
+    fn default() -> Self {
+        let registry = registry();
+        let generator = registry.default_generator();
+        Self {
+            relief: RELIEF,
+            generator: generator.id().into(),
+            fingerprint: generator.fingerprint(),
+            materials: registry.materials().fingerprint(),
+            chunks: 0,
+            next_edit: 0,
+        }
+    }
+}
+
+fn edit_by_other(number: u64, at: IVec3) -> WorldMessage {
+    WorldMessage::Edit {
+        number,
+        by: PlayerId(1),
+        id: 0,
+        command: wood_at(at),
+    }
+}
+
+/// An edited chunk, as servers send it.
+fn some_chunk() -> WorldMessage {
+    let mut server = server::build(&closed_config(), []).unwrap();
+    prepare(&mut server, 1, 5, 10);
+    let world = server_world(&server);
+    let (pos, chunk) = &world.edited_full_detail()[0];
+    WorldMessage::Chunks(vec![(*pos, world.diff(*pos, chunk))])
+}
+
+/// A client must survive a bad server too.
+#[test]
+fn nonsense_from_a_server_does_no_harm() {
+    let start = Start {
+        chunks: 1,
+        ..default()
+    }
+    .message();
+    let chunk = some_chunk();
+    let correction = WorldMessage::Correction {
+        ticks: 0,
+        state: PlayerState::default(),
+    };
+    let refused = WorldMessage::EditRefused { id: 0 };
+    let edit = edit_by_other(0, IVec3::ZERO);
+    let own: Vec<Vec<u8>> = [&start, &edit, &chunk, &correction, &refused]
+        .map(|m| postcard::to_stdvec(m).unwrap())
+        .into();
+    let recorded = record_replication();
+    let samples = [&recorded[0], &recorded[1], &own, &own];
+
+    let mut random = Random(5);
+    for round in 0..300 {
+        let (client, end) = local_link();
+        let mut app = join_local(client);
+        app.update();
+        // Get to different stages before the nonsense starts.
+        let stage = round % 3;
+        for message in [&start, &chunk].into_iter().take(stage) {
+            send(&end, WORLD, message);
+        }
+        if stage == 2 {
+            run_until("playing", &mut [&mut app], |apps| is_playing(apps[0]));
+        }
+
+        for _ in 0..30 {
+            let channel = random.next(SERVER_CHANNELS as i32) as usize;
+            let _ = end.send(channel, nonsense(&mut random, samples[channel]));
+            app.update();
+            if ended(&app).is_some() {
+                break;
+            }
+        }
+    }
+}
+
+#[test]
+fn impossible_messages_end_the_session() {
+    let start = |relief, chunks| {
+        let start = Start {
+            relief,
+            chunks,
+            ..default()
+        };
+        start.message()
+    };
+    let unknown = Voxel::from_number(MAX_MATERIALS as u16);
+    let diff = ChunkDiff::between(&Chunk::AIR, &Chunk::Uniform(unknown));
+    let unknown_material = WorldMessage::Chunks(vec![(ChunkPos::ZERO, diff)]);
+
+    let bad_world = "the server's world isn't valid";
+    for (messages, reason) in [
+        (vec![start(f32::NAN, 0)], bad_world),
+        (vec![start(-1.0, 0)], bad_world),
+        (vec![start(RELIEF, u32::MAX)], bad_world),
+        (
+            vec![start(RELIEF, 0), some_chunk()],
+            "the server sent too many chunks",
+        ),
+        // One chunk is still missing, so the bad one is noticed as soon as it arrives.
+        (
+            vec![start(RELIEF, 2), unknown_material],
+            "the server sent an impossible chunk",
+        ),
+        (
+            vec![start(RELIEF, 0), edit_by_other(1, IVec3::ZERO)],
+            "an edit from the server went missing",
+        ),
+        (
+            vec![start(RELIEF, 0), edit_by_other(0, IVec3::MAX)],
+            "the server sent an impossible edit",
+        ),
+        (
+            vec![edit_by_other(0, IVec3::ZERO)],
+            "the server sent something unexpected",
+        ),
+    ] {
+        let (client, end) = local_link();
+        let mut app = join_local(client);
+        for message in &messages {
+            send(&end, WORLD, message);
+        }
+        let ended = run_until_ended(&mut [&mut app]);
+        assert_eq!(ended, format!("Disconnected: {reason}."));
+    }
+}
+
+/// The server's game and version are right, but its terrain or materials aren't.
+#[test]
+fn other_terrain_or_materials_end_the_session() {
+    let Start {
+        fingerprint,
+        materials,
+        ..
+    } = default();
+    for start in [
+        Start {
+            fingerprint: fingerprint ^ 1,
+            ..default()
+        },
+        Start {
+            generator: "my_mod:islands".into(),
+            ..default()
+        },
+        Start {
+            materials: materials ^ 1,
+            ..default()
+        },
+    ] {
+        let (client, end) = local_link();
+        let mut app = join_local(client);
+        send(&end, WORLD, &start.message());
+        let reason = run_until_ended(&mut [&mut app]);
+        assert_eq!(reason, Goodbye::DifferentVersion.to_string());
+    }
+}
+
 /// Edit numbers that run out must not crash the client either.
 #[test]
 fn the_highest_edit_number_does_no_harm() {
     let (client, end) = local_link();
     let mut app = join_local(client);
-    let (generator, fingerprint) = generator();
-    send(
-        &end,
-        WORLD,
-        &WorldMessage::Start {
-            player: PlayerId(0),
-            seed: 1,
-            relief: 30.0,
-            generator,
-            fingerprint,
-            materials: registry().materials().fingerprint(),
-            start: PlayerPose::default(),
-            flying: true,
-            chunks: 0,
-            next_edit: u64::MAX,
-        },
-    );
-    for number in [u64::MAX, 0] {
-        send(
-            &end,
-            WORLD,
-            &WorldMessage::Edit {
-                number,
-                by: PlayerId(1),
-                id: 0,
-                command: place(ivec3(number as i32, 100, 0)),
-            },
-        );
+    let start = Start {
+        next_edit: u64::MAX,
+        ..default()
+    };
+    send(&end, WORLD, &start.message());
+    for (number, x) in [(u64::MAX, 0), (0, 1)] {
+        send(&end, WORLD, &edit_by_other(number, ivec3(x, 100, 0)));
     }
     run_until("playing", &mut [&mut app], |apps| is_playing(apps[0]));
     assert_eq!(ended(&app), None);
+}
+
+/// The chunk with the most to send still fits: every voxel is different from its neighbour, with the
+/// highest numbers.
+#[test]
+fn any_chunk_fits_in_a_message() {
+    let high = MAX_MATERIALS as u16;
+    let voxels: Vec<Voxel> = (0..CHUNK_VOLUME)
+        .map(|i| Voxel::from_number(high - (i % 2) as u16))
+        .collect();
+    let diff = ChunkDiff::between(&Chunk::AIR, &Chunk::from_dense(&voxels));
+    let message = WorldMessage::Chunks(vec![(ChunkPos(IVec3::MIN), diff)]);
+    let bytes = postcard::to_stdvec(&message).unwrap().len();
+    assert!(bytes + 1024 < MAX_SERVER_MESSAGE, "{bytes}");
 }

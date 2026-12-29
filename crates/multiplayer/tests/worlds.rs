@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::time::Duration;
+
 use bevy::prelude::*;
 use common::*;
 use nice_voxels_multiplayer::{
@@ -10,7 +12,7 @@ use nice_voxels_multiplayer::{
     protocol::{Player, PlayerPose},
     server::{self, EditLimits, ServerConfig},
 };
-use nice_voxels_world::{ChunkSource, EditCommand, EditOp, EditShape};
+use nice_voxels_world::ChunkSource;
 
 /// Runs until every client has the same world as the server, the first app.
 #[track_caller]
@@ -23,8 +25,8 @@ fn settle(apps: &mut [&mut App]) {
     });
     // They must also stay the same once everything has arrived.
     for _ in 0..50 {
-        apps.iter_mut().for_each(|a| a.update());
-        std::thread::sleep(std::time::Duration::from_millis(1));
+        update_all(apps);
+        std::thread::sleep(Duration::from_millis(1));
     }
     let server = server_world(apps[0]);
     for client in &apps[1..] {
@@ -46,10 +48,9 @@ fn clients_that_join_early_late_and_during_edits_get_the_same_world() {
     for _ in 0..150 {
         edit(&mut a, random.command(&terrain, 24));
         edit(&mut b, random.command(&terrain, 24));
-        [&mut server, &mut a, &mut b]
-            .into_iter()
-            .for_each(App::update);
+        update_all(&mut [&mut server, &mut a, &mut b]);
     }
+
     // Another joins while they carry on, over a wider area.
     let mut during = join(&to);
     let mut edits = 0;
@@ -57,9 +58,7 @@ fn clients_that_join_early_late_and_during_edits_get_the_same_world() {
         edit(&mut a, random.command(&terrain, 300));
         edit(&mut b, random.command(&terrain, 24));
         edits += 1;
-        [&mut server, &mut a, &mut b, &mut during]
-            .into_iter()
-            .for_each(App::update);
+        update_all(&mut [&mut server, &mut a, &mut b, &mut during]);
         assert!(edits < 20_000, "never joined");
     }
     settle(&mut [&mut server, &mut a, &mut b, &mut during]);
@@ -124,20 +123,20 @@ fn predictions_end_up_right_despite_delays() {
             link_b.step();
             apps[1..].iter().all(|c| is_playing(c))
         });
+
         for step in 0..400 {
             if step < 300 {
                 edit(&mut a, random.command(&terrain, 6));
                 edit(&mut b, random.command(&terrain, 6));
             }
-            [&mut server, &mut a, &mut b]
-                .into_iter()
-                .for_each(App::update);
+            update_all(&mut [&mut server, &mut a, &mut b]);
             link_a.step();
             link_b.step();
             if step % 20 == 0 && !same_worlds(&client_world(&a), &client_world(&b)) {
                 differed += 1;
             }
         }
+
         assert!(differed > 3, "the delays never made a difference");
         let world = server_world(&server);
         assert!(same_worlds(&world, &client_world(&a)), "seed {seed}");
@@ -147,20 +146,10 @@ fn predictions_end_up_right_despite_delays() {
 
 #[test]
 fn own_edits_show_at_once() {
-    let (client, server_end) = local_link();
-    let mut server = server::build(&closed_config(), [server_end]).unwrap();
-    let mut app = join_local(client);
-    run_until("joining", &mut [&mut server, &mut app], |apps| {
-        is_playing(apps[1])
-    });
+    let (mut server, mut app) = server_and_client(&closed_config());
     let at = ivec3(1, terrain().height(1, 1) + 5, 1);
-    edit(
-        &mut app,
-        EditCommand {
-            shape: EditShape::Voxel(at),
-            op: EditOp::Place(WOOD),
-        },
-    );
+    edit(&mut app, wood_at(at));
+
     // The server doesn't get to run.
     app.update();
     assert_eq!(client_world(&app).voxel(0, at), WOOD);
@@ -217,11 +206,13 @@ fn a_client_can_leave_and_join_another_server() {
             is_playing(apps[1])
         });
         settle(&mut [&mut server, &mut app]);
+        assert_eq!(poses(&mut app).len(), 1);
+
         client::disconnect(app.world_mut());
         assert!(!is_playing(&app));
+        assert!(poses(&mut app).is_empty());
         run_until("leaving", &mut [&mut server, &mut app], |apps| {
-            let world = apps[0].world_mut();
-            world.query::<&Player>().iter(world).count() == 0
+            poses(apps[0]).is_empty()
         });
     }
 }
@@ -242,25 +233,18 @@ fn players_see_each_other_move_and_leave() {
             .iter(world)
             .any(|(p, pose)| Some(p.0) == b_id && is_near(pose.eye(), eye))
     });
+
     // Positions that aren't real places are ignored.
     look_from(&mut b, vec3(f32::NAN, 0.0, f32::INFINITY));
     for _ in 0..100 {
-        [&mut server, &mut a, &mut b]
-            .into_iter()
-            .for_each(App::update);
-        std::thread::sleep(std::time::Duration::from_millis(1));
+        update_all(&mut [&mut server, &mut a, &mut b]);
+        std::thread::sleep(Duration::from_millis(1));
     }
-    let world = server.world_mut();
-    assert!(
-        world
-            .query::<&PlayerPose>()
-            .iter(world)
-            .all(|p| p.is_valid())
-    );
+    let stayed = |pose: &PlayerPose| is_near(pose.eye(), eye);
+    assert!(poses(&mut server).iter().any(stayed));
 
     client::disconnect(b.world_mut());
     run_until("leaving", &mut [&mut server, &mut a, &mut b], |apps| {
-        let world = apps[1].world_mut();
-        world.query::<&Player>().iter(world).count() == 1
+        poses(apps[1]).len() == 1
     });
 }

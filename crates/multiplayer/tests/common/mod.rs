@@ -5,7 +5,7 @@ use std::{
     collections::VecDeque,
     net::{Ipv4Addr, SocketAddr},
     path::Path,
-    sync::Arc,
+    sync::{Arc, LazyLock},
     time::{Duration, Instant},
 };
 
@@ -19,6 +19,7 @@ use nice_voxels_multiplayer::{
     },
     link::{LocalEnd, local_link},
     movement::PredictedPlayer,
+    protocol::PlayerPose,
     save::{
         files::{self, Loaded, WorldFiles},
         worlds::Worlds,
@@ -32,8 +33,15 @@ use nice_voxels_world::{
 
 pub const SEED: u64 = 7;
 pub const RELIEF: f32 = 30.0;
-/// The number of `base:wood`.
+/// The number of `base:wood`, which [`registry`] checks.
 pub const WOOD: Voxel = Voxel::from_number(6);
+
+/// Channel numbers, after those replicon uses itself. `Hello` and `Goodbye` must never move, or
+/// older versions can't be told why they are refused.
+pub const HELLO: usize = 1;
+pub const ACTION: usize = 2;
+pub const GOODBYE: usize = 2;
+pub const WORLD: usize = 3;
 
 pub const GAME: Game = Game {
     name: "Test",
@@ -54,7 +62,12 @@ pub fn mods(app: &mut App) {
 
 /// What [`mods`] register.
 pub fn registry() -> Arc<Registry> {
-    registered_by(mods)
+    static REGISTRY: LazyLock<Arc<Registry>> = LazyLock::new(|| {
+        let registry = registered_by(mods);
+        assert_eq!(registry.materials().number("base:wood"), Some(WOOD));
+        registry
+    });
+    REGISTRY.clone()
 }
 
 /// A server any program on this computer can join, on a free port.
@@ -76,10 +89,12 @@ pub fn closed_config() -> ServerConfig {
     }
 }
 
+/// Where clients can reach a server.
 pub fn address(server: &App) -> String {
     server::address(server).unwrap().to_string()
 }
 
+/// A client that isn't connected yet.
 pub fn client_app() -> App {
     client_app_with(mods)
 }
@@ -94,6 +109,7 @@ pub fn client_app_with(mods: fn(&mut App)) -> App {
     app
 }
 
+/// A client that joins the server at `address`.
 pub fn join(address: &str) -> App {
     join_with(address, mods)
 }
@@ -104,6 +120,7 @@ pub fn join_with(address: &str, mods: fn(&mut App)) -> App {
     app
 }
 
+/// A client that joins through a link in this process.
 pub fn join_local(end: LocalEnd) -> App {
     let mut app = client_app();
     client::connect(app.world_mut(), ConnectTo::Local(end));
@@ -112,22 +129,40 @@ pub fn join_local(end: LocalEnd) -> App {
 
 /// Only stops tests that hang. Joining a large world takes about 30 seconds on CI, whose build isn't
 /// optimised.
-const TIME_LIMIT: Duration = Duration::from_secs(120);
+pub const TIME_LIMIT: Duration = Duration::from_secs(120);
+
+/// Updates every app once, in this order.
+pub fn update_all(apps: &mut [&mut App]) {
+    for app in apps {
+        app.update();
+    }
+}
 
 /// Updates every app until `done`, or fails after [`TIME_LIMIT`].
 #[track_caller]
 pub fn run_until(what: &str, apps: &mut [&mut App], mut done: impl FnMut(&mut [&mut App]) -> bool) {
     let started = Instant::now();
     loop {
-        for app in apps.iter_mut() {
-            app.update();
-        }
+        update_all(apps);
         if done(apps) {
             return;
         }
         assert!(started.elapsed() < TIME_LIMIT, "gave up: {what}");
         std::thread::sleep(Duration::from_millis(1));
     }
+}
+
+/// A server, and a client in the same process that joined it. Both have the mods in `config`.
+#[track_caller]
+pub fn server_and_client(config: &ServerConfig) -> (App, App) {
+    let (end, server_end) = local_link();
+    let mut server = server::build(config, [server_end]).unwrap();
+    let mut client = client_app_with(config.mods);
+    client::connect(client.world_mut(), ConnectTo::Local(end));
+    run_until("joining", &mut [&mut server, &mut client], |apps| {
+        is_playing(apps[1])
+    });
+    (server, client)
 }
 
 pub fn is_playing(app: &App) -> bool {
@@ -141,12 +176,29 @@ pub fn ended(app: &App) -> Option<String> {
     cursor.read(messages).last().map(|e| e.reason.clone())
 }
 
+/// Updates every app until the session of the last one ends, and returns why.
+#[track_caller]
+pub fn run_until_ended(apps: &mut [&mut App]) -> String {
+    let mut reason = None;
+    run_until("ending", apps, |apps| {
+        reason = apps.last().and_then(|app| ended(app));
+        reason.is_some()
+    });
+    reason.unwrap()
+}
+
 pub fn client_world(app: &App) -> Arc<EditedWorld> {
     app.world().resource::<SimWorld>().0.clone()
 }
 
 pub fn server_world(app: &App) -> Arc<EditedWorld> {
     app.world().resource::<ServerWorld>().world.clone()
+}
+
+/// Where the server has every player.
+pub fn poses(server: &mut App) -> Vec<PlayerPose> {
+    let world = server.world_mut();
+    world.query::<&PlayerPose>().iter(world).copied().collect()
 }
 
 pub fn edit(app: &mut App, command: EditCommand) {
@@ -183,12 +235,17 @@ pub fn fixed_time(app: &mut App, step: Duration) {
     app.insert_resource(TimeUpdateStrategy::ManualDuration(step));
 }
 
+/// The terrain of the servers here.
 pub fn terrain() -> Hills {
     hills(RELIEF)
 }
 
+/// Terrain like that of the servers here, but with another relief.
 pub fn hills(relief: f32) -> Hills {
-    Hills::new(SEED, relief, [2, 3, 4, 5].map(Voxel::from_number))
+    let registry = registry();
+    let materials = ["base:stone", "base:dirt", "base:grass", "base:snow"];
+    let numbers = materials.map(|id| registry.materials().number(id).unwrap());
+    Hills::new(SEED, relief, numbers)
 }
 
 /// The voxels of every chunk either world stores are the same in both, at every level of detail.
@@ -206,6 +263,7 @@ pub fn same_worlds(a: &EditedWorld, b: &EditedWorld) -> bool {
 pub struct Random(pub u64);
 
 impl Random {
+    /// A number from 0 up to, but not including, `n`.
     pub fn next(&mut self, n: i32) -> i32 {
         self.0 = self.0.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(1);
         ((self.0 >> 33) % n as u64) as i32
@@ -262,6 +320,7 @@ impl SlowLink {
         (link, client, server)
     }
 
+    /// Takes in what both ends sent, and delivers what is due.
     pub fn step(&mut self) {
         self.step += 1;
         for from in 0..2 {
@@ -271,6 +330,7 @@ impl SlowLink {
             }
             for (channel, queue) in self.queues[from].iter_mut().enumerate() {
                 while let Some((_, message)) = queue.pop_front_if(|(due, _)| *due <= self.step) {
+                    // Fails if the other end is gone, which a test may want.
                     let _ = self.ends[1 - from].send(channel, message);
                 }
             }
@@ -279,14 +339,18 @@ impl SlowLink {
 }
 
 /// Starts a server on its own thread, and waits until it's ready.
+#[track_caller]
 pub fn start_thread(config: ServerConfig, local: LocalEnd) -> ServerThread {
     let mut thread = ServerThread::start(config, local).unwrap();
     let started = Instant::now();
-    while thread.check_started().is_none_or(|result| result.is_err()) {
-        assert!(started.elapsed() < Duration::from_secs(30), "never started");
+    loop {
+        if let Some(result) = thread.check_started() {
+            result.expect("the server should start");
+            return thread;
+        }
+        assert!(started.elapsed() < TIME_LIMIT, "the server never started");
         std::thread::sleep(Duration::from_millis(1));
     }
-    thread
 }
 
 /// Makes a world in `temp`, and the configuration of a server that saves to it.
@@ -301,14 +365,20 @@ pub fn saved_config(temp: &Path) -> ServerConfig {
     }
 }
 
-/// Edits that a player can make one after another without moving: a pillar in the air.
-pub fn place(i: i32) -> EditCommand {
+/// Places a voxel of wood.
+pub fn wood_at(at: IVec3) -> EditCommand {
     EditCommand {
-        shape: EditShape::Voxel(pillar() + ivec3(i % 8, i / 64, i / 8 % 8)),
+        shape: EditShape::Voxel(at),
         op: EditOp::Place(WOOD),
     }
 }
 
+/// Edits that a player can make one after another without moving: a pillar in the air.
+pub fn place(i: i32) -> EditCommand {
+    wood_at(pillar() + ivec3(i % 8, i / 64, i / 8 % 8))
+}
+
+/// The lowest corner of the pillar by [`place`].
 pub fn pillar() -> IVec3 {
     ivec3(4, terrain().height(4, 4) + 12, 4)
 }
@@ -325,11 +395,13 @@ pub fn placed(world: &EditedWorld) -> i32 {
     count
 }
 
+/// Loads the world in `folder`, which no server may be using.
 #[track_caller]
 pub fn load(folder: &Path) -> EditedWorld {
     open_files(folder).1.world
 }
 
+/// Opens the files of the world in `folder`, which no server may be using.
 #[track_caller]
 pub fn open_files(folder: &Path) -> (WorldFiles, Loaded) {
     files::open(folder, &registry()).unwrap()
