@@ -92,5 +92,5 @@ cargo run --release -p nice-voxels-multiplayer --example measure_movement
 # Not tested
 
 * How it feels. The tests check speeds, heights and smoothness in numbers; nobody has played it yet.
-* Real internet connections. A test delays messages by up to 0.15 s each way, unevenly, without a single correction.
+* Real internet connections. A test delays messages by up to 0.13 s each way, unevenly, without a single correction.
 * Whether different processors agree on every position. A disagreement would only cause a correction.

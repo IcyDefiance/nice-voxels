@@ -6,7 +6,7 @@ tags: [saving, architecture, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/multiplayer/src/save
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-27T22:43:02Z"
+  at: "2026-12-29T02:17:10Z"
 ---
 
 # Overview
@@ -97,7 +97,7 @@ Tests, benchmarks and examples use temporary folders or don't save at all. In th
 
 # Measurements
 
-Measured 2026-12-24 on a Ryzen 9 9950X3D and an NVMe drive with ext4, release build:
+Measured 2026-12-28 on a Ryzen 9 9950X3D and an NVMe drive with ext4, release build, while another program used about four cores:
 
 ```sh
 cargo run --release -p nice-voxels-multiplayer --example measure_saving
@@ -105,22 +105,22 @@ cargo run --release -p nice-voxels-multiplayer --example measure_saving
 
 | Edits | Spread over | Save | Journal, if not merged | Loading | Loading, all in the journal |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1,000 | 100 m | 17 KiB | 7 KiB | 19 ms | 30 ms |
-| 100,000 | 100 m | 796 KiB | 666 KiB | 0.13 s | 0.15 s |
-| 100,000 | 1 km | 1.6 MiB | 736 KiB | 1.1 s | 1.4 s |
+| 1,000 | 100 m | 17 KiB | 7 KiB | 7 ms | 12 ms |
+| 100,000 | 100 m | 796 KiB | 666 KiB | 12 ms | 23 ms |
+| 100,000 | 1 km | 1.6 MiB | 736 KiB | 0.31 s | 0.63 s |
 
 * The edits are random single voxels and 1 m blocks near the ground, as in the [networking measurements](/tech/networking.md#measurements).
-* **Writing a second of building** (20 edits) takes 0.36 ms, on the saver thread.
-* **Merging half an hour of building** at one player's edit limit (36,000 edits) into the 1 km world takes 0.6 s, on a quarter of the threads.
+* **Writing a second of building** (20 edits) takes 0.37 ms, on the saver thread.
+* **Merging half an hour of building** at one player's edit limit (36,000 edits) into the 1 km world takes 0.7 s, on a quarter of the threads.
 * **Saving doesn't slow the server.** Updates of the 1 km world with 20 edits a second:
 
   | | Median | 99% within | Worst of 600 | Stopping |
   | --- | ---: | ---: | ---: | ---: |
-  | Not saved | 0.22 ms | 0.30 ms | 0.89 ms | 26 ms |
-  | Saved | 0.21 ms | 0.35 ms | 0.58 ms | 6 ms |
-  | During a merge | 0.20 ms | 0.31 ms | 0.77 ms | 5 ms |
+  | Not saved | 0.21 ms | 1.0 ms | 1.4 ms | 24 ms |
+  | Saved | 0.14 ms | 0.6 ms | 1.1 ms | 26 ms |
+  | During a merge | 0.16 ms | 0.7 ms | 3.1 ms | 24 ms |
 
-  The differences are noise. Stopping includes writing the last edits.
+  The differences are noise. On a less busy computer, 99% were within 0.35 ms. Stopping includes writing the last edits.
 
 # Known limits
 
