@@ -83,10 +83,13 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 
 - [x] crates/multiplayer/src/movement.rs @ 682ca3da72ce
 - [x] crates/multiplayer/src/prediction.rs @ bb01e1ec76a3
-- [~] crates/multiplayer/src/server.rs, next: `Joined`
+- [x] crates/multiplayer/src/server.rs @ 49ff19de2ff8
+- [x] crates/multiplayer/src/server/joining.rs @ 000e82e01d30
+- [x] crates/multiplayer/src/server/playing.rs @ b041b492a6ec
 - [x] crates/multiplayer/src/server/thread.rs @ 65ab2b997abf
 - [x] crates/multiplayer/src/server/world.rs @ 5e600a5339cf
-- [ ] crates/multiplayer/src/client.rs
+- [x] crates/multiplayer/src/client.rs @ 5d83e2a79bca
+- [x] crates/multiplayer/src/client/joining.rs @ 8d11a7fe13a3
 
 ## Multiplayer crate: integration tests and measurements
 
@@ -147,7 +150,7 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 
 - `crates/world/src/face_mask.rs`: once `u64::deposit_bits` and `extract_bits` are stable in Rust, they can replace `spread_bits` and `compact_bits`.
 - `crates/world/src/mesh.rs`: `ChunkMesher::quads` returns its lists in the order of the meshing library. Asking for the quads of a `Face` would be clearer. Decide it when reviewing `src/voxel_world/chunk_mesh.rs`, which uses them most.
-- `crates/multiplayer/src/client.rs`: limit the edits a client stores while joining, as a bad server can send any number of them. It can also fill the memory with valid replicon messages: endless players, or new values for a tick that never comes, which replicon keeps. Decide it when reviewing that file.
+- `crates/multiplayer/src/client.rs`: a bad server can fill a client's memory once it's playing: with edits in new places all the time, or with valid replicon messages such as endless players, or new values for a tick that never comes, which replicon keeps. The edits need a limit on the size of a whole world, so decide it together with `MAX_JOIN_CHUNKS` (below).
 - Make everything a mod, including things like the world crate.
 - `crates/world/src/player/`: maybe make it a crate and a mod of its own.
 - `crates/base/src/terrain.rs`: probably make it a crate of its own. It's a mod already. The terrain will be replaced soon, so its review is skipped.

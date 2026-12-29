@@ -1,4 +1,4 @@
-//!    let bad_start = |relief, chunks| Clients that are out of date, cheat, send nonsense or disappear.
+//! Clients that are out of date, cheat, send nonsense or disappear.
 
 mod common;
 
@@ -16,13 +16,14 @@ use bevy_replicon::shared::{
 };
 use bytes::Bytes;
 use common::*;
+use nice_voxels_modding::{Material, RegisterExt};
 use nice_voxels_multiplayer::{
     link::{LocalEnd, local_link},
     protocol::{
         ActionMessage, Goodbye, Hello, JoinProgress, MAX_SERVER_MESSAGE, MoveMessage, Player,
         PlayerId, PlayerPose, WorldMessage,
     },
-    server::{self, EditLimits, ServerConfig},
+    server::{self, EditLimits, ServerConfig, ServerWorld},
 };
 use nice_voxels_world::{
     CHUNK_VOLUME, Chunk, ChunkDiff, ChunkPos, ChunkSource, EditCommand, EditOp, EditShape,
@@ -235,6 +236,49 @@ fn edits_are_limited() {
         .collect();
     let expected: Vec<_> = (1..10).map(|id| (id, id == 4 || id == 5)).collect();
     assert_eq!(answers, expected);
+}
+
+/// Has a material that only generators can use.
+fn mods_with_bedrock(app: &mut App) {
+    mods(app);
+    let mut bedrock = Material::new("test:bedrock", "Bedrock", [20, 20, 20]);
+    bedrock.placeable = false;
+    app.register_material(bedrock);
+}
+
+#[test]
+fn some_materials_cant_be_placed() {
+    let (mut end, server_end) = local_link();
+    let config = ServerConfig {
+        mods: mods_with_bedrock,
+        ..closed_config()
+    };
+    let mut server = server::build(&config, [server_end]).unwrap();
+    let registry = server.world().resource::<ServerWorld>().registry.clone();
+    let bedrock = registry.materials().number("test:bedrock").unwrap();
+    let at = ivec3(4, terrain().height(0, 0) + 12, 0);
+    let wood = place(at);
+    let unplaceable = EditCommand {
+        op: EditOp::Place(bedrock),
+        ..wood
+    };
+
+    send(&end, HELLO, &hello(&server));
+    for (id, command) in [(1, unplaceable), (2, wood)] {
+        send(&end, ACTION, &ActionMessage::Edit { id, command });
+    }
+    update(&mut server, 5);
+    let answers = receive::<WorldMessage>(&mut end, WORLD);
+    assert!(
+        matches!(
+            answers[1..],
+            [
+                WorldMessage::EditRefused { id: 1 },
+                WorldMessage::Edit { id: 2, .. }
+            ]
+        ),
+        "{answers:?}"
+    );
 }
 
 #[test]
@@ -599,4 +643,60 @@ fn a_silent_client_is_removed() {
         let world = apps[0].world_mut();
         world.query::<&Player>().iter(world).count() == 0
     });
+}
+
+/// A refused client can't stay by saying hello again and again.
+#[test]
+fn refused_clients_have_to_leave() {
+    let (mut end, server_end) = local_link();
+    let mut server = server::build(&closed_config(), [server_end]).unwrap();
+    let wrong = Hello {
+        version: "another".into(),
+        ..hello(&server)
+    };
+    let mut goodbyes = 0;
+    run_until("leaving", &mut [&mut server], |_| {
+        goodbyes += receive::<Goodbye>(&mut end, GOODBYE).len();
+        let again = postcard::to_stdvec(&wrong).unwrap();
+        end.send(HELLO, again.into()).is_err()
+    });
+    assert_eq!(goodbyes, 1);
+}
+
+/// Edit numbers that run out must not crash the client either.
+#[test]
+fn the_highest_edit_number_does_no_harm() {
+    let (client, end) = local_link();
+    let mut app = join_local(client);
+    let (generator, fingerprint) = generator();
+    send(
+        &end,
+        WORLD,
+        &WorldMessage::Start {
+            player: PlayerId(0),
+            seed: 1,
+            relief: 30.0,
+            generator,
+            fingerprint,
+            materials: registry().materials().fingerprint(),
+            start: PlayerPose::default(),
+            flying: true,
+            chunks: 0,
+            next_edit: u64::MAX,
+        },
+    );
+    for number in [u64::MAX, 0] {
+        send(
+            &end,
+            WORLD,
+            &WorldMessage::Edit {
+                number,
+                by: PlayerId(1),
+                id: 0,
+                command: place(ivec3(number as i32, 100, 0)),
+            },
+        );
+    }
+    run_until("playing", &mut [&mut app], |apps| is_playing(apps[0]));
+    assert_eq!(ended(&app), None);
 }

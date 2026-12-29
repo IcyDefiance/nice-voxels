@@ -1,5 +1,9 @@
 # Directory Update Log
 
+## 2026-12-28
+
+* **Networking**: Refused clients can no longer stay connected by [saying hello again](/tech/networking.md#untrusted-input). A client keeps a limited number of edits while joining, and applies them on other threads instead of freezing the game.
+
 ## 2026-12-27
 
 * **Saving**: Worlds in save format 1 are [no longer converted](/tech/saving.md#older-versions) but refused, as worlds needn't keep opening until 1.0.

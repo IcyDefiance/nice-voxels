@@ -1,94 +1,35 @@
 //! The server: owns the world, checks and applies every edit, and tells clients about them.
 
+mod joining;
+mod playing;
 mod thread;
 mod world;
 
 use std::{
-    collections::VecDeque,
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::PathBuf,
-    sync::Arc,
     time::Duration,
 };
 
-use bevy::{
-    platform::time::Instant,
-    prelude::*,
-    state::app::StatesPlugin,
-    tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
-};
-use bevy_replicon::{prelude::*, shared::protocol::ProtocolHash};
-use nice_voxels_modding::{Game, Registered};
-use nice_voxels_world::{
-    Chunk, ChunkDiff, ChunkPos, EditCommand, EditedWorld, player::spawn_point,
-};
+use bevy::{platform::time::Instant, prelude::*, state::app::StatesPlugin};
+use bevy_replicon::prelude::*;
+use nice_voxels_modding::Registered;
 
 use crate::{
-    link::{self, LocalEnd, server::LocalClient},
-    movement::SimulatedPlayer,
-    protocol::{
-        self, ActionMessage, DEFAULT_PORT, Goodbye, Hello, JoinProgress, Player, PlayerId,
-        PlayerPose, WorldMessage,
-    },
+    link::{self, LocalEnd},
+    protocol::{self, DEFAULT_PORT, Goodbye},
 };
 
+use joining::{NextPlayerId, PlayerLimit, accept_hellos, drop_strangers, greet, send_joins};
+pub use playing::EditLimits;
+use playing::{FlyingAllowed, play, remove_player, save_owner};
 pub use thread::ServerThread;
 pub use world::ServerWorld;
 
 /// Time between updates.
 const TICK: Duration = Duration::from_micros(1_000_000 / 60);
-/// How long a new client may take to say hello.
-const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long a goodbye gets to arrive before disconnecting.
-const GOODBYE_TIME: Duration = Duration::from_millis(500);
 /// Connections allowed on top of the player limit, so that a full server can still say so.
 const SPARE_CONNECTIONS: usize = 8;
-/// Edited chunks that one task compares with the terrain, for a joining client.
-const CHUNKS_PER_TASK: usize = 16;
-/// Such tasks running at once for each joining client.
-const TASKS_PER_JOIN: usize = 32;
-/// Roughly how large a message of chunks may be, unless a single chunk is larger.
-const BATCH_BYTES: usize = 256 * 1024;
-/// How much a joining client may be sent before it confirms having received any.
-const JOIN_WINDOW_BYTES: usize = 4 * 1024 * 1024;
-/// Time between saving where the world's owner is, if they moved.
-const OWNER_INTERVAL: Duration = Duration::from_secs(60);
-/// Where new players look: along the ground, to where both x and z grow.
-const START_YAW: f32 = -0.75 * std::f32::consts::PI;
-
-/// What each player is held to when editing.
-#[derive(Resource, Clone, Copy, Debug)]
-pub struct EditLimits {
-    /// Edits a second, over time.
-    pub rate: f32,
-    /// Edits allowed at once after a pause.
-    pub burst: f32,
-    /// Whether players can only edit what they can reach.
-    pub reach: bool,
-    /// Whether players can't place anything where someone stands.
-    pub keep_clear: bool,
-}
-
-impl Default for EditLimits {
-    fn default() -> Self {
-        Self {
-            rate: 20.0,
-            burst: 40.0,
-            reach: true,
-            keep_clear: true,
-        }
-    }
-}
-
-impl EditLimits {
-    /// No limits, for benchmarks and tests.
-    pub const NONE: Self = Self {
-        rate: f32::INFINITY,
-        burst: f32::INFINITY,
-        reach: false,
-        keep_clear: false,
-    };
-}
 
 /// What world to run, and who may join.
 #[derive(Clone, Debug)]
@@ -139,6 +80,14 @@ pub fn any_address(port: u16) -> SocketAddr {
     SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port)
 }
 
+/// A message for one client.
+fn to_client<T>(client: Entity, message: T) -> ToClients<T> {
+    ToClients {
+        targets: SendTargets::Single(client.into()),
+        message,
+    }
+}
+
 /// Builds the server, ready to update. `local` connects clients in the same process.
 ///
 /// Fails if it can't load the world, or can't listen, for example because the port is taken.
@@ -170,14 +119,7 @@ pub fn build(
         .add_observer(remove_player)
         .add_systems(
             Update,
-            (
-                accept_hellos,
-                play,
-                save_owner,
-                send_joins,
-                drop_silent_clients,
-            )
-                .chain(),
+            (accept_hellos, play, save_owner, send_joins, drop_strangers).chain(),
         );
 
     app.finish();
@@ -214,10 +156,7 @@ pub fn shut_down(mut app: App) -> Result<(), String> {
         .iter(world)
         .collect();
     for client in &clients {
-        world.write_message(ToClients {
-            targets: SendTargets::Single((*client).into()),
-            message: Goodbye::Closing,
-        });
+        world.write_message(to_client(*client, Goodbye::Closing));
     }
     app.update();
 
@@ -264,348 +203,4 @@ struct ListenAddress(SocketAddr);
 /// Where the server listens, if it's open to the network.
 pub fn address(app: &App) -> Option<SocketAddr> {
     app.world().get_resource::<ListenAddress>().map(|a| a.0)
-}
-
-#[derive(Resource)]
-struct FlyingAllowed(bool);
-
-#[derive(Resource)]
-struct PlayerLimit(usize);
-
-#[derive(Resource, Default)]
-struct NextPlayerId(u32);
-
-/// A client that hasn't said hello, or was told goodbye. It's disconnected at this time.
-#[derive(Component)]
-struct DisconnectAt(Instant);
-
-/// A client that was accepted.
-#[derive(Component)]
-struct Joined {
-    id: PlayerId,
-    /// Its entity in the world.
-    player: Entity,
-    body: SimulatedPlayer,
-    /// Edits it may still make right now; refilled over time.
-    allowance: f32,
-    refilled: Instant,
-}
-
-/// The edited chunks still to be sent to a client that just joined.
-#[derive(Component)]
-struct Joining {
-    /// Chunks as they were when it joined. Edits made since are sent separately.
-    snapshot: std::vec::IntoIter<(ChunkPos, Arc<Chunk>)>,
-    /// Comparing chunks with the terrain takes a while, so other threads do it.
-    tasks: VecDeque<Task<Vec<Batch>>>,
-    ready: VecDeque<Batch>,
-    /// The sizes of messages it hasn't confirmed yet, oldest first.
-    unconfirmed: VecDeque<usize>,
-    /// Messages it has confirmed.
-    confirmed: u32,
-}
-
-/// The contents of a [`WorldMessage::Chunks`], and roughly its size in bytes.
-struct Batch {
-    chunks: Vec<(ChunkPos, ChunkDiff)>,
-    bytes: usize,
-}
-
-fn greet(add: On<Add<ConnectedClient>>, mut commands: Commands) {
-    commands
-        .entity(add.entity)
-        .insert(DisconnectAt(Instant::now() + HELLO_TIMEOUT));
-}
-
-fn remove_player(
-    remove: On<Remove<ConnectedClient>>,
-    mut commands: Commands,
-    clients: Query<&Joined>,
-) {
-    if let Ok(joined) = clients.get(remove.entity) {
-        info!("Player {} left", joined.id.0);
-        commands.entity(joined.player).try_despawn();
-    }
-}
-
-fn accept_hellos(
-    mut commands: Commands,
-    mut hellos: MessageReader<FromClient<Hello>>,
-    clients: Query<(Has<Joined>, Has<LocalClient>), With<ConnectedClient>>,
-    joined: Query<(), With<Joined>>,
-    game: Res<Game>,
-    protocol: Res<ProtocolHash>,
-    limit: Res<PlayerLimit>,
-    flying: Res<FlyingAllowed>,
-    server: Res<ServerWorld>,
-    mut next_id: ResMut<NextPlayerId>,
-    mut goodbyes: MessageWriter<ToClients<Goodbye>>,
-    mut messages: MessageWriter<ToClients<WorldMessage>>,
-) {
-    let mut players = joined.iter().count();
-    let expected = Hello::new(&game, *protocol);
-    // Clients handled in this update, whose components aren't there yet.
-    let mut handled: Vec<Entity> = Vec::new();
-    for hello in hellos.read() {
-        let Some(client) = hello.client_id.entity() else {
-            continue;
-        };
-        let Ok((false, is_local)) = clients.get(client) else {
-            continue;
-        };
-        if handled.contains(&client) {
-            continue;
-        }
-        handled.push(client);
-        let targets = SendTargets::Single(hello.client_id);
-        let refusal = expected
-            .mismatch(&hello.message)
-            .or((players >= limit.0).then_some(Goodbye::Full));
-        if let Some(message) = refusal {
-            info!("Refused {client}: {message}");
-            goodbyes.write(ToClients { targets, message });
-            commands
-                .entity(client)
-                .insert(DisconnectAt(Instant::now() + GOODBYE_TIME));
-            continue;
-        }
-
-        players += 1;
-        let id = PlayerId(next_id.0);
-        next_id.0 += 1;
-        let start = match server.owner {
-            // The first tick sorts out the rest: they fall to the ground, or are moved out of it.
-            Some(owner) if is_local => PlayerPose {
-                flying: false,
-                ..owner
-            },
-            _ => PlayerPose {
-                feet: spawn_point(&server.world),
-                yaw: START_YAW,
-                ..default()
-            },
-        };
-        let player = commands.spawn((Player(id), start, Replicated)).id();
-        let snapshot = server.world.edited_full_detail();
-        info!("Player {} joined; sending {} chunks", id.0, snapshot.len());
-        messages.write(ToClients {
-            targets,
-            message: WorldMessage::Start {
-                player: id,
-                seed: server.seed,
-                relief: server.relief,
-                generator: server.generator.clone(),
-                fingerprint: server.fingerprint,
-                materials: server.registry.materials().fingerprint(),
-                start,
-                flying: flying.0,
-                chunks: snapshot.len() as u32,
-                next_edit: server.next_edit,
-            },
-        });
-        commands.entity(client).remove::<DisconnectAt>().insert((
-            AuthorizedClient,
-            Joined {
-                id,
-                player,
-                body: SimulatedPlayer::new(start),
-                allowance: f32::MAX,
-                refilled: Instant::now(),
-            },
-            Joining {
-                snapshot: snapshot.into_iter(),
-                tasks: VecDeque::new(),
-                ready: VecDeque::new(),
-                unconfirmed: VecDeque::new(),
-                confirmed: 0,
-            },
-        ));
-    }
-}
-
-/// Sends joining clients the edited chunks, no faster than they confirm receiving them.
-fn send_joins(
-    mut commands: Commands,
-    server: Res<ServerWorld>,
-    mut progress: MessageReader<FromClient<JoinProgress>>,
-    mut clients: Query<(Entity, &mut Joining)>,
-    mut messages: MessageWriter<ToClients<WorldMessage>>,
-) {
-    for report in progress.read() {
-        if let Some(client) = report.client_id.entity()
-            && let Ok((_, mut joining)) = clients.get_mut(client)
-        {
-            // Ignores confirmations of messages that weren't sent.
-            while joining.confirmed < report.batches && joining.unconfirmed.pop_front().is_some() {
-                joining.confirmed += 1;
-            }
-        }
-    }
-    for (client, mut joining) in &mut clients {
-        let joining = &mut *joining;
-        while joining.tasks.len() < TASKS_PER_JOIN && joining.ready.len() < TASKS_PER_JOIN {
-            let chunks: Vec<_> = joining.snapshot.by_ref().take(CHUNKS_PER_TASK).collect();
-            if chunks.is_empty() {
-                break;
-            }
-            let world = server.world.clone();
-            let task = AsyncComputeTaskPool::get().spawn(async move { batches(&world, &chunks) });
-            joining.tasks.push_back(task);
-        }
-        while let Some(batches) = joining.tasks.front_mut().and_then(check_ready) {
-            joining.tasks.pop_front();
-            joining.ready.extend(batches);
-        }
-        while joining.unconfirmed.iter().sum::<usize>() < JOIN_WINDOW_BYTES
-            && let Some(batch) = joining.ready.pop_front()
-        {
-            joining.unconfirmed.push_back(batch.bytes);
-            messages.write(ToClients {
-                targets: SendTargets::Single(client.into()),
-                message: WorldMessage::Chunks(batch.chunks),
-            });
-        }
-        let sent = joining.ready.is_empty() && joining.tasks.is_empty();
-        if sent && joining.snapshot.len() == 0 {
-            commands.entity(client).remove::<Joining>();
-        }
-    }
-}
-
-/// Finds what edits changed in each chunk, and groups the results into messages.
-fn batches(world: &EditedWorld, chunks: &[(ChunkPos, Arc<Chunk>)]) -> Vec<Batch> {
-    let mut out: Vec<Batch> = Vec::new();
-    for (pos, chunk) in chunks {
-        let entry = (*pos, world.diff(*pos, chunk));
-        let bytes = postcard::experimental::serialized_size(&entry).unwrap_or(BATCH_BYTES);
-        match out.last_mut() {
-            Some(batch) if batch.bytes + bytes <= BATCH_BYTES => {
-                batch.chunks.push(entry);
-                batch.bytes += bytes;
-            }
-            _ => out.push(Batch {
-                chunks: vec![entry],
-                bytes,
-            }),
-        }
-    }
-    out
-}
-
-/// Saves where the owner is now and then. Stopping the server also does.
-fn save_owner(mut server: ResMut<ServerWorld>, mut next: Local<Option<Instant>>) {
-    let now = Instant::now();
-    if next.is_none_or(|next| now >= next) {
-        *next = Some(now + OWNER_INTERVAL);
-        server.save_owner();
-    }
-}
-
-/// Does what players did, in the order they did it. The one place they change the world.
-fn play(
-    time: Res<Time<Real>>,
-    mut actions: MessageReader<FromClient<ActionMessage>>,
-    mut server: ResMut<ServerWorld>,
-    limits: Res<EditLimits>,
-    flying: Res<FlyingAllowed>,
-    mut clients: Query<(Entity, &mut Joined, Has<LocalClient>)>,
-    mut poses: Query<&mut PlayerPose>,
-    mut messages: MessageWriter<ToClients<WorldMessage>>,
-) {
-    for action in actions.read() {
-        // Clients that haven't joined can't do anything.
-        if let Some(sender) = action.client_id.entity()
-            && let Ok((_, mut joined, _)) = clients.get_mut(sender)
-        {
-            joined.body.receive(action.message.clone());
-        }
-    }
-    let world = server.world.clone();
-    let mut everyone: Vec<(Entity, PlayerPose)> = clients
-        .iter()
-        .map(|(client, joined, _)| (client, joined.body.pose()))
-        .collect();
-    for i in 0..everyone.len() {
-        let client = everyone[i].0;
-        let Ok((_, mut joined, is_local)) = clients.get_mut(client) else {
-            continue;
-        };
-        joined.body.refill(time.delta());
-        while let Some((id, command)) = joined.body.play(&*world, flying.0) {
-            everyone[i].1 = joined.body.pose();
-            let allowed = joined.may_edit(&limits)
-                && command
-                    .validate_request(server.registry.materials())
-                    .is_ok()
-                && (!limits.reach || joined.body.state().can_reach(command.shape))
-                && !(limits.keep_clear && fills_anyone(&everyone, &command));
-            let number = if allowed {
-                server.apply(&command)
-            } else {
-                None
-            };
-            let Some(number) = number else {
-                messages.write(ToClients {
-                    targets: SendTargets::Single(client.into()),
-                    message: WorldMessage::EditRefused { id },
-                });
-                continue;
-            };
-            for (client, _) in &everyone {
-                messages.write(ToClients {
-                    targets: SendTargets::Single((*client).into()),
-                    message: WorldMessage::Edit {
-                        number,
-                        by: joined.id,
-                        id,
-                        command,
-                    },
-                });
-            }
-        }
-        if let Some((ticks, state)) = joined.body.take_correction() {
-            messages.write(ToClients {
-                targets: SendTargets::Single(client.into()),
-                message: WorldMessage::Correction { ticks, state },
-            });
-        }
-        let pose = joined.body.pose();
-        everyone[i].1 = pose;
-        if is_local {
-            server.owner = Some(pose);
-        }
-        if let Ok(mut current) = poses.get_mut(joined.player) {
-            current.set_if_neq(pose);
-        }
-    }
-}
-
-fn fills_anyone(everyone: &[(Entity, PlayerPose)], command: &EditCommand) -> bool {
-    let mut bodies = everyone.iter().filter_map(|(_, pose)| pose.body());
-    bodies.any(|body| body.is_filled_by(command))
-}
-
-impl Joined {
-    /// Uses up one edit of the player's allowance, if there's any left.
-    fn may_edit(&mut self, limits: &EditLimits) -> bool {
-        let now = Instant::now();
-        let refill = (now - self.refilled).as_secs_f32() * limits.rate;
-        self.refilled = now;
-        // An infinite rate times no time at all isn't a number; `min` then gives the burst.
-        self.allowance = (self.allowance + refill).min(limits.burst);
-        let allowed = self.allowance >= 1.0;
-        if allowed {
-            self.allowance -= 1.0;
-        }
-        allowed
-    }
-}
-
-fn drop_silent_clients(mut commands: Commands, clients: Query<(Entity, &DisconnectAt)>) {
-    let now = Instant::now();
-    for (client, at) in &clients {
-        if now >= at.0 {
-            commands.entity(client).try_despawn();
-        }
-    }
 }

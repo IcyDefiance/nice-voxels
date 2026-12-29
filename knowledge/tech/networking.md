@@ -61,8 +61,9 @@ Each player is an entity with `Player` and `PlayerPose`, which replicon sends to
 # Untrusted input
 
 * Messages from clients may be 1 KiB, and from the server 1 MiB. The server takes at most 256 messages per client per update, and 16 players by default.
-* A client that says nothing for 10 s after connecting, or uses a channel that doesn't exist, is disconnected. So is one that goes silent for 10 s.
+* A client that says nothing for 10 s after connecting, or uses a channel that doesn't exist, is disconnected. So is one that goes silent for 10 s. A refused client is disconnected after half a second. Only the first hello of each connection counts, or refused clients could stay by saying it again and take the place of real players.
 * Positions are never taken from clients, and directions that aren't real numbers count as standing still. Edits must be within 2²² voxels (about 1,000 km) of the origin.
+* While joining, a client keeps at most 262,144 edits to apply afterwards. If the server sends more, the client leaves.
 * **Clients don't trust servers either.** Replicon 0.45 panics on some malformed replication messages: a wrong length, an unknown component number or a repeated component. Clients check that these messages contain only what this game replicates. **When replicating another component, add it in `replication.rs`;** otherwise clients leave.
 * Tests send random and altered bytes on every channel, in both directions. When this was written they also ran once with 300 different seeds, without a panic.
 
