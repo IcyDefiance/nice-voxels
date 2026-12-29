@@ -1,6 +1,6 @@
 //! The server's side of its connections.
 
-use std::net::SocketAddr;
+use std::{error::Error, net::SocketAddr};
 
 use bevy::prelude::*;
 use bevy_quinnet::{
@@ -97,7 +97,13 @@ pub(crate) fn listen(
                 ..default()
             },
         })
-        .map_err(|e| e.to_string())?;
+        .map_err(|error| {
+            // The error itself only says "I/O error".
+            let cause = error
+                .source()
+                .map_or_else(|| error.to_string(), |e| e.to_string());
+            format!("can't listen on {address}: {cause}")
+        })?;
 
     Ok(server.endpoint().local_addr())
 }

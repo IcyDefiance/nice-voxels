@@ -62,7 +62,7 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 - [x] crates/multiplayer/src/protocol.rs @ 4b3cbba2f156
 - [x] crates/multiplayer/src/replication.rs @ d85450c71b37
 - [x] crates/multiplayer/src/link/mod.rs @ abd57581242c
-- [x] crates/multiplayer/src/link/server.rs @ e72511c43edb
+- [x] crates/multiplayer/src/link/server.rs @ 4bade56941a3
 - [x] crates/multiplayer/src/link/client.rs @ c5dd1a6eea23
 - [x] crates/multiplayer/src/signals.rs @ 354804269881
 
@@ -93,11 +93,11 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 
 ## Multiplayer crate: integration tests and measurements
 
-- [ ] crates/multiplayer/tests/common/mod.rs
-- [ ] crates/multiplayer/tests/movement.rs
-- [ ] crates/multiplayer/tests/saving.rs
-- [ ] crates/multiplayer/tests/untrusted.rs
-- [ ] crates/multiplayer/tests/worlds.rs
+- [x] crates/multiplayer/tests/common/mod.rs @ 93d5590b20ef
+- [x] crates/multiplayer/tests/movement.rs @ dacb96910fdc
+- [x] crates/multiplayer/tests/saving.rs @ 15f999088667
+- [x] crates/multiplayer/tests/untrusted.rs @ a821ed96c2ed
+- [x] crates/multiplayer/tests/worlds.rs @ f95009b47730
 - [ ] crates/multiplayer/examples/measure.rs
 - [ ] crates/multiplayer/examples/measure_movement.rs
 - [ ] crates/multiplayer/examples/measure_saving.rs

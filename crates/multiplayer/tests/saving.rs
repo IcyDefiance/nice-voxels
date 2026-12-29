@@ -2,13 +2,15 @@
 
 mod common;
 
+use std::{sync::Arc, time::Instant};
+
 use bevy::prelude::*;
 use common::*;
 use nice_voxels_modding::{
     Generator, Material, ModdingPlugin, RegisterExt, Registered, registered_by,
 };
 use nice_voxels_multiplayer::{
-    client::{self, ConnectTo, WorldSettings},
+    client::WorldSettings,
     link::local_link,
     movement::PredictedPlayer,
     protocol::PlayerPose,
@@ -20,17 +22,23 @@ use nice_voxels_world::{
     Voxel, VoxelPos,
 };
 
+/// Where a client started.
+fn start(client: &App) -> PlayerPose {
+    client.world().resource::<WorldSettings>().start
+}
+
 #[test]
 fn players_rejoin_a_restarted_server() {
     let temp = tempfile::tempdir().unwrap();
     let config = saved_config(temp.path());
     let (terrain, mut random) = (terrain(), Random(1));
-    let mut before: Option<std::sync::Arc<EditedWorld>> = None;
+    let mut before: Option<Arc<EditedWorld>> = None;
     for _ in 0..3 {
         let mut server = server::build(&config, []).unwrap();
         if let Some(before) = &before {
             assert!(same_worlds(before, &server_world(&server)));
         }
+
         let to = address(&server);
         let (mut a, mut b) = (join(&to), join(&to));
         run_until("joining", &mut [&mut server, &mut a, &mut b], |apps| {
@@ -41,9 +49,7 @@ fn players_rejoin_a_restarted_server() {
         for _ in 0..200 {
             edit(&mut a, random.command(&terrain, 200));
             edit(&mut b, random.command(&terrain, 200));
-            [&mut server, &mut a, &mut b]
-                .into_iter()
-                .for_each(App::update);
+            update_all(&mut [&mut server, &mut a, &mut b]);
         }
         run_until("matching", &mut [&mut server, &mut a, &mut b], |apps| {
             apps[1..]
@@ -62,7 +68,6 @@ fn players_rejoin_a_restarted_server() {
 fn only_the_owner_returns_to_their_place() {
     let temp = tempfile::tempdir().unwrap();
     let config = saved_config(temp.path());
-    let start = |app: &App| app.world().resource::<WorldSettings>().start;
     let eye = vec3(12.0, 50.0, -7.0);
     for returning in [false, true] {
         let (end, server_end) = local_link();
@@ -78,11 +83,9 @@ fn only_the_owner_returns_to_their_place() {
         look_from(&mut guest, eye * 2.0);
         let apps = &mut [&mut server, &mut owner, &mut guest];
         run_until("moving", apps, |apps| {
-            let world = apps[0].world_mut();
-            let mut poses = world.query::<&PlayerPose>();
-            poses
-                .iter(world)
-                .all(|pose| is_near(pose.eye(), eye) || is_near(pose.eye(), eye * 2.0))
+            let is_there =
+                |pose: &PlayerPose| is_near(pose.eye(), eye) || is_near(pose.eye(), eye * 2.0);
+            poses(apps[0]).iter().all(is_there)
         });
         server::shut_down(server).unwrap();
     }
@@ -130,13 +133,7 @@ fn players_can_remove_missing_materials() {
             mods,
             ..config.clone()
         };
-        let (end, server_end) = local_link();
-        let mut server = server::build(&config, [server_end]).unwrap();
-        let mut app = client_app_with(mods);
-        client::connect(app.world_mut(), ConnectTo::Local(end));
-        run_until("joining", &mut [&mut server, &mut app], |apps| {
-            is_playing(apps[1])
-        });
+        let (mut server, mut app) = server_and_client(&config);
         let registry = app.world().resource::<Registered>().0.clone();
         let name = |world: &EditedWorld| {
             let material = registry.materials().get(world.voxel(0, at));
@@ -146,9 +143,7 @@ fn players_can_remove_missing_materials() {
 
         look_from(&mut app, at.as_vec3() * VOXEL_SIZE_F32 + Vec3::Y);
         run_until("moving", &mut [&mut server, &mut app], |apps| {
-            let world = apps[0].world_mut();
-            let mut poses = world.query::<&PlayerPose>();
-            poses.iter(world).all(|p| p.eye().y > 49.0)
+            poses(apps[0])[0].eye().y > 49.0
         });
         let ore = registry.materials().number("my_mod:ore");
         edit(&mut app, command(ore.map_or(EditOp::Remove, EditOp::Place)));
@@ -212,13 +207,8 @@ fn a_world_keeps_its_generator() {
         saved_world: Some(folder),
         ..ServerConfig::new(after)
     };
-    let (end, server_end) = local_link();
-    let mut server = server::build(&config, [server_end]).unwrap();
-    let mut app = client_app_with(after);
-    client::connect(app.world_mut(), ConnectTo::Local(end));
-    run_until("joining", &mut [&mut server, &mut app], |apps| {
-        is_playing(apps[1])
-    });
+    let (server, app) = server_and_client(&config);
+
     let registry = app.world().resource::<Registered>().0.clone();
     for world in [server_world(&server), client_world(&app)] {
         let ground = world.voxel(0, ivec3(5, -1, 5));
@@ -241,6 +231,7 @@ fn failing_to_save_is_reported_and_tried_again() {
     let mut app = join_local(end);
     run_until("joining", &mut [&mut app], |apps| is_playing(apps[0]));
     assert_eq!(thread.save_problem(), None);
+
     edit(&mut app, place(0));
     run_until("failing", &mut [&mut app], |_| {
         thread.save_problem().is_some()
@@ -249,6 +240,7 @@ fn failing_to_save_is_reported_and_tried_again() {
     run_until("trying again", &mut [&mut app], |_| {
         thread.save_problem().is_none()
     });
+
     drop(app);
     thread.stop().unwrap();
     assert_eq!(placed(&load(&folder)), 1);
@@ -270,20 +262,14 @@ fn owners_saved_inside_the_ground_or_in_the_air_can_walk() {
         let ground = terrain().height(20, 20) as f32 * VOXEL_SIZE_F32;
         let eye = vec3(5.0, ground + height, 5.0);
         for returning in [false, true] {
-            let (end, server_end) = local_link();
-            let mut server = server::build(&config, [server_end]).unwrap();
-            let mut app = join_local(end);
-            run_until("joining", &mut [&mut server, &mut app], |apps| {
-                is_playing(apps[1])
-            });
+            let (mut server, mut app) = server_and_client(&config);
             if !returning {
                 look_from(&mut app, eye);
                 run_until("flying", &mut [&mut server, &mut app], |apps| {
-                    let world = apps[0].world_mut();
-                    let mut poses = world.query::<&PlayerPose>();
-                    is_near(poses.single(world).unwrap().eye(), eye)
+                    is_near(poses(apps[0])[0].eye(), eye)
                 });
             } else {
+                assert!(is_near(start(&app).eye(), eye));
                 run_until("landing", &mut [&mut server, &mut app], |apps| {
                     let player = apps[1].world().resource::<PredictedPlayer>();
                     let world = client_world(apps[1]);
@@ -304,8 +290,11 @@ fn a_server_that_cant_listen_lets_go_of_its_world() {
     let temp = tempfile::tempdir().unwrap();
     let taken = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let mut config = saved_config(temp.path());
-    config.listen = Some(taken.local_addr().unwrap());
-    assert!(server::build(&config, []).is_err());
+    let address = taken.local_addr().unwrap();
+    config.listen = Some(address);
+    let error = server::build(&config, []).err().unwrap();
+    let taken = std::net::UdpSocket::bind(address).unwrap_err();
+    assert_eq!(error, format!("can't listen on {address}: {taken}"));
 
     config.listen = Some("127.0.0.1:0".parse().unwrap());
     // Any number will do, even the largest.
@@ -328,6 +317,20 @@ fn crash_after_an_edit(app: &mut App) {
     );
 }
 
+/// Runs a server until it crashes, and returns what it says then.
+fn run_until_crash(config: ServerConfig) -> String {
+    let (mut end, server_end) = local_link();
+    let mut server = ServerThread::start(config, server_end).unwrap();
+    let started = Instant::now();
+    // The connection ends when the server crashes.
+    while end.receive().is_ok() {
+        assert!(started.elapsed() < TIME_LIMIT, "the server never crashed");
+        std::thread::yield_now();
+    }
+    assert_eq!(server.check_started(), Some(Ok(())));
+    server.stop().unwrap_err()
+}
+
 #[test]
 fn a_crash_loses_no_edits() {
     let temp = tempfile::tempdir().unwrap();
@@ -336,20 +339,11 @@ fn a_crash_loses_no_edits() {
         mods: crash_after_an_edit,
         ..config.clone()
     };
-    let (mut end, server_end) = local_link();
-    let mut server = ServerThread::start(crashing, server_end).unwrap();
-    // The connection ends when the server crashes.
-    while end.receive().is_ok() {
-        std::thread::yield_now();
-    }
-    assert_eq!(server.check_started(), Some(Ok(())));
     assert_eq!(
-        server.stop(),
-        Err("The server crashed. The world was saved.".into())
+        run_until_crash(crashing),
+        "The server crashed. The world was saved."
     );
-
-    let server = server::build(&config, []).unwrap();
-    assert_eq!(server_world(&server).edited_full_detail().len(), 1);
+    assert_eq!(placed(&load(&config.saved_world.unwrap())), 1);
 }
 
 #[test]
@@ -362,12 +356,7 @@ fn a_crash_doesnt_hide_that_saving_failed() {
     let folder = config.saved_world.clone().unwrap();
     // Takes the name of a file the server needs.
     std::fs::create_dir(folder.join("world.journal.tmp")).unwrap();
-    let (mut end, server_end) = local_link();
-    let mut server = ServerThread::start(config, server_end).unwrap();
-    while end.receive().is_ok() {
-        std::thread::yield_now();
-    }
-    assert_eq!(server.check_started(), Some(Ok(())));
-    let error = server.stop().unwrap_err();
+
+    let error = run_until_crash(config);
     assert!(error.contains("isn't being saved"), "{error}");
 }

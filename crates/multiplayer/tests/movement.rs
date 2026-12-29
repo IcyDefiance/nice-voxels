@@ -23,10 +23,6 @@ use nice_voxels_world::{
 };
 
 const FRAME: Duration = Duration::from_micros(16_667);
-/// Channel numbers; see `untrusted.rs`.
-const HELLO: usize = 1;
-const ACTION: usize = 2;
-const WORLD: usize = 3;
 
 fn walking(x: f32, z: f32) -> WalkInput {
     WalkInput {
@@ -73,22 +69,24 @@ fn player(app: &App) -> &PredictedPlayer {
     app.world().resource::<PredictedPlayer>()
 }
 
-/// Where the server has every player.
-fn poses(server: &mut App) -> Vec<PlayerPose> {
-    let world = server.world_mut();
-    world.query::<&PlayerPose>().iter(world).copied().collect()
-}
-
 fn walk(app: &mut App, input: WalkInput) {
     let mut control = app.world_mut().resource_mut::<PlayerControl>();
     control.input = PlayerInput::Walk(input);
 }
 
-fn block(cell: IVec3) -> EditCommand {
-    EditCommand {
-        shape: EditShape::Block(cell),
-        op: EditOp::Place(WOOD),
+/// A server and a client that joined it over a slow link, which both have frames of this length.
+fn join_slowly(config: &ServerConfig, seed: u64, frame: Duration) -> (SlowLink, App, App) {
+    let (mut link, end, server_end) = SlowLink::new(seed);
+    let mut server = server::build(config, [server_end]).unwrap();
+    let mut app = join_local(end);
+    run_until("joining", &mut [&mut server, &mut app], |apps| {
+        link.step();
+        is_playing(apps[1])
+    });
+    for app in [&mut server, &mut app] {
+        fixed_time(app, frame);
     }
+    (link, server, app)
 }
 
 #[test]
@@ -113,28 +111,24 @@ fn the_frame_rate_makes_no_difference() {
     assert_eq!(tracks[0], tracks[2]);
 }
 
-/// Up to 0.15 s of delay each way, different for every message.
+/// Every message takes up to 8 frames each way.
 #[test]
 fn a_bad_connection_alone_never_corrects_anyone() {
     for seed in 0..5 {
-        let (mut link, end, server_end) = SlowLink::new(seed);
-        let mut server = server::build(&closed_config(), [server_end]).unwrap();
-        let mut app = join_local(end);
-        run_until("joining", &mut [&mut server, &mut app], |apps| {
-            link.step();
-            is_playing(apps[1])
-        });
+        let (mut link, mut server, mut app) = join_slowly(&closed_config(), seed, FRAME);
         follow_route(&mut app);
-        for app in [&mut server, &mut app] {
-            fixed_time(app, FRAME);
-        }
         for _ in 0..1000 {
             app.update();
             link.step();
             server.update();
         }
         assert_eq!(player(&app).corrections(), 0);
-        app.world_mut().remove_resource::<Track>();
+
+        // The server follows closely behind.
+        let feet = poses(&mut server)[0].feet;
+        let recent = app.world().resource::<Track>().0.iter().rev().take(20);
+        let nearest = recent.map(|at| at.distance(feet)).fold(f64::MAX, f64::min);
+        assert!(nearest < 1e-4, "{nearest}");
     }
 }
 
@@ -168,7 +162,11 @@ fn blocks_in_someones_way_leave_everyone_agreeing() {
                 let feet = player(&app).state().feet.floor().as_ivec3();
                 for y in -1..4 {
                     for z in -3..4 {
-                        edit(&mut builder, block(feet + ivec3(0, y, z)));
+                        let command = EditCommand {
+                            shape: EditShape::Block(feet + ivec3(0, y, z)),
+                            op: EditOp::Place(WOOD),
+                        };
+                        edit(&mut builder, command);
                     }
                 }
             }
@@ -257,11 +255,10 @@ impl Cheater {
 
 #[test]
 fn impossible_positions_are_corrected() {
-    let mut cheater = Cheater::join(closed_config());
-    let start = cheater.feet();
-    for claim in [start + DVec3::X * 50.0, DVec3::NAN, DVec3::INFINITY] {
+    for lie in [DVec3::X * 50.0, DVec3::NAN, DVec3::INFINITY] {
         let mut cheater = Cheater::join(closed_config());
-        cheater.moves(PlayerInput::default(), 3, claim);
+        let start = cheater.feet();
+        cheater.moves(PlayerInput::default(), 3, start + lie);
         cheater.update(2);
         assert!(cheater.feet().distance(start) < 0.1);
         let (ticks, state) = cheater.correction().unwrap();
@@ -313,12 +310,7 @@ fn flying_can_be_forbidden() {
         assert_eq!(cheater.feet().y > start.y + 5.0, flying);
 
         // An honest client doesn't try, so it isn't corrected.
-        let (end, server_end) = local_link();
-        let mut server = server::build(&config, [server_end]).unwrap();
-        let mut app = join_local(end);
-        run_until("joining", &mut [&mut server, &mut app], |apps| {
-            is_playing(apps[1])
-        });
+        let (mut server, mut app) = server_and_client(&config);
         for app in [&mut server, &mut app] {
             fixed_time(app, FRAME);
         }
@@ -329,6 +321,8 @@ fn flying_can_be_forbidden() {
         }
         assert_eq!(player(&app).corrections(), 0);
         assert_eq!(player(&app).state().flying, flying);
+        let height = poses(&mut server)[0].feet.y - start.y;
+        assert_eq!(height > 5.0, flying, "{height}");
     }
 }
 
@@ -345,23 +339,23 @@ fn nobody_builds_into_players() {
     run_until("joining", &mut [&mut server, &mut a, &mut b], |apps| {
         is_playing(apps[1]) && is_playing(apps[2])
     });
-    // B walks 2 m away from A.
-    walk(&mut b, walking(1.0, 0.0));
     for app in [&mut server, &mut a, &mut b] {
         fixed_time(app, FRAME);
     }
     let mut run = |a: &mut App, b: &mut App, frames| {
         for _ in 0..frames {
-            [&mut *a, &mut *b, &mut server]
-                .into_iter()
-                .for_each(App::update);
+            update_all(&mut [a, b, &mut server]);
         }
     };
+
+    // B walks away from A.
+    walk(&mut b, walking(1.0, 0.0));
     run(&mut a, &mut b, 30);
     walk(&mut b, WalkInput::default());
     run(&mut a, &mut b, 30);
     let (a_feet, b_feet) = (player(&a).state().feet, player(&b).state().feet);
     assert!(a_feet.distance(b_feet) > 1.5);
+
     let voxel_at = |p: DVec3| (p / VOXEL_SIZE).floor().as_ivec3();
     let world = client_world(&a);
     for (feet, placed) in [
@@ -370,13 +364,7 @@ fn nobody_builds_into_players() {
         ((a_feet + b_feet) / 2.0, true),
     ] {
         let at = voxel_at(feet + DVec3::Y * 1.2);
-        edit(
-            &mut a,
-            EditCommand {
-                shape: EditShape::Voxel(at),
-                op: EditOp::Place(WOOD),
-            },
-        );
+        edit(&mut a, wood_at(at));
         run(&mut a, &mut b, 10);
         assert_eq!(world.voxel(0, at) == WOOD, placed, "{at}");
     }
@@ -404,21 +392,12 @@ fn edge_of_reach(state: &PlayerState) -> [IVec3; 2] {
 #[test]
 fn reach_is_exact_while_moving() {
     for (seed, rate) in [(0, 60), (1, 20), (2, 144)] {
-        let (mut link, end, server_end) = SlowLink::new(seed);
         let config = ServerConfig {
             edit_limits: EditLimits::default(),
             ..closed_config()
         };
-        let mut server = server::build(&config, [server_end]).unwrap();
-        let mut app = join_local(end);
-        run_until("joining", &mut [&mut server, &mut app], |apps| {
-            link.step();
-            is_playing(apps[1])
-        });
         let frame = Duration::from_secs(1) / rate;
-        for app in [&mut server, &mut app] {
-            fixed_time(app, frame);
-        }
+        let (mut link, mut server, mut app) = join_slowly(&config, seed, frame);
         walk(
             &mut app,
             WalkInput {
@@ -433,10 +412,7 @@ fn reach_is_exact_while_moving() {
             if i < 200 && i % 20 == 0 {
                 let [last, next] = edge_of_reach(player(&app).state());
                 for (voxel, list) in [(last, &mut reached), (next, &mut missed)] {
-                    let command = EditCommand {
-                        shape: EditShape::Voxel(voxel),
-                        op: EditOp::Place(WOOD),
-                    };
+                    let command = wood_at(voxel);
                     // As in the game, where clicks are sent in the frame they're made in.
                     app.world_mut().write_message(EditRequest(command));
                     app.world_mut().run_schedule(Update);
