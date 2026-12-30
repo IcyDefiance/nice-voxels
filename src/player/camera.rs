@@ -13,7 +13,7 @@ use crate::screens::Screen;
 const SMOOTHING: f64 = 0.06;
 /// The furthest the view may lag behind the eye while it glides over steps, in metres.
 const VIEW_LAG: f64 = 0.8;
-/// Players who are moved further than this at once, in metres, see the new place right away.
+/// Players whom a correction moves further than this, in metres, see the new place right away.
 const JUMP: f64 = 3.0;
 
 /// Moving the camera with the player, in `RunFixedMainLoop`.
@@ -21,20 +21,20 @@ const JUMP: f64 = 3.0;
 pub struct CameraSystems;
 
 pub(super) fn plugin(app: &mut App) {
-    let playing = in_state(Screen::Gameplay).and_then(resource_exists::<PredictedPlayer>);
+    let playing = in_state(Screen::Gameplay)
+        .and_then(resource_exists::<PredictedPlayer>)
+        .and_then(resource_exists::<View>);
     app.add_systems(OnEnter(Screen::Gameplay), start)
         .add_systems(
             FixedUpdate,
-            follow_body
-                .after(MovementSystems)
-                .run_if(playing.clone().and_then(resource_exists::<View>)),
+            follow_body.after(MovementSystems).run_if(playing.clone()),
         )
         .add_systems(
             RunFixedMainLoop,
             place_camera
                 .in_set(CameraSystems)
                 .in_set(RunFixedMainLoopSystems::AfterFixedMainLoop)
-                .run_if(playing.and_then(resource_exists::<View>)),
+                .run_if(playing),
         );
 }
 
@@ -61,6 +61,7 @@ impl View {
     /// back.
     fn follow(&mut self, before: &PlayerState, now: &PlayerState, shift: DVec3) {
         self.previous = self.current;
+
         // Leave the view where it was, and let it glide from there.
         let mut sudden = eye_height(now.crouching) - eye_height(before.crouching);
         if before.grounded && now.grounded {
@@ -68,11 +69,13 @@ impl View {
         }
         self.offset.y = (self.offset.y - sudden).clamp(-VIEW_LAG, VIEW_LAG);
         self.offset += shift;
+        if self.offset.length() > JUMP {
+            *self = Self::new(now);
+            return;
+        }
+
         self.offset *= (-TICK / SMOOTHING).exp();
         self.current = now.eye() + self.offset;
-        if self.current.distance(self.previous) > JUMP && !now.flying {
-            *self = Self::new(now);
-        }
     }
 }
 
@@ -157,7 +160,28 @@ mod tests {
             view.follow(&state(0.0), &state(0.0), DVec3::ZERO);
         }
         assert!(view.current.x < 1e-3);
-        view.follow(&state(0.0), &state(50.0), DVec3::ZERO);
-        assert_eq!((view.previous.x, view.current.x), (50.0, 50.0));
+
+        // Flying or not.
+        for flying in [false, true] {
+            let now = PlayerState {
+                flying,
+                ..state(0.0)
+            };
+            let mut view = View::new(&state(4.0));
+            view.follow(&now, &now, DVec3::X * 4.0);
+            assert_eq!((view.previous.x, view.current.x), (0.0, 0.0));
+        }
+    }
+
+    /// However fast, as that isn't a correction.
+    #[test]
+    fn the_view_keeps_up_with_flying() {
+        let state = |x| PlayerState {
+            flying: true,
+            ..PlayerState::at(DVec3::X * x)
+        };
+        let mut view = View::new(&state(0.0));
+        view.follow(&state(0.0), &state(33.0), DVec3::ZERO);
+        assert_eq!((view.previous.x, view.current.x), (0.0, 33.0));
     }
 }

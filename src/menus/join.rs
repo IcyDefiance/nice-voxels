@@ -1,10 +1,8 @@
 //! The menu for joining a server by its address.
 
-use bevy::{
-    input::common_conditions::input_just_pressed, input_focus::AutoFocus, prelude::*,
-    text::EditableText, ui_widgets::Activate,
-};
+use bevy::{input_focus::AutoFocus, prelude::*, text::EditableText, ui_widgets::Activate};
 
+use super::{enter_pressed, go_back_on_click};
 use crate::{
     menus::Menu,
     session::{self, Play},
@@ -16,14 +14,7 @@ pub(super) fn plugin(app: &mut App) {
     app.add_systems(OnEnter(Menu::Join), spawn_join_menu);
     app.add_systems(
         Update,
-        (
-            go_back.run_if(input_just_pressed(KeyCode::Escape)),
-            join.run_if(
-                input_just_pressed(KeyCode::Enter)
-                    .or_else(input_just_pressed(KeyCode::NumpadEnter)),
-            ),
-        )
-            .run_if(in_state(Menu::Join)),
+        join.run_if(in_state(Menu::Join).and_then(enter_pressed)),
     );
 }
 
@@ -59,23 +50,16 @@ fn connect_on_click(_: On<Activate>, mut commands: Commands) {
     commands.run_system_cached(join);
 }
 
+/// Joins the server at the address typed, if there is one.
 fn join(
     mut commands: Commands,
     field: Single<&EditableText, With<AddressField>>,
     mut last: ResMut<LastAddress>,
 ) {
-    let address = field.value().to_string().trim().to_string();
+    let address = field.value().to_string().trim().to_owned();
     if address.is_empty() {
         return;
     }
     last.0.clone_from(&address);
     commands.queue(|world: &mut World| session::play(world, Play::Join(address)));
-}
-
-fn go_back_on_click(_: On<Activate>, mut next_menu: ResMut<NextState<Menu>>) {
-    next_menu.set(Menu::Main);
-}
-
-fn go_back(mut next_menu: ResMut<NextState<Menu>>) {
-    next_menu.set(Menu::Main);
 }

@@ -6,7 +6,7 @@ tags: [bevy, engine, architecture]
 resource: https://bevyengine.org
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-30T00:10:31Z"
+  at: "2026-12-30T03:21:44Z"
 ---
 
 # Engine
@@ -26,15 +26,16 @@ The scaffold comes from the Bevy New 2D template, with its 2D demo removed. `src
 | Module | Purpose |
 | --- | --- |
 | `screens` | Top-level `Screen` state: `Title`, `Loading`, `Gameplay`. |
-| `menus` | `Menu` state: main, join, settings, credits and pause menus. |
+| `menus` | `Menu` state: the menus, and going back from each (`Menu::back`). |
 | `theme` | Shared UI widgets, colours and button interaction sounds. |
 | `asset_tracking` | Loads asset resources up front; the loading screen waits on them and on joining the server. |
 | `audio` | Plays sound effects, and applies the global volume to sounds that are already playing. |
+| `flags` | Reads the command line, which can skip the title screen. |
 | `session` | Starts the server for playing alone or hosting, connects to it or another, and returns to the title screen when that ends. The world and its edits come from the `nice-voxels-multiplayer` crate; see [Networking](/tech/networking.md). |
-| `player` | Turns mouse and keys into movement, and keeps the camera at the player's eye. See [Player movement](/tech/player-movement.md). |
+| `player` | Turns mouse and keys into movement, locks the cursor while playing, and keeps the camera at the player's eye. See [Player movement](/tech/player-movement.md). |
 | `players` | Draws the other players. |
 | `editing` | Aims at the world, holds the build mode and material, and turns clicks into edit commands. |
-| `voxel_world` | Draws the voxel world during gameplay: chunk streaming, rebuilding edited chunks, light, sky and the locked cursor. |
+| `voxel_world` | Draws the voxel world during gameplay: chunk streaming, rebuilding edited chunks, light, sky and fog. |
 | `dev_tools` | Dev builds only: logs state changes, toggles the UI debug overlay with the backquote key. |
 
 `Update` systems are ordered in `AppSystems` sets (`RecordInput`, `Simulate`, `Update`). Gameplay systems that must stop while paused go in `PausableSystems`.

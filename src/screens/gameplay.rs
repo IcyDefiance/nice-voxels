@@ -1,28 +1,20 @@
-//! The screen state for the main gameplay.
+//! Pausing during gameplay. The game is paused for as long as a menu is open.
 
 use bevy::{input::common_conditions::input_just_pressed, prelude::*};
 
 use crate::{Pause, menus::Menu, screens::Screen};
 
 pub(super) fn plugin(app: &mut App) {
-    // Toggle pause on key press.
+    let p = || input_just_pressed(KeyCode::KeyP);
+    let escape = input_just_pressed(KeyCode::Escape);
     app.add_systems(
         Update,
         (
-            (pause, spawn_pause_overlay, open_pause_menu).run_if(
-                in_state(Screen::Gameplay)
-                    .and_then(in_state(Menu::None))
-                    .and_then(
-                        input_just_pressed(KeyCode::KeyP)
-                            .or_else(input_just_pressed(KeyCode::Escape)),
-                    ),
-            ),
-            close_menu.run_if(
-                in_state(Screen::Gameplay)
-                    .and_then(not(in_state(Menu::None)))
-                    .and_then(input_just_pressed(KeyCode::KeyP)),
-            ),
-        ),
+            pause.run_if(in_state(Menu::None).and_then(p().or_else(escape))),
+            // The menus handle Escape themselves, as it goes back to the one before.
+            close_menu.run_if(not(in_state(Menu::None)).and_then(p())),
+        )
+            .run_if(in_state(Screen::Gameplay)),
     );
     app.add_systems(OnExit(Screen::Gameplay), (close_menu, unpause));
     app.add_systems(
@@ -31,15 +23,14 @@ pub(super) fn plugin(app: &mut App) {
     );
 }
 
-fn unpause(mut next_pause: ResMut<NextState<Pause>>) {
-    next_pause.set(Pause(false));
-}
-
-fn pause(mut next_pause: ResMut<NextState<Pause>>) {
+/// Opens the pause menu, and darkens the world behind it.
+fn pause(
+    mut commands: Commands,
+    mut next_pause: ResMut<NextState<Pause>>,
+    mut next_menu: ResMut<NextState<Menu>>,
+) {
     next_pause.set(Pause(true));
-}
-
-fn spawn_pause_overlay(mut commands: Commands) {
+    next_menu.set(Menu::Pause);
     commands.spawn_scene(bsn! {
         #PauseOverlay
         Node {
@@ -52,8 +43,8 @@ fn spawn_pause_overlay(mut commands: Commands) {
     });
 }
 
-fn open_pause_menu(mut next_menu: ResMut<NextState<Menu>>) {
-    next_menu.set(Menu::Pause);
+fn unpause(mut next_pause: ResMut<NextState<Pause>>) {
+    next_pause.set(Pause(false));
 }
 
 fn close_menu(mut next_menu: ResMut<NextState<Menu>>) {

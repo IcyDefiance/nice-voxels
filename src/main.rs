@@ -1,15 +1,7 @@
 //! The game: windows, menus, drawing and controls. Worlds and players are simulated by
 //! `nice-voxels-multiplayer`, also when playing alone.
 //!
-//! These flags skip the title screen:
-//!
-//! ```sh
-//! cargo run -- --world <name>           # play alone in a world, made if there is none
-//! cargo run -- --host [port]            # let others join; add --world to choose the world
-//! cargo run -- --join <address>[:port]  # join a server
-//! ```
-//!
-//! With `--no-flying`, players in worlds that this game runs can only walk.
+//! `cargo run -- --help` lists the flags, which can start a world or join a server right away.
 
 // Support configuring Bevy lints within code.
 #![cfg_attr(bevy_lint, feature(register_tool), register_tool(bevy))]
@@ -21,6 +13,7 @@ mod audio;
 #[cfg(feature = "dev")]
 mod dev_tools;
 mod editing;
+mod flags;
 mod menus;
 mod player;
 mod players;
@@ -80,17 +73,11 @@ fn main() -> AppExit {
     #[cfg(feature = "benchmark")]
     if voxel_world::benchmark::requested() {
         app.add_plugins(voxel_world::benchmark::plugin);
+    } else {
+        app.add_plugins(flags::plugin);
     }
-
-    if std::env::args().any(|a| a == "--no-flying") {
-        let mut world = app.world_mut().resource_mut::<session::NewWorld>();
-        world.0.flying = false;
-    }
-    if let Some(how) = session::requested(std::env::args().skip(1)) {
-        app.add_systems(PostStartup, move |world: &mut World| {
-            session::play(world, how.clone());
-        });
-    }
+    #[cfg(not(feature = "benchmark"))]
+    app.add_plugins(flags::plugin);
 
     app.configure_sets(
         Update,

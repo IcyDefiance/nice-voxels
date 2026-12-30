@@ -1,4 +1,4 @@
-//! The title screen that appears when the game starts.
+//! The title screen, which appears when the game starts. All it shows is the main menu.
 
 use bevy::prelude::*;
 

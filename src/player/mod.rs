@@ -14,6 +14,7 @@ use bevy::prelude::*;
 
 #[cfg(feature = "benchmark")]
 pub use camera::CameraSystems;
+pub use controls::cursor_is_locked;
 
 pub(super) fn plugin(app: &mut App) {
     app.add_plugins((camera::plugin, controls::plugin));
@@ -26,6 +27,7 @@ mod tests {
     use bevy::{
         input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollPixelsPerLine},
         time::TimeUpdateStrategy,
+        window::PrimaryWindow,
     };
     use nice_voxels_multiplayer::{client::SimWorld, movement::PredictedPlayer};
     use nice_voxels_world::player::{PlayerState, feel::EYE_HEIGHT};
@@ -39,7 +41,8 @@ mod tests {
 
     const FRAME: Duration = Duration::from_micros(16_667);
 
-    fn app() -> App {
+    /// Right before gameplay starts.
+    fn loaded() -> App {
         let mut app = session::test_app_with(|app: &mut App| {
             app.add_plugins(super::plugin)
                 .init_resource::<ButtonInput<KeyCode>>()
@@ -55,6 +58,11 @@ mod tests {
             .resource_mut::<NextState<Screen>>()
             .set(Screen::Gameplay);
         app.insert_resource(TimeUpdateStrategy::ManualDuration(FRAME));
+        app
+    }
+
+    fn app() -> App {
+        let mut app = loaded();
         run(&mut app, 30);
         app
     }
@@ -87,6 +95,15 @@ mod tests {
         *cameras.single(world).unwrap()
     }
 
+    /// Otherwise the wrong chunks would load first.
+    #[test]
+    fn the_first_frame_is_seen_from_the_player() {
+        let mut app = loaded();
+        let eye = state(&app).eye().as_vec3();
+        run(&mut app, 1);
+        assert!(camera(&mut app).translation.distance(eye) < 0.1);
+    }
+
     #[test]
     fn keys_move_the_body_and_the_camera_follows() {
         let mut app = app();
@@ -101,9 +118,10 @@ mod tests {
         let eye = camera(&mut app).translation.as_dvec3() - end.feet;
         assert!((eye.y - EYE_HEIGHT).abs() < 1e-3, "{eye}");
 
-        // However short the press, the player jumps.
+        // However short the press, the player jumps, even if it ends before the next tick.
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(FRAME / 8));
         hold(&mut app, &[KeyCode::Space], 1);
-        run(&mut app, 5);
+        run(&mut app, 24);
         assert!(!state(&app).grounded);
     }
 
@@ -130,5 +148,29 @@ mod tests {
         run(&mut app, 120);
         let landed = state(&app);
         assert!(landed.grounded && !landed.flying);
+    }
+
+    #[test]
+    fn the_mouse_turns_the_view_only_in_the_focused_game() {
+        let mut app = app();
+        let window = app
+            .world_mut()
+            .spawn((Window::default(), PrimaryWindow))
+            .id();
+        // The cursor gets locked first.
+        run(&mut app, 1);
+        let before = camera(&mut app).rotation;
+        app.world_mut()
+            .resource_mut::<AccumulatedMouseMotion>()
+            .delta = vec2(50.0, 0.0);
+        run(&mut app, 1);
+        let turned = camera(&mut app).rotation;
+        assert!(before.angle_between(turned) > 0.01);
+
+        app.world_mut().get_mut::<Window>(window).unwrap().focused = false;
+        run(&mut app, 1);
+        let left = camera(&mut app).rotation;
+        run(&mut app, 3);
+        assert_eq!(camera(&mut app).rotation, left);
     }
 }

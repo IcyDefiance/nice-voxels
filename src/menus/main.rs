@@ -2,6 +2,7 @@
 
 use bevy::{prelude::*, ui_widgets::Activate};
 
+use super::open;
 use crate::{menus::Menu, session::Notice, theme::widget};
 
 pub(super) fn plugin(app: &mut App) {
@@ -9,41 +10,25 @@ pub(super) fn plugin(app: &mut App) {
 }
 
 fn spawn_main_menu(mut commands: Commands, notice: Res<Notice>) {
-    let notice = notice.0.clone().unwrap_or_default();
+    let notice: Vec<_> = notice.0.iter().cloned().map(widget::label).collect();
     commands.spawn_scene(bsn! {
         @widget::ui_root("Main Menu")
         GlobalZIndex(2)
         DespawnOnExit<Menu>(Menu::Main)
         Children [
-            @widget::label(notice)
+            {notice}
             --
-            @widget::button("Play", open_worlds_menu)
+            @widget::button("Play", open(Menu::Worlds))
             --
-            @widget::button("Join", open_join_menu)
+            @widget::button("Join", open(Menu::Join))
             --
-            @widget::button("Settings", open_settings_menu)
+            @widget::button("Settings", open(Menu::Settings))
             --
-            @widget::button("Credits", open_credits_menu)
+            @widget::button("Credits", open(Menu::Credits))
             --
             @widget::button("Exit", exit_app)
         ]
     });
-}
-
-fn open_worlds_menu(_: On<Activate>, mut next_menu: ResMut<NextState<Menu>>) {
-    next_menu.set(Menu::Worlds);
-}
-
-fn open_join_menu(_: On<Activate>, mut next_menu: ResMut<NextState<Menu>>) {
-    next_menu.set(Menu::Join);
-}
-
-fn open_settings_menu(_: On<Activate>, mut next_menu: ResMut<NextState<Menu>>) {
-    next_menu.set(Menu::Settings);
-}
-
-fn open_credits_menu(_: On<Activate>, mut next_menu: ResMut<NextState<Menu>>) {
-    next_menu.set(Menu::Credits);
 }
 
 fn exit_app(_: On<Activate>, mut app_exit: MessageWriter<AppExit>) {

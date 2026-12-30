@@ -24,31 +24,34 @@ pub struct ChunkMesh {
 ///
 /// Normals and colours go in already compressed, in the formats Bevy's `compress_normals` and
 /// `quantize_colors` would make, because those passes took more time than the meshing itself.
-pub fn build(quads: &[Vec<Quad>; 6], colors_by_voxel: &MaterialColors) -> Option<ChunkMesh> {
+pub fn build(quads: &[Vec<Quad>; 6], material_colors: &MaterialColors) -> Option<ChunkMesh> {
     let count: usize = quads.iter().map(Vec::len).sum();
     if count == 0 {
         return None;
     }
+
     let face_normals = face_normals();
     let mut positions = Vec::with_capacity(count * 4);
     let mut normals = Vec::with_capacity(count * 4);
     let mut colors = Vec::with_capacity(count * 4);
     let mut indices = Vec::with_capacity(count * 6);
-    for (i, list) in quads.iter().enumerate() {
-        let face = Face::from(i as u8);
-        for quad in list {
+    for ((side, quads), normal) in quads.iter().enumerate().zip(face_normals) {
+        let face = Face::from(side as u8);
+        for quad in quads {
             let first = positions.len() as u32;
-            indices.extend([0, 1, 2, 1, 3, 2].map(|i| first + i));
+            indices.extend([0, 1, 2, 1, 3, 2].map(|corner| first + corner));
             let corners = face.vertices_packed(*quad);
-            positions.extend(corners.map(|v| UVec3::from(v.xyz()).as_vec3()));
-            normals.extend([face_normals[i]; 4]);
-            colors.extend([colors_by_voxel.get(Voxel::from_number(quad.voxel_id() as u16)); 4]);
+            positions.extend(corners.map(|corner| UVec3::from(corner.xyz()).as_vec3()));
+            normals.extend([normal; 4]);
+            let material = Voxel::from_number(quad.voxel_id() as u16);
+            colors.extend([material_colors.get(material); 4]);
         }
     }
+    // `Aabb::enclosing` would do the same, but makes this function 28% slower.
     let (min, max) = positions
         .iter()
-        .fold((Vec3::MAX, Vec3::MIN), |(lo, hi), &p| {
-            (lo.min(p), hi.max(p))
+        .fold((Vec3::MAX, Vec3::MIN), |(min, max), &position| {
+            (min.min(position), max.max(position))
         });
 
     let mut mesh = Mesh::new(
@@ -150,6 +153,14 @@ mod tests {
 
     use super::*;
 
+    /// A chunk on the ground, and what's around it.
+    fn ground() -> (Chunk, [FaceMask; 6]) {
+        let terrain = Hills::new(1, 30.0, [2, 3, 4, 5].map(Voxel::from_number));
+        let y = terrain.height(0, 0).div_euclid(CHUNK_SIZE as i32);
+        let pos = ChunkPos::new(0, y, 0);
+        (terrain.chunk(0, pos), border_masks(&terrain, 0, pos, 2))
+    }
+
     fn materials() -> MaterialRegistry {
         registered_by(nice_voxels_mods::plugin).materials().clone()
     }
@@ -187,6 +198,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(mesh.quads, 6);
+        // Too small, and the chunk would vanish while part of it is still in view.
+        let size = Vec3::splat(CHUNK_SIZE as f32);
+        assert_eq!(mesh.aabb, Aabb::from_min_max(Vec3::ZERO, size));
+
         let Some(VertexAttributeValues::Float32x3(positions)) =
             mesh.mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {
@@ -203,10 +218,8 @@ mod tests {
 
     #[test]
     fn terrain_mesh_fits_its_chunk() {
-        let terrain = Hills::new(1, 30.0, [2, 3, 4, 5].map(Voxel::from_number));
-        let pos = ChunkPos::new(0, terrain.height(0, 0).div_euclid(CHUNK_SIZE as i32), 0);
-        let borders = border_masks(&terrain, 0, pos, 2);
-        let mesh = mesh(&terrain.chunk(0, pos), &borders).unwrap();
+        let (chunk, borders) = ground();
+        let mesh = mesh(&chunk, &borders).unwrap();
         assert!(Vec3::from(mesh.aabb.min()).min_element() >= 0.0);
         assert!(Vec3::from(mesh.aabb.max()).max_element() <= CHUNK_SIZE as f32);
         // 4 vertices of 20 bytes and 6 two-byte indices.
@@ -219,11 +232,9 @@ mod tests {
         use bevy::mesh::AttributeQuantization;
 
         let materials = materials();
-        let terrain = Hills::new(1, 30.0, [2, 3, 4, 5].map(Voxel::from_number));
-        let pos = ChunkPos::new(0, terrain.height(0, 0).div_euclid(CHUNK_SIZE as i32), 0);
+        let (chunk, borders) = ground();
         let mut mesher = ChunkMesher::new();
-        let chunk = terrain.chunk(0, pos);
-        mesher.mesh(&chunk, &border_masks(&terrain, 0, pos, 2));
+        mesher.mesh(&chunk, &borders);
         let fast = build(mesher.quads(), &MaterialColors::new(&materials))
             .unwrap()
             .mesh;

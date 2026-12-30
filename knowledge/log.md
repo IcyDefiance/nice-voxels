@@ -2,6 +2,9 @@
 
 ## 2026-12-29
 
+* **Building**: Clicks only edit while the cursor is locked, so clicking on the game's window to return to it [no longer digs](/decisions/building-controls.md).
+* **Player movement**: Other players [move evenly](/tech/player-movement.md) instead of speeding up and slowing down with each update. Corrections of your own place by more than 3 m show at once.
+* **Engine**: Wrong command-line flags are explained on the title screen. Esc cancels loading, and [every menu](/tech/engine.md#app-structure) goes back in the same way.
 * **Engine**: Menu buttons only react to the left mouse button, and report it with Bevy's `Activate` event. A missing asset no longer keeps the [loading screen](/tech/engine.md#app-structure) open forever.
 * **Networking**: The server program reads its flags with `clap`, so a flag without its value is an error instead of taking the next flag as the value.
 

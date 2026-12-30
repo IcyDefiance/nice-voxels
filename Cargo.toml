@@ -25,6 +25,7 @@ nice-voxels-world = { path = "crates/world" }
 binary-greedy-meshing = "0.6.4"
 # Use only the features we need to improve compile time and size
 bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui", "audio"] }
+clap = { version = "4.6", features = ["derive"] }
 # Compile out low-severity logs to improve performance.
 # Remove these features if you want to profile your game with tracy.
 # (see <https://github.com/bevyengine/bevy/blob/main/docs/profiling.md#tracy-profiler>)
