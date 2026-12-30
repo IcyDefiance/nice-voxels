@@ -448,7 +448,7 @@ fn transform(node: Node) -> Transform {
 
 #[cfg(test)]
 mod tests {
-    use bevy::state::app::StatesPlugin;
+    use bevy::{platform::collections::HashSet, state::app::StatesPlugin};
     use nice_voxels_base::terrain::Hills;
     use nice_voxels_world::{EditCommand, EditOp, EditShape, EditedWorld, Voxel, VoxelPos};
 
@@ -667,16 +667,20 @@ mod tests {
 
         let nodes = streamer(&app).queue.clone();
         dig_in(&mut app, &nodes, 1);
-        while !streamer(&app).queue.is_empty() {
+        // Once a job has read a chunk's voxels, change them again. How many jobs run at once
+        // depends on the computer.
+        let mut seen = HashSet::new();
+        let mut count = 0;
+        while !streamer(&app).jobs.is_empty() {
+            while !streamer(&app).jobs.values().all(Task::is_finished) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let jobs = streamer(&app).jobs.keys().copied();
+            let new: Vec<Node> = jobs.filter(|&node| seen.insert(node)).collect();
+            count += dig_in(&mut app, &new, 2);
             app.update();
         }
-
-        // Once these have read the voxels, change them again.
-        let nodes: Vec<Node> = streamer(&app).jobs.keys().copied().collect();
-        while !streamer(&app).jobs.values().all(Task::is_finished) {
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        assert!(dig_in(&mut app, &nodes, 2) > 10);
+        assert!(count > 10);
 
         settle(&mut app);
         app.update();

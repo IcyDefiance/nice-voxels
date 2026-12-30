@@ -124,7 +124,7 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 - [x] src/session.rs @ eb369ac129ce
 - [x] src/voxel_world/mod.rs @ a9d8f0a65652
 - [x] src/voxel_world/chunk_mesh.rs @ d4cbc7a8e01e
-- [x] src/voxel_world/streaming.rs @ 4335d638d4bc
+- [x] src/voxel_world/streaming.rs @ 805eaf556a11
 - [x] src/voxel_world/environment.rs @ 315ec05b405a
 - [x] src/voxel_world/benchmark.rs @ 98eae7e2a43d
 - [x] src/player/mod.rs @ ff6d0d9e4cdf
