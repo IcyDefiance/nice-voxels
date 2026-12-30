@@ -109,7 +109,8 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 
 ## Game: app and shared parts
 
-- [x] src/main.rs @ 29eabaf23ff9
+- [x] src/main.rs @ 78b1ab098620
+- [x] src/flags.rs @ 7726b9e0310e
 - [x] src/asset_tracking.rs @ b7f2c2d21979
 - [x] src/audio.rs @ 487cebacacbe
 - [x] src/dev_tools.rs @ a65af3cd38dc
@@ -120,36 +121,36 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 
 ## Game: world and players
 
-- [ ] src/session.rs
-- [ ] src/voxel_world/mod.rs
-- [ ] src/voxel_world/chunk_mesh.rs
-- [ ] src/voxel_world/streaming.rs
-- [ ] src/voxel_world/environment.rs
-- [ ] src/voxel_world/benchmark.rs
-- [ ] src/player/mod.rs
-- [ ] src/player/controls.rs
-- [ ] src/player/camera.rs
-- [ ] src/players.rs
-- [ ] src/editing/mod.rs
+- [x] src/session.rs @ eb369ac129ce
+- [x] src/voxel_world/mod.rs @ a9d8f0a65652
+- [x] src/voxel_world/chunk_mesh.rs @ d4cbc7a8e01e
+- [x] src/voxel_world/streaming.rs @ 4335d638d4bc
+- [x] src/voxel_world/environment.rs @ 315ec05b405a
+- [x] src/voxel_world/benchmark.rs @ 98eae7e2a43d
+- [x] src/player/mod.rs @ ff6d0d9e4cdf
+- [x] src/player/controls.rs @ 9a3ea4dd2db1
+- [x] src/player/camera.rs @ c9498c7cb1af
+- [x] src/players.rs @ 895153c0557e
+- [x] src/editing/mod.rs @ 99667cb737a0
+- [x] src/editing/hud.rs @ 493cb51b1466
 
 ## Game: screens and menus
 
-- [ ] src/screens/mod.rs
-- [ ] src/screens/title.rs
-- [ ] src/screens/loading.rs
-- [ ] src/screens/gameplay.rs
-- [ ] src/menus/mod.rs
-- [ ] src/menus/main.rs
-- [ ] src/menus/worlds.rs
-- [ ] src/menus/join.rs
-- [ ] src/menus/pause.rs
-- [ ] src/menus/settings.rs
-- [ ] src/menus/credits.rs
+- [x] src/screens/mod.rs @ 3d549b46eb85
+- [x] src/screens/title.rs @ b379aeaf3b95
+- [x] src/screens/loading.rs @ be441aed8dc0
+- [x] src/screens/gameplay.rs @ 4b9c737514f3
+- [x] src/menus/mod.rs @ 734361580a4e
+- [x] src/menus/main.rs @ 0258d10631fd
+- [x] src/menus/worlds.rs @ db961f696d71
+- [x] src/menus/join.rs @ b6ac2f5fd46e
+- [x] src/menus/pause.rs @ 500f73fb9737
+- [x] src/menus/settings.rs @ 906097e9b239
+- [x] src/menus/credits.rs @ 3102ddf1c050
 
 ## Ideas for later
 
 - `crates/world/src/face_mask.rs`: once `u64::deposit_bits` and `extract_bits` are stable in Rust, they can replace `spread_bits` and `compact_bits`.
-- `crates/world/src/mesh.rs`: `ChunkMesher::quads` returns its lists in the order of the meshing library. Asking for the quads of a `Face` would be clearer. Decide it when reviewing `src/voxel_world/chunk_mesh.rs`, which uses them most.
 - `crates/multiplayer/src/client.rs`: a bad server can fill a client's memory once it's playing: with edits in new places all the time, or with valid replicon messages such as endless players, or new values for a tick that never comes, which replicon keeps. The edits need a limit on the size of a whole world, so decide it together with `MAX_JOIN_CHUNKS` (below).
 - Make everything a mod, including things like the world crate.
 - `crates/world/src/player/`: maybe make it a crate and a mod of its own.
@@ -160,3 +161,4 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 - `MAX_JOIN_CHUNKS` in `crates/multiplayer/src/protocol.rs`: find out how reasonable it is, and whether servers are likely to have that many edited chunks. Loading only the edits in view (above) would remove the need for it, or make it much smaller.
 - Restore a backup from the list of worlds, instead of copying files by hand as `knowledge/tech/saving.md` describes. It could show when each backup was made, set the current save and journal aside first so that it can be undone, and offer it when a world is damaged and won't open. `backups::list` already returns the times.
 - Consider other UI libraries for the menus, such as `bevy-react`, before building much more UI, like restoring backups (above).
+- `src/menus/settings.rs`: save the settings, as they're forgotten when the game closes. Best done once there are more of them, such as mouse speed and view distance. It needs a decision on where to keep the file.

@@ -5,14 +5,14 @@ description: "How players edit the world for now: a locked cursor, left click re
 tags: [building, controls, editing, decision]
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-25T01:48:31Z"
+  at: "2026-12-30T03:10:28Z"
 ---
 
 # Decision
 
 Decided by the maintainer on 2026-12-21, for the first version of in-game editing.
 
-* **Cursor:** during play the cursor is locked in the middle of the screen with a crosshair, and the mouse always turns the camera. Pausing (Esc or P) frees it.
+* **Cursor:** during play the cursor is locked in the middle of the screen with a crosshair, and the mouse always turns the camera. Pausing (Esc or P) frees it, and so does switching to another window. Clicks only edit while it is locked, so the click that returns to the game does nothing.
 * **Mouse:** left click removes, right click places.
 * **Modes:** Tab switches between 1 m blocks (the default) and 0.25 m voxels. See [Two-scale building](/decisions/two-scale-building.md).
 * **Materials:** keys 1 to 8 pick from a placeholder palette: stone, dirt, grass and snow from the terrain, plus wood, brick, white and dark grey. All are plain opaque colours until there are real materials. They are the first eight that players can place, in the order [the plugins register them](/decisions/mods.md).

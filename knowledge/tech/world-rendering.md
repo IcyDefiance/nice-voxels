@@ -6,7 +6,7 @@ tags: [rendering, voxels, lod, streaming, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/src/voxel_world
 generated:
   by: claude-code/claude-opus-5-5
-  at: "2026-12-24T20:58:07Z"
+  at: "2026-12-30T02:55:54Z"
 ---
 
 # Summary
@@ -60,7 +60,7 @@ Measured 2026-12-20 with a release build on a Ryzen 9 9950X3D, drawing offscreen
 cargo run --release --no-default-features --features benchmark -- --benchmark --view 16384
 ```
 
-The options are listed in [`benchmark.rs`](https://github.com/IcyDefiance/nice-voxels/blob/main/src/voxel_world/benchmark.rs).
+`--help` after `--benchmark` lists the options. The code is in [`benchmark.rs`](https://github.com/IcyDefiance/nice-voxels/blob/main/src/voxel_world/benchmark.rs).
 
 ## Radeon 610M at 1920×1080
 

@@ -4419,6 +4419,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "binary-greedy-meshing",
+ "clap",
  "nice-voxels-base",
  "nice-voxels-modding",
  "nice-voxels-mods",

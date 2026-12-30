@@ -6,7 +6,7 @@ tags: [multiplayer, networking, architecture, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/multiplayer
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-29T01:57:36Z"
+  at: "2026-12-30T01:24:09Z"
 ---
 
 # Overview
@@ -30,7 +30,7 @@ The server program is a small crate of its own, `nice-voxels-server` (`crates/se
 # Running it
 
 * **Play** on the title screen lists the saved worlds, to play alone or host (UDP port 24250). **Join** asks for an address.
-* `--host [port]`, `--world <name>` and `--join <address>` skip the menu, which helps when testing with two windows. See [saving](/tech/saving.md#running-it) for the choice of world.
+* `--host [port]`, `--world <name>` and `--join <address>` skip the menu, which helps when testing with two windows. See [saving](/tech/saving.md#running-it) for the choice of world. If the flags are wrong, the title screen says why. `--help` lists them all.
 * `--no-flying`, for the game and the server program, makes everyone walk.
 * The server alone, which prints its options with `--help`:
 

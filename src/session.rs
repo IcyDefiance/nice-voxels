@@ -11,7 +11,6 @@ use nice_voxels_modding::Registered;
 use nice_voxels_multiplayer::{
     client::{self, ConnectTo, PredictionSystems, SessionEnded},
     link::{LocalEnd, local_link},
-    protocol::DEFAULT_PORT,
     save::worlds::Worlds,
     server::{ServerConfig, ServerThread, any_address},
 };
@@ -20,7 +19,7 @@ use crate::{AppSystems, screens::Screen};
 
 pub(super) fn plugin(app: &mut App) {
     app.add_plugins(client::plugin)
-        .init_resource::<NewWorld>()
+        .init_resource::<LocalServerConfig>()
         .init_resource::<Status>()
         .init_resource::<Notice>()
         .configure_sets(Update, PredictionSystems.in_set(AppSystems::Simulate))
@@ -49,7 +48,7 @@ pub enum Play {
 /// The world to play alone or host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorldChoice {
-    /// The one [`NewWorld`] describes, gone afterwards.
+    /// The one [`LocalServerConfig`] describes, gone afterwards.
     #[cfg_attr(not(any(test, feature = "benchmark")), expect(dead_code))]
     Unsaved,
     /// The saved world in this folder.
@@ -62,13 +61,6 @@ pub enum WorldChoice {
 #[derive(Resource)]
 pub struct SavedWorlds(pub Option<Worlds>);
 
-fn find_saved_worlds(mut commands: Commands, registered: Res<Registered>) {
-    // Tests must stay away from the player's worlds.
-    let root = Worlds::default_root().filter(|_| !cfg!(test));
-    let worlds = root.map(|root| Worlds::new(root, registered.0.clone()));
-    commands.insert_resource(SavedWorlds(worlds));
-}
-
 impl SavedWorlds {
     pub fn get(&self) -> Result<&Worlds, String> {
         let missing = || "This computer has no data folder to save worlds in".into();
@@ -76,11 +68,18 @@ impl SavedWorlds {
     }
 }
 
-/// How the servers for playing alone and hosting are set up.
-#[derive(Resource)]
-pub struct NewWorld(pub ServerConfig);
+fn find_saved_worlds(mut commands: Commands, registered: Res<Registered>) {
+    // Tests must stay away from the player's worlds.
+    let root = Worlds::default_root().filter(|_| !cfg!(test));
+    let worlds = root.map(|root| Worlds::new(root, registered.0.clone()));
+    commands.insert_resource(SavedWorlds(worlds));
+}
 
-impl Default for NewWorld {
+/// How to set up the servers that this game runs, except for the world and the port.
+#[derive(Resource)]
+pub struct LocalServerConfig(pub ServerConfig);
+
+impl Default for LocalServerConfig {
     fn default() -> Self {
         Self(ServerConfig::new(nice_voxels_mods::plugin))
     }
@@ -118,22 +117,20 @@ impl LocalServer {
 /// Goes to the loading screen and connects. If that fails, [`return_to_title`] says why.
 pub fn play(world: &mut World, how: Play) {
     world.resource_mut::<Notice>().0 = None;
-    let status = match &how {
-        Play::Join(address) => format!("Connecting to {address}..."),
-        _ => "Loading...".into(),
-    };
-    world.resource_mut::<Status>().0 = status;
     world
         .resource_mut::<NextState<Screen>>()
         .set(Screen::Loading);
+
     let (choice, port) = match how {
         Play::Join(address) => {
+            world.resource_mut::<Status>().0 = format!("Connecting to {address}...");
             client::connect(world, ConnectTo::Address(address));
             return;
         }
         Play::Host(choice, port) => (choice, Some(port)),
         Play::Alone(choice) => (choice, None),
     };
+    world.resource_mut::<Status>().0 = "Loading...".into();
     match start_server(world, choice, port) {
         Ok(server) => world.insert_resource(server),
         Err(error) => server_failed(world, &error),
@@ -157,8 +154,9 @@ fn start_server(
     let config = ServerConfig {
         listen: port.map(any_address),
         saved_world,
-        ..world.resource::<NewWorld>().0.clone()
+        ..world.resource::<LocalServerConfig>().0.clone()
     };
+
     let (end, server_end) = local_link();
     Ok(LocalServer {
         thread: ServerThread::start(config, server_end)?,
@@ -191,41 +189,10 @@ fn connect_when_ready(world: &mut World) {
     }
 }
 
-/// Reads `--host [port]`, `--world <name>` or `--join <address>` from the command line, to skip the
-/// menu. `--world` alone plays alone, and with `--host` it chooses the world.
-pub fn requested(args: impl IntoIterator<Item = String>) -> Option<Play> {
-    let mut args = args.into_iter().peekable();
-    let (mut port, mut name) = (None, None);
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--host" => {
-                let given = args.peek().and_then(|port| port.parse().ok());
-                if given.is_some() {
-                    args.next();
-                }
-                port = Some(given.unwrap_or(DEFAULT_PORT));
-            }
-            "--world" => name = args.next(),
-            "--join" => return args.next().map(Play::Join),
-            _ => {}
-        }
-    }
-    if port.is_none() && name.is_none() {
-        return None;
-    }
-    let choice = WorldChoice::Named(name.unwrap_or_else(|| "default".into()));
-    Some(match port {
-        Some(port) => Play::Host(choice, port),
-        None => Play::Alone(choice),
-    })
-}
-
 /// Disconnects, and stops the server if this game runs it. The title screen says if that went wrong.
 fn leave(world: &mut World) {
     client::disconnect(world);
-    if let Some(server) = world.remove_resource::<LocalServer>()
-        && let Err(error) = server.thread.stop()
-    {
+    if let Err(error) = stop_server(world) {
         let mut notice = world.resource_mut::<Notice>();
         let before = notice.0.take().map(|n| n + "\n").unwrap_or_default();
         notice.0 = Some(before + &error);
@@ -234,10 +201,15 @@ fn leave(world: &mut World) {
 
 /// Closing the window saves too, and waits for it.
 fn stop_server_on_exit(world: &mut World) {
-    if let Some(server) = world.remove_resource::<LocalServer>()
-        && let Err(error) = server.thread.stop()
-    {
+    if let Err(error) = stop_server(world) {
         error!("{error}");
+    }
+}
+
+fn stop_server(world: &mut World) -> Result<(), String> {
+    match world.remove_resource::<LocalServer>() {
+        Some(server) => server.thread.stop(),
+        None => Ok(()),
     }
 }
 
@@ -288,7 +260,7 @@ pub fn update_until(app: &mut App, mut done: impl FnMut(&mut App) -> bool) {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::{path::Path, time::Instant};
 
     use nice_voxels_modding::registered_by;
     use nice_voxels_multiplayer::{
@@ -304,8 +276,35 @@ mod tests {
         Worlds::new(folder, registered_by(nice_voxels_mods::plugin))
     }
 
-    fn playing(app: &mut App) -> bool {
+    fn is_playing(app: &mut App) -> bool {
         app.world().contains_resource::<SimWorld>()
+    }
+
+    fn is_at_title(app: &mut App) -> bool {
+        *app.world().resource::<State<Screen>>() == Screen::Title
+    }
+
+    fn go_to(app: &mut App, screen: Screen) {
+        app.world_mut()
+            .resource_mut::<NextState<Screen>>()
+            .set(screen);
+        app.update();
+    }
+
+    fn status(app: &App) -> &str {
+        &app.world().resource::<Status>().0
+    }
+
+    fn notice(app: &App) -> Option<&str> {
+        app.world().resource::<Notice>().0.as_deref()
+    }
+
+    /// Tries to play, and returns what the title screen says about it.
+    fn why_not(app: &mut App, how: Play) -> String {
+        play(app.world_mut(), how);
+        update_until(app, |app| notice(app).is_some());
+        assert!(!app.world().contains_resource::<LocalServer>());
+        notice(app).unwrap().into()
     }
 
     #[test]
@@ -313,32 +312,22 @@ mod tests {
         let mut host = test_app();
         // Port 0 picks a free one.
         play(host.world_mut(), Play::Host(WorldChoice::Unsaved, 0));
-        update_until(&mut host, playing);
+        assert_eq!(status(&host), "Loading...");
+        update_until(&mut host, is_playing);
         let port = host.world().resource::<LocalServer>().port().unwrap();
+        let address = format!("127.0.0.1:{port}");
         let mut guest = test_app();
-        play(guest.world_mut(), Play::Join(format!("127.0.0.1:{port}")));
-        update_until(&mut guest, playing);
+        play(guest.world_mut(), Play::Join(address.clone()));
+        assert_eq!(status(&guest), format!("Connecting to {address}..."));
+        update_until(&mut guest, is_playing);
 
         // The host quits to the title screen, which ends it for the guest too.
-        host.world_mut()
-            .resource_mut::<NextState<Screen>>()
-            .set(Screen::Title);
-        host.update();
-        assert!(!playing(&mut host));
+        go_to(&mut host, Screen::Title);
+        assert!(!is_playing(&mut host));
         assert!(!host.world().contains_resource::<LocalServer>());
-        update_until(&mut guest, |app| {
-            *app.world().resource::<State<Screen>>() == Screen::Title
-        });
-        let notice = guest.world().resource::<Notice>().0.as_deref();
-        assert_eq!(notice, Some("The server was closed."));
-        assert_eq!(host.world().resource::<Notice>().0, None);
-    }
-
-    fn quit(app: &mut App) {
-        app.world_mut()
-            .resource_mut::<NextState<Screen>>()
-            .set(Screen::Title);
-        app.update();
+        assert_eq!(notice(&host), None);
+        update_until(&mut guest, is_at_title);
+        assert_eq!(notice(&guest), Some("The server was closed."));
     }
 
     /// The player returns to where they were.
@@ -351,24 +340,22 @@ mod tests {
         for round in 0..3 {
             let choice = WorldChoice::Named("Mine".into());
             play(app.world_mut(), Play::Alone(choice));
-            update_until(&mut app, playing);
+            update_until(&mut app, is_playing);
             starts.push(app.world().resource::<WorldSettings>().start.feet);
             // The second time, the player leaves before the world is shown.
             if round != 1 {
-                app.world_mut()
-                    .resource_mut::<NextState<Screen>>()
-                    .set(Screen::Gameplay);
+                go_to(&mut app, Screen::Gameplay);
                 let velocity = if round == 0 {
                     Vec3::Y * 200.0
                 } else {
                     Vec3::ZERO
                 };
                 app.world_mut().resource_mut::<PlayerControl>().input = PlayerInput::Fly(velocity);
-                let started = std::time::Instant::now();
+                let started = Instant::now();
                 update_until(&mut app, |_| started.elapsed().as_millis() > 200);
             }
-            quit(&mut app);
-            assert_eq!(app.world().resource::<Notice>().0, None);
+            go_to(&mut app, Screen::Title);
+            assert_eq!(notice(&app), None);
         }
         assert!(starts[1].y > starts[0].y + 10.0, "{starts:?}");
         assert!(starts[1].distance(starts[2]) < 0.1, "{starts:?}");
@@ -377,19 +364,39 @@ mod tests {
     }
 
     #[test]
-    fn closing_the_game_stops_the_server() {
+    fn playing_alone_is_closed_to_others() {
+        let mut app = test_app();
+        play(app.world_mut(), Play::Alone(WorldChoice::Unsaved));
+        update_until(&mut app, is_playing);
+        assert_eq!(app.world().resource::<LocalServer>().port(), None);
+    }
+
+    /// Whether the player closes the game or cancels, and whether or not the world has loaded.
+    #[test]
+    fn leaving_stops_the_server() {
         let temp = tempfile::tempdir().unwrap();
         let folder = worlds_in(temp.path()).create("Mine", 1, 30.0).unwrap();
-        let mut app = test_app();
-        let choice = WorldChoice::Folder(folder.clone());
-        play(app.world_mut(), Play::Alone(choice));
-        update_until(&mut app, playing);
-        let registry = app.world().resource::<Registered>().0.clone();
-        assert!(files::open(&folder, &registry).is_err());
-        app.world_mut().write_message(AppExit::Success);
-        app.update();
-        // Only once the server let go of it.
-        files::open(&folder, &registry).unwrap();
+        for (loaded, close) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut app = test_app();
+            let choice = WorldChoice::Folder(folder.clone());
+            play(app.world_mut(), Play::Alone(choice));
+            if loaded {
+                update_until(&mut app, is_playing);
+                let registry = app.world().resource::<Registered>().0.clone();
+                assert!(files::open(&folder, &registry).is_err());
+            }
+            if close {
+                app.world_mut().write_message(AppExit::Success);
+                app.update();
+            } else {
+                app.update();
+                go_to(&mut app, Screen::Title);
+            }
+            // Only once the server let go of it.
+            let registry = app.world().resource::<Registered>().0.clone();
+            files::open(&folder, &registry).unwrap();
+            assert_eq!(notice(&app), None);
+        }
     }
 
     /// Has the game's mods, and one that crashes a while after someone joined.
@@ -407,59 +414,43 @@ mod tests {
     #[test]
     fn a_crash_of_the_server_is_explained() {
         let mut app = test_app();
-        app.world_mut().resource_mut::<NewWorld>().0.mods = crashing_mods;
+        app.world_mut().resource_mut::<LocalServerConfig>().0.mods = crashing_mods;
         play(app.world_mut(), Play::Alone(WorldChoice::Unsaved));
-        update_until(&mut app, |app| {
-            app.world().contains_resource::<LocalServer>()
-        });
         update_until(&mut app, |app| {
             !app.world().contains_resource::<LocalServer>()
         });
-        assert_eq!(*app.world().resource::<State<Screen>>(), Screen::Title);
+        assert!(is_at_title(&mut app));
         // Unsaved worlds are lost anyway, so it says nothing about that.
-        let notice = app.world().resource::<Notice>().0.as_deref();
-        assert_eq!(notice, Some("The server stopped.\nThe server crashed."));
+        assert_eq!(
+            notice(&app),
+            Some("The server stopped.\nThe server crashed.")
+        );
     }
 
     #[test]
-    fn a_damaged_world_is_explained() {
+    fn failing_to_start_is_explained() {
         let temp = tempfile::tempdir().unwrap();
         let folder = worlds_in(temp.path()).create("Mine", 1, 30.0).unwrap();
         std::fs::write(folder.join("world.save"), "nonsense").unwrap();
-        let mut app = test_app();
-        play(app.world_mut(), Play::Alone(WorldChoice::Folder(folder)));
-        update_until(&mut app, |app| app.world().resource::<Notice>().0.is_some());
-        let notice = app.world().resource::<Notice>().0.clone().unwrap();
-        assert!(notice.contains("can't be loaded"), "{notice}");
-        assert!(!app.world().contains_resource::<LocalServer>());
-    }
-
-    #[test]
-    fn a_taken_port_is_explained() {
         let socket = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
-        let port = socket.local_addr().unwrap().port();
-        let mut app = test_app();
-        play(app.world_mut(), Play::Host(WorldChoice::Unsaved, port));
-        update_until(&mut app, |app| app.world().resource::<Notice>().0.is_some());
-        let notice = app.world().resource::<Notice>().0.clone().unwrap();
-        assert!(notice.starts_with("Couldn't start the server"), "{notice}");
-    }
+        let taken = socket.local_addr().unwrap().port();
 
-    #[test]
-    fn command_line() {
-        let read = |args: &str| requested(args.split_whitespace().map(String::from));
-        assert_eq!(read(""), None);
-        let named = |name: &str| WorldChoice::Named(name.into());
-        assert_eq!(
-            read("--host"),
-            Some(Play::Host(named("default"), DEFAULT_PORT))
-        );
-        assert_eq!(read("--host 5"), Some(Play::Host(named("default"), 5)));
-        for args in ["--host --world a", "--world a --host"] {
-            assert_eq!(read(args), Some(Play::Host(named("a"), DEFAULT_PORT)));
+        let mut app = test_app();
+        // Tests have no folder for saved worlds.
+        let named = WorldChoice::Named("Mine".into());
+        for (how, reason) in [
+            (Play::Alone(WorldChoice::Folder(folder)), "can't be loaded"),
+            (Play::Alone(named), "no data folder"),
+            (Play::Host(WorldChoice::Unsaved, taken), &taken.to_string()),
+        ] {
+            let notice = why_not(&mut app, how);
+            assert!(notice.starts_with("Couldn't start the server"), "{notice}");
+            assert!(notice.contains(reason), "{notice}");
+            update_until(&mut app, is_at_title);
         }
-        assert_eq!(read("--world a --host 5"), Some(Play::Host(named("a"), 5)));
-        assert_eq!(read("--world a"), Some(Play::Alone(named("a"))));
-        assert_eq!(read("--join a:5"), Some(Play::Join("a:5".into())));
+
+        play(app.world_mut(), Play::Alone(WorldChoice::Unsaved));
+        update_until(&mut app, is_playing);
+        assert_eq!(notice(&app), None);
     }
 }

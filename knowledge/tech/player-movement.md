@@ -6,7 +6,7 @@ tags: [player, movement, collision, multiplayer, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/world/src/player
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-24T22:37:51Z"
+  at: "2026-12-30T03:04:27Z"
 ---
 
 # Overview
@@ -49,7 +49,7 @@ The reasons are in [the decision](/decisions/player-movement.md).
 
 # The view
 
-The camera is blended between ticks. After a step, crouching or a correction it stays where it was and catches up, with a time constant of 0.06 s, and never lags more than 0.8 m (`VIEW_LAG`). Changes of more than 3 m are shown at once.
+The camera is blended between ticks. After a step, crouching or a correction it stays where it was and catches up, with a time constant of 0.06 s, and never lags more than 0.8 m (`VIEW_LAG`). Corrections of more than 3 m (`JUMP`) are shown at once.
 
 While paused, keys are ignored but the body still falls, as the server's world doesn't stop.
 
@@ -85,7 +85,7 @@ cargo run --release -p nice-voxels-multiplayer --example measure_movement
 
 * **Drawing and aiming still use `f32`,** so both get shaky far from the origin, although walking doesn't. See [travelling far](/tech/world-rendering.md#known-issues).
 * **A client that stops sending ticks hangs where it is,** even in the air, until it sends more or is disconnected.
-* **After lost messages, others see a player pause and catch up.** Nothing smooths that beyond the usual blending.
+* **After lost messages, others see a player pause and catch up.** Places come every 50 ms, and bodies glide to each over 75 ms (`GLIDE` in `src/players.rs`), which only hides small delays.
 * While the view glides over a step, reach on screen is off by as much as the view lags, mostly 0.25 m or less.
 * **A changed client can edit through walls** within reach. The server checks the distance, but not whether something is in the way. See [the issue](https://github.com/IcyDefiance/nice-voxels/issues/10).
 

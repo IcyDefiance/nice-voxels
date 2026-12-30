@@ -4,14 +4,8 @@
 //! cargo run --release --no-default-features --features benchmark -- --benchmark [flags]
 //! ```
 //!
-//! - `--view <m>`: view radius (default 512).
-//! - `--detail <m>`: full-detail radius (default 128).
-//! - `--relief <m>`: height range of the terrain (default 30).
-//! - `--shadows <m>`: shadow distance, 0 for none (default 300).
-//! - `--size <width>x<height>`: resolution (default 2560x1440).
-//! - `--screenshots <folder>`: save a picture from each phase.
-//!
-//! Set `WGPU_ADAPTER_NAME` to part of a GPU's name to choose between several.
+//! With `--help`, it lists the flags. Set `WGPU_ADAPTER_NAME` to part of a GPU's name to choose
+//! between several.
 //!
 //! It loads the world, holds still, makes edits and times how long they take to show, then flies
 //! straight at 50 m/s and 200 m/s.
@@ -34,31 +28,76 @@ use bevy::{
         view::screenshot::{Screenshot, save_to_disk},
     },
 };
+use clap::Parser;
 use nice_voxels_base::terrain::Hills;
 use nice_voxels_modding::Registered;
 use nice_voxels_multiplayer::{
     client::{EditRequest, WorldSettings},
     server::{EditLimits, ServerConfig},
 };
-use nice_voxels_world::{EditCommand, EditOp, EditShape, VOXEL_SIZE_F32, Voxel};
+use nice_voxels_world::{CHUNK_SIZE, EditCommand, EditOp, EditShape, VOXEL_SIZE_F32, Voxel};
 
-use super::streaming::EditTiming;
-use super::{VoxelViewSettings, environment::set_up_camera, streaming::ChunkStreamer};
+use super::{
+    VoxelViewSettings,
+    streaming::{ChunkStreamer, EditTiming},
+};
 use crate::{
     AppSystems,
     player::CameraSystems,
     screens::Screen,
-    session::{self, NewWorld, Play, WorldChoice},
+    session::{self, LocalServerConfig, Notice, Play, WorldChoice},
 };
 
-/// Frames to draw before measuring, so one-off work like compiling shaders isn't counted.
+/// Frames to draw after loading before measuring, so one-off work like compiling shaders isn't
+/// counted.
 const WARM_UP_FRAMES: u32 = 200;
 /// How far above the ground the camera starts, in metres.
 const START_HEIGHT: f32 = 20.0;
-/// How long to measure each phase after loading.
+/// How far above the ground the camera flies, in metres.
+const FLY_HEIGHT: f32 = 40.0;
+/// How long to stand still, and to fly at each speed.
 const PHASE: Duration = Duration::from_secs(10);
 /// Give up if the world hasn't loaded by then.
 const LOAD_LIMIT: Duration = Duration::from_secs(300);
+/// Edits in each edit phase.
+const EDITS: u32 = 40;
+/// Frames from one edit to the next. An edit shows in the frame after it's made.
+const EDIT_EVERY: u32 = 3;
+
+// The comments on the fields are also what `--help` shows.
+/// Measures drawing the voxel world, without a window
+#[derive(Parser)]
+struct Flags {
+    /// Measure instead of starting the game
+    #[arg(long)]
+    benchmark: bool,
+    /// View radius in metres
+    #[arg(long, value_name = "METRES", default_value_t = 512.0)]
+    view: f32,
+    /// Full-detail radius in metres
+    #[arg(long, value_name = "METRES", default_value_t = 128.0)]
+    detail: f32,
+    /// Height range of the terrain in metres
+    #[arg(long, value_name = "METRES", default_value_t = 30.0)]
+    relief: f32,
+    /// Shadow distance in metres, 0 for none
+    #[arg(long, value_name = "METRES", default_value_t = 300.0)]
+    shadows: f32,
+    /// Resolution
+    #[arg(long, value_name = "WIDTHxHEIGHT", default_value = "2560x1440", value_parser = parse_size)]
+    size: UVec2,
+    /// Save a picture from each phase in this folder
+    #[arg(long, value_name = "FOLDER")]
+    screenshots: Option<PathBuf>,
+}
+
+fn parse_size(text: &str) -> Result<UVec2, &'static str> {
+    let size = text.split_once('x').and_then(|(width, height)| {
+        let size = uvec2(width.parse().ok()?, height.parse().ok()?);
+        (size.min_element() > 0).then_some(size)
+    });
+    size.ok_or("expected something like 1920x1080")
+}
 
 /// Whether the command line asks for a benchmark.
 pub fn requested() -> bool {
@@ -67,79 +106,122 @@ pub fn requested() -> bool {
 
 /// Replaces the window and menus with a benchmark run.
 pub fn plugin(app: &mut App) {
-    let mut view = VoxelViewSettings {
-        view_radius: 512.0,
+    let flags = Flags::parse();
+    debug_assert!(flags.benchmark);
+
+    app.insert_resource(VoxelViewSettings {
+        view_radius: flags.view,
+        detail_radius: flags.detail,
+        shadow_distance: flags.shadows,
         ..default()
-    };
-    let mut world = ServerConfig {
-        relief: 30.0,
+    })
+    .insert_resource(LocalServerConfig(ServerConfig {
+        relief: flags.relief,
         // It edits from far away.
         edit_limits: EditLimits::NONE,
-        ..NewWorld::default().0
-    };
-    let mut size = uvec2(2560, 1440);
-    let mut screenshots = None;
-    let mut args = std::env::args().skip(1).filter(|a| a != "--benchmark");
-    while let Some(flag) = args.next() {
-        let value = args
-            .next()
-            .unwrap_or_else(|| panic!("{flag} needs a value"));
-        let number = || value.parse::<f32>().expect("expected a number");
-        match flag.as_str() {
-            "--view" => view.view_radius = number(),
-            "--detail" => view.detail_radius = number(),
-            "--relief" => world.relief = number(),
-            "--shadows" => view.shadow_distance = number(),
-            "--size" => {
-                let (w, h) = value.split_once('x').expect("expected <width>x<height>");
-                size = uvec2(w.parse().unwrap(), h.parse().unwrap());
-            }
-            "--screenshots" => screenshots = Some(PathBuf::from(value)),
-            _ => panic!("unknown flag {flag}"),
-        }
-    }
-    app.insert_resource(view)
-        .insert_resource(NewWorld(world))
-        .insert_resource(Benchmark {
-            size,
-            screenshots,
-            target: Handle::default(),
-            phase: Phase::Load,
-            started: Instant::now(),
-            last_frame: Instant::now(),
-            warm_up: WARM_UP_FRAMES,
-            frames: Vec::new(),
-            backlog: 0,
-            memory_before: gpu_memory(),
-        })
-        .add_plugins((
-            ScheduleRunnerPlugin::run_loop(Duration::ZERO),
-            RenderDiagnosticsPlugin,
-            MeshAllocatorDiagnosticPlugin,
-        ))
-        .add_systems(PostStartup, start)
-        // The benchmark moves the camera itself. The player stands on the ground meanwhile.
-        .configure_sets(RunFixedMainLoop, CameraSystems.run_if(|| false))
-        .add_systems(
-            OnEnter(Screen::Gameplay),
-            (place_camera.after(set_up_camera), start_clock),
-        )
-        .add_systems(
-            Update,
+        ..LocalServerConfig::default().0
+    }))
+    .insert_resource(Benchmark {
+        size: flags.size,
+        screenshots: flags.screenshots,
+        target: Handle::default(),
+        phase: Phase::Load,
+        started: Instant::now(),
+        last_frame: Instant::now(),
+        skip: 0,
+        edit_frame: 0,
+        frames: Vec::new(),
+        backlog: 0,
+        memory_before: None,
+    })
+    .add_plugins((
+        ScheduleRunnerPlugin::run_loop(Duration::ZERO),
+        RenderDiagnosticsPlugin,
+        MeshAllocatorDiagnosticPlugin,
+    ))
+    .add_systems(PostStartup, start)
+    // The benchmark moves the camera itself. The player stands on the ground meanwhile.
+    .configure_sets(RunFixedMainLoop, CameraSystems.run_if(|| false))
+    .add_systems(OnEnter(Screen::Gameplay), (find_ground, start_clock))
+    .add_systems(
+        Update,
+        (
             run.before(AppSystems::Simulate)
                 .run_if(resource_exists::<ChunkStreamer>),
-        );
+            give_up.run_if(resource_changed::<Notice>),
+        ),
+    );
+}
+
+/// What an edit phase changes, [`EDITS`] times, alternately placing and removing.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum EditCase {
+    Inside,
+    Face,
+    Corner,
+}
+
+impl EditCase {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Inside => "voxel inside a chunk",
+            Self::Face => "voxel on a chunk face",
+            Self::Corner => "1 m block where 8 chunks meet",
+        }
+    }
+
+    /// Where to edit, just above the ground near the starting point.
+    fn shape(self, terrain: &Hills) -> EditShape {
+        let size = CHUNK_SIZE as i32;
+        let above = |x, z| ivec3(x, terrain.height(x, z) + 1, z);
+        match self {
+            Self::Inside => EditShape::Voxel(above(size / 2, size / 2)),
+            Self::Face => EditShape::Voxel(above(size - 1, size / 2)),
+            Self::Corner => {
+                // Only odd multiples of 62 fall inside a 1 m cell; even ones are on the 1 m grid.
+                let ground = terrain.height(size, size);
+                let mut k = (ground as f32 / size as f32).round() as i32;
+                if k % 2 == 0 {
+                    k += if ground > k * size { 1 } else { -1 };
+                }
+                EditShape::block_at(ivec3(size, k * size, size))
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Phase {
     Load,
     Still,
-    /// Editing, in one of [`EDIT_CASES`].
-    Edit(usize),
+    Edit(EditCase),
     /// At this many metres per second.
-    Fly(f32),
+    Fly(u32),
     Done,
+}
+
+impl Phase {
+    fn name(self) -> String {
+        match self {
+            Self::Load => "load".into(),
+            Self::Still => "still".into(),
+            Self::Edit(case) => format!("edit {}", case.name()),
+            Self::Fly(speed) => format!("fly {speed} m/s"),
+            Self::Done => "done".into(),
+        }
+    }
+
+    fn next(self) -> Self {
+        match self {
+            Self::Load => Self::Still,
+            Self::Still => Self::Edit(EditCase::Inside),
+            Self::Edit(EditCase::Inside) => Self::Edit(EditCase::Face),
+            Self::Edit(EditCase::Face) => Self::Edit(EditCase::Corner),
+            Self::Edit(EditCase::Corner) => Self::Fly(50),
+            Self::Fly(50) => Self::Fly(200),
+            Self::Fly(_) | Self::Done => Self::Done,
+        }
+    }
 }
 
 #[derive(Resource)]
@@ -150,7 +232,10 @@ struct Benchmark {
     phase: Phase,
     started: Instant,
     last_frame: Instant,
-    warm_up: u32,
+    /// Frames to draw before measuring.
+    skip: u32,
+    /// Frames since this edit phase began.
+    edit_frame: u32,
     /// Frame times in this phase, in milliseconds.
     frames: Vec<f64>,
     /// Missing chunks, added up over this phase's frames.
@@ -158,6 +243,47 @@ struct Benchmark {
     /// In MiB.
     memory_before: Option<u32>,
 }
+
+impl Benchmark {
+    /// Restarts the clock, so that whatever happened before isn't counted.
+    fn restart_clock(&mut self) {
+        self.started = Instant::now();
+        self.last_frame = self.started;
+    }
+
+    /// Prints this phase's frame times, if it has any.
+    fn report_frames(&mut self) {
+        let count = self.frames.len();
+        if count == 0 {
+            return;
+        }
+        self.frames.sort_by(f64::total_cmp);
+        let at = |share: f64| self.frames[((count - 1) as f64 * share) as usize];
+        println!(
+            "{}: {count} frames; median {:.2} ms, 99% {:.2} ms, worst {:.2} ms; {:.0} chunks behind",
+            self.phase.name(),
+            at(0.5),
+            at(0.99),
+            at(1.0),
+            self.backlog as f64 / count as f64,
+        );
+    }
+
+    fn start_next_phase(&mut self) {
+        if self.phase == Phase::Load {
+            self.skip = WARM_UP_FRAMES;
+        }
+        self.phase = self.phase.next();
+        self.edit_frame = 0;
+        self.frames.clear();
+        self.backlog = 0;
+        self.restart_clock();
+    }
+}
+
+/// The untouched ground, only to know how high it is.
+#[derive(Resource)]
+struct Ground(Hills);
 
 /// Points the camera at an image and skips the menus.
 fn start(
@@ -173,159 +299,145 @@ fn start(
     commands
         .entity(*camera)
         .insert(RenderTarget::Image(benchmark.target.clone().into()));
-    commands.queue(|world: &mut World| session::play(world, Play::Alone(WorldChoice::Unsaved)));
+
     println!("{} at {}x{}", adapter.name, size.x, size.y);
+    if adapter.name.contains("NVIDIA") {
+        benchmark.memory_before = gpu_memory();
+    }
+
+    commands.queue(|world: &mut World| session::play(world, Play::Alone(WorldChoice::Unsaved)));
 }
 
-/// The untouched ground, only to know how high it is.
-fn hills(world: &WorldSettings) -> Hills {
+/// Stops if the world couldn't start, or the server failed.
+fn give_up(notice: Res<Notice>, mut exit: MessageWriter<AppExit>) {
+    if let Some(problem) = &notice.0 {
+        eprintln!("{problem}");
+        exit.write(AppExit::error());
+    }
+}
+
+/// Puts the camera above the ground.
+fn find_ground(
+    mut commands: Commands,
+    mut camera: Single<&mut Transform, With<Camera3d>>,
+    world: Res<WorldSettings>,
+) {
     const ANY: Voxel = Voxel::from_number(1);
-    Hills::new(world.seed, world.relief, [ANY; 4])
-}
-
-fn place_camera(mut camera: Single<&mut Transform, With<Camera3d>>, world: Res<WorldSettings>) {
-    let ground = hills(&world).height(0, 0) as f32 * VOXEL_SIZE_F32;
-    **camera = Transform::from_xyz(0.0, ground + START_HEIGHT, 0.0)
+    let ground = Hills::new(world.seed, world.relief, [ANY; 4]);
+    let height = ground.height(0, 0) as f32 * VOXEL_SIZE_F32;
+    **camera = Transform::from_xyz(0.0, height + START_HEIGHT, 0.0)
         .looking_to(vec3(1.0, -0.15, 1.0), Vec3::Y);
+    commands.insert_resource(Ground(ground));
 }
 
 fn start_clock(mut benchmark: ResMut<Benchmark>) {
-    benchmark.started = Instant::now();
-    benchmark.last_frame = Instant::now();
+    benchmark.restart_clock();
 }
 
 fn run(
     mut commands: Commands,
     mut benchmark: ResMut<Benchmark>,
     streamer: Res<ChunkStreamer>,
-    world: Res<WorldSettings>,
+    ground: Res<Ground>,
     registered: Res<Registered>,
     mut camera: Single<&mut Transform, With<Camera3d>>,
+    screenshots: Query<(), With<Screenshot>>,
     diagnostics: Res<DiagnosticsStore>,
-    mut exit: MessageWriter<AppExit>,
-    mut terrain: Local<Option<Hills>>,
     mut edits: MessageWriter<EditRequest>,
-    mut edit_frame: Local<u32>,
+    mut exit: MessageWriter<AppExit>,
 ) {
+    // Saving a screenshot stalls a frame, so skip that one too.
+    if !screenshots.is_empty() {
+        benchmark.skip = benchmark.skip.max(1);
+        return;
+    }
+    if benchmark.skip > 0 {
+        benchmark.skip -= 1;
+        benchmark.restart_clock();
+        return;
+    }
+
     let now = Instant::now();
     let frame = now - benchmark.last_frame;
-    benchmark.last_frame = now;
     let elapsed = now - benchmark.started;
+    benchmark.last_frame = now;
 
     match benchmark.phase {
         Phase::Load => {
             benchmark.frames.push(frame.as_secs_f64() * 1e3);
-            if streamer.is_settled() {
-                let (chunks, quads) = streamer.drawn();
-                println!(
-                    "load: {:.2} s; {chunks} meshes, {:.2} M quads",
-                    elapsed.as_secs_f64(),
-                    quads as f64 / 1e6
-                );
-            } else if elapsed > LOAD_LIMIT {
-                println!("load: gave up with {} chunks to go", streamer.backlog());
-                exit.write(AppExit::error());
-                return;
-            } else {
+            if !streamer.is_settled() {
+                if elapsed > LOAD_LIMIT {
+                    println!("load: gave up with {} chunks to go", streamer.backlog());
+                    exit.write(AppExit::error());
+                }
                 return;
             }
-        }
-        Phase::Still if benchmark.warm_up > 0 => {
-            benchmark.warm_up -= 1;
-            benchmark.started = now;
-            benchmark.frames.clear();
-            return;
+
+            let (chunks, quads) = streamer.drawn();
+            println!(
+                "load: {:.2} s; {chunks} meshes, {:.2} M quads",
+                elapsed.as_secs_f64(),
+                quads as f64 / 1e6
+            );
         }
         Phase::Still | Phase::Fly(_) => {
             benchmark.frames.push(frame.as_secs_f64() * 1e3);
             benchmark.backlog += streamer.backlog();
             if let Phase::Fly(speed) = benchmark.phase {
-                // Follow the ground from a steady height, and look along the path.
-                let step = vec3(1.0, 0.0, 0.3).normalize() * speed * frame.as_secs_f32();
-                camera.translation += step;
-                let terrain = terrain.get_or_insert_with(|| hills(&world));
-                let voxel = (camera.translation / VOXEL_SIZE_F32).as_ivec3();
-                let target = terrain.height(voxel.x, voxel.z) as f32 * VOXEL_SIZE_F32 + 40.0;
-                let blend = (frame.as_secs_f32() * 2.0).min(1.0);
-                camera.translation.y += (target - camera.translation.y) * blend;
+                fly(&mut camera, &ground.0, speed as f32, frame.as_secs_f32());
             }
             if elapsed < PHASE {
                 return;
             }
         }
         Phase::Edit(case) => {
-            let terrain = terrain.get_or_insert_with(|| hills(&world));
-            if edit_frame.is_multiple_of(EDIT_EVERY) {
-                let n = *edit_frame / EDIT_EVERY;
-                if n < EDITS {
-                    let brick = registered.0.materials().number("base:brick").unwrap();
-                    let op = if n.is_multiple_of(2) {
-                        EditOp::Place(brick)
-                    } else {
-                        EditOp::Remove
-                    };
-                    let shape = edit_shape(case, terrain);
-                    edits.write(EditRequest(EditCommand { shape, op }));
-                }
+            let edit = benchmark.edit_frame / EDIT_EVERY;
+            if edit < EDITS && benchmark.edit_frame.is_multiple_of(EDIT_EVERY) {
+                let op = if edit.is_multiple_of(2) {
+                    EditOp::Place(registered.0.materials().number("base:brick").unwrap())
+                } else {
+                    EditOp::Remove
+                };
+                let shape = case.shape(&ground.0);
+                edits.write(EditRequest(EditCommand { shape, op }));
             }
-            *edit_frame += 1;
-            if *edit_frame < EDITS * EDIT_EVERY + EDIT_EVERY {
+
+            // Leave time for the last one to show.
+            benchmark.edit_frame += 1;
+            if benchmark.edit_frame < (EDITS + 1) * EDIT_EVERY {
                 return;
             }
-            *edit_frame = 0;
+
             let timings = streamer.edit_timings();
             let recent = timings.len().saturating_sub(EDITS as usize);
-            report_edits(EDIT_CASES[case], &timings[recent..]);
+            report_edits(case.name(), &timings[recent..]);
         }
         Phase::Done => {
-            // Leave time to save the last screenshot.
-            if elapsed > Duration::from_secs(2) {
-                exit.write(AppExit::Success);
-            }
+            exit.write(AppExit::Success);
             return;
         }
     }
 
-    // The phase is over.
-    let name = match benchmark.phase {
-        Phase::Fly(speed) => format!("fly {speed} m/s"),
-        Phase::Edit(case) => format!("edit {}", EDIT_CASES[case]),
-        phase => format!("{phase:?}").to_lowercase(),
-    };
-    let count = benchmark.frames.len();
-    if count > 0 {
-        benchmark.frames.sort_by(f64::total_cmp);
-        let at = |share: f64| benchmark.frames[((count - 1) as f64 * share) as usize];
-        println!(
-            "{name}: {count} frames; median {:.2} ms, 99% {:.2} ms, worst {:.2} ms; {:.0} chunks behind",
-            at(0.5),
-            at(0.99),
-            at(1.0),
-            benchmark.backlog as f64 / count as f64,
-        );
-    }
+    benchmark.report_frames();
     if benchmark.phase == Phase::Still {
         report_gpu(&diagnostics, benchmark.memory_before);
     }
     if let Some(folder) = &benchmark.screenshots {
-        let path = folder.join(format!("{}.png", name.replace([' ', '/'], "-")));
+        let name = benchmark.phase.name().replace([' ', '/'], "-");
         commands
             .spawn(Screenshot::image(benchmark.target.clone()))
-            .observe(save_to_disk(path));
+            .observe(save_to_disk(folder.join(format!("{name}.png"))));
     }
-    benchmark.phase = match benchmark.phase {
-        Phase::Load => Phase::Still,
-        Phase::Still => Phase::Edit(0),
-        Phase::Edit(case) if case + 1 < EDIT_CASES.len() => Phase::Edit(case + 1),
-        Phase::Edit(_) => Phase::Fly(50.0),
-        Phase::Fly(50.0) => Phase::Fly(200.0),
-        _ => Phase::Done,
-    };
-    // Restart the clock, so the time spent reporting isn't counted as a slow frame.
-    benchmark.started = Instant::now();
-    benchmark.last_frame = benchmark.started;
-    benchmark.frames.clear();
-    benchmark.backlog = 0;
+    benchmark.start_next_phase();
+}
+
+/// Moves the camera for a frame, following the ground from a steady height.
+fn fly(camera: &mut Transform, ground: &Hills, speed: f32, seconds: f32) {
+    camera.translation += vec3(1.0, 0.0, 0.3).normalize() * speed * seconds;
+    let voxel = (camera.translation / VOXEL_SIZE_F32).as_ivec3();
+    let target = ground.height(voxel.x, voxel.z) as f32 * VOXEL_SIZE_F32 + FLY_HEIGHT;
+    let blend = (seconds * 2.0).min(1.0);
+    camera.translation.y += (target - camera.translation.y) * blend;
 }
 
 fn report_gpu(diagnostics: &DiagnosticsStore, memory_before: Option<u32>) {
@@ -366,37 +478,6 @@ fn gpu_memory() -> Option<u32> {
     text.lines().next()?.trim().parse().ok()
 }
 
-/// What the edit phases change, each [`EDITS`] times, alternately placing and removing.
-const EDIT_CASES: [&str; 3] = [
-    "voxel inside a chunk",
-    "voxel on a chunk face",
-    "1 m block where 8 chunks meet",
-];
-/// Edits in each edit phase.
-const EDITS: u32 = 40;
-/// Frames from one edit to the next. An edit shows in the frame after it's made.
-const EDIT_EVERY: u32 = 3;
-
-/// Where an edit phase edits, just above the ground near the starting point.
-fn edit_shape(case: usize, terrain: &Hills) -> EditShape {
-    let size = nice_voxels_world::CHUNK_SIZE as i32;
-    let above = |x, z| ivec3(x, terrain.height(x, z) + 1, z);
-    match case {
-        0 => EditShape::Voxel(above(size / 2, size / 2)),
-        1 => EditShape::Voxel(above(size - 1, size / 2)),
-        _ => {
-            // Only odd multiples of 62 fall inside a 1 m cell; even ones are on the 1 m grid.
-            let ground = terrain.height(size, size);
-            let mut k = (ground as f32 / size as f32).round() as i32;
-            if k % 2 == 0 {
-                k += if ground > k * size { 1 } else { -1 };
-            }
-            let corner = ivec3(size, k * size, size);
-            EditShape::block_at(corner)
-        }
-    }
-}
-
 /// Prints the median and slowest of each part of the edits' times.
 fn report_edits(name: &str, timings: &[EditTiming]) {
     if timings.is_empty() {
@@ -421,4 +502,28 @@ fn report_edits(name: &str, timings: &[EditTiming]) {
         visible / 1e3,
         visible_max / 1e3,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    use super::*;
+
+    #[test]
+    fn flags_are_read() {
+        Flags::command().debug_assert();
+        let read = |flags: &str| Flags::try_parse_from(flags.split(' '));
+
+        let flags = read("game --benchmark").unwrap();
+        let normal = VoxelViewSettings::default();
+        assert_eq!(flags.size, uvec2(2560, 1440));
+        assert_eq!(flags.detail, normal.detail_radius);
+        assert_eq!(flags.shadows, normal.shadow_distance);
+        let flags = read("game --benchmark --size 640x360 --view 100").unwrap();
+        assert_eq!((flags.size, flags.view), (uvec2(640, 360), 100.0));
+        for wrong in ["--size 640", "--size 0x360", "--viw 100", "--view abc"] {
+            assert!(read(&format!("game --benchmark {wrong}")).is_err());
+        }
+    }
 }

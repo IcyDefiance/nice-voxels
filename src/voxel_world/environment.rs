@@ -1,25 +1,26 @@
-//! Light, sky, fog, the camera's settings and the cursor.
+//! Light, sky, fog and the camera's settings.
 
 use bevy::{
     camera::{ClearColorConfig, Hdr},
     light::{CascadeShadowConfigBuilder, light_consts::lux},
     prelude::*,
-    window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
-use nice_voxels_multiplayer::client::WorldSettings;
 
 use super::VoxelViewSettings;
-use crate::{Pause, screens::Screen};
+use crate::screens::Screen;
 
 pub(super) fn plugin(app: &mut App) {
     app.add_systems(OnEnter(Screen::Gameplay), (spawn_sun, set_up_camera));
     app.add_systems(OnExit(Screen::Gameplay), reset_camera);
-    app.add_systems(Update, lock_cursor);
+}
+
+fn sky() -> Color {
+    Color::srgb_u8(150, 190, 230)
 }
 
 fn spawn_sun(mut commands: Commands, settings: Res<VoxelViewSettings>) {
     let shadows = settings.shadow_distance > 0.0;
-    commands.spawn((
+    let mut sun = commands.spawn((
         Name::new("Sun"),
         DespawnOnExit(Screen::Gameplay),
         DirectionalLight {
@@ -27,38 +28,29 @@ fn spawn_sun(mut commands: Commands, settings: Res<VoxelViewSettings>) {
             shadow_maps_enabled: shadows,
             ..default()
         },
-        CascadeShadowConfigBuilder {
-            first_cascade_far_bound: 20.0,
-            maximum_distance: if shadows {
-                settings.shadow_distance
-            } else {
-                100.0
-            },
-            ..default()
-        }
-        .build(),
         Transform::default().looking_to(vec3(-0.6, -0.8, -0.35), Vec3::Y),
     ));
+    if shadows {
+        sun.insert(
+            CascadeShadowConfigBuilder {
+                first_cascade_far_bound: 20.0,
+                maximum_distance: settings.shadow_distance,
+                ..default()
+            }
+            .build(),
+        );
+    }
 }
 
-pub(super) fn set_up_camera(
+/// Sets how the camera sees the world. Where it is depends on the player.
+fn set_up_camera(
     mut commands: Commands,
     mut camera: Single<(Entity, &mut Camera), With<Camera3d>>,
     view: Res<VoxelViewSettings>,
-    world: Res<WorldSettings>,
 ) {
-    let sky = Color::srgb_u8(150, 190, 230);
-    let start = world.start;
-    let place = Transform::from_translation(start.eye().as_vec3()).with_rotation(Quat::from_euler(
-        EulerRot::YXZ,
-        start.yaw,
-        start.pitch,
-        0.0,
-    ));
     let (entity, camera) = &mut *camera;
-    camera.clear_color = ClearColorConfig::Custom(sky);
+    camera.clear_color = ClearColorConfig::Custom(sky());
     commands.entity(*entity).insert((
-        place,
         Projection::Perspective(PerspectiveProjection {
             fov: 60_f32.to_radians(),
             // Only used to cull chunks; the depth buffer has no far limit.
@@ -66,7 +58,7 @@ pub(super) fn set_up_camera(
             ..default()
         }),
         AmbientLight {
-            color: sky,
+            color: sky(),
             brightness: 1500.0,
             ..default()
         },
@@ -74,7 +66,7 @@ pub(super) fn set_up_camera(
         Hdr,
         // Hides the edge of the loaded world.
         DistanceFog {
-            color: sky,
+            color: sky(),
             falloff: FogFalloff::Linear {
                 start: view.view_radius * 0.5,
                 end: view.view_radius * 0.98,
@@ -93,23 +85,46 @@ fn reset_camera(mut commands: Commands, mut camera: Single<(Entity, &mut Camera)
         .remove::<(DistanceFog, AmbientLight, Hdr)>();
 }
 
-/// Locks and hides the cursor while playing, and frees it in menus, while paused, and when the
-/// window loses focus.
-fn lock_cursor(
-    screen: Res<State<Screen>>,
-    pause: Res<State<Pause>>,
-    mut windows: Query<(&Window, &mut CursorOptions), With<PrimaryWindow>>,
-) {
-    for (window, mut cursor) in &mut windows {
-        let lock = *screen.get() == Screen::Gameplay && !pause.get().0 && window.focused;
-        let grab_mode = if lock {
-            CursorGrabMode::Locked
-        } else {
-            CursorGrabMode::None
-        };
-        if cursor.grab_mode != grab_mode {
-            cursor.grab_mode = grab_mode;
-            cursor.visible = !lock;
+#[cfg(test)]
+mod tests {
+    use bevy::state::app::StatesPlugin;
+
+    use super::*;
+
+    fn go_to(app: &mut App, screen: Screen) {
+        app.world_mut()
+            .resource_mut::<NextState<Screen>>()
+            .set(screen);
+        app.update();
+    }
+
+    #[test]
+    fn menus_get_the_camera_back_as_it_was() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, StatesPlugin))
+            .init_state::<Screen>()
+            .init_resource::<VoxelViewSettings>()
+            .add_plugins(plugin);
+        let camera = app.world_mut().spawn(Camera3d::default()).id();
+        app.update();
+        let before = app.world().entity(camera).archetype().id();
+
+        // Twice, as players may play again.
+        for _ in 0..2 {
+            go_to(&mut app, Screen::Gameplay);
+            let entity = app.world().entity(camera);
+            let fog = entity.get::<DistanceFog>().unwrap().color;
+            let background = &entity.get::<Camera>().unwrap().clear_color;
+            assert!(matches!(background, ClearColorConfig::Custom(sky) if *sky == fog));
+            let mut suns = app.world_mut().query::<&DirectionalLight>();
+            assert_eq!(suns.iter(app.world()).count(), 1);
+
+            go_to(&mut app, Screen::Title);
+            let entity = app.world().entity(camera);
+            assert_eq!(entity.archetype().id(), before);
+            let background = &entity.get::<Camera>().unwrap().clear_color;
+            assert!(matches!(background, ClearColorConfig::Default));
+            assert_eq!(suns.iter(app.world()).count(), 0);
         }
     }
 }

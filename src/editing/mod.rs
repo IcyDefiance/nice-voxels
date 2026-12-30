@@ -4,6 +4,8 @@
 //! This only reads the world. Every change is a command that the client shows at once and sends to
 //! the server.
 
+mod hud;
+
 use bevy::prelude::*;
 use nice_voxels_modding::Registered;
 use nice_voxels_multiplayer::{
@@ -15,25 +17,28 @@ use nice_voxels_world::{
     AIR, ChunkSource, EditCommand, EditOp, EditShape, REACH, VOXEL_SIZE_F32, Voxel, raycast,
 };
 
-use crate::{AppSystems, PausableSystems, screens::Screen, theme::widget};
+use crate::{AppSystems, PausableSystems, player::cursor_is_locked, screens::Screen};
 
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<BuildMode>()
         .init_resource::<SelectedMaterial>()
         .init_resource::<Target>();
-    app.add_systems(OnEnter(Screen::Gameplay), spawn_hud.spawn());
     app.add_systems(OnExit(Screen::Gameplay), clear_target);
     app.add_systems(
         Update,
         (
-            (switch_mode, pick_material, find_target, request_edits)
-                .chain()
-                .in_set(AppSystems::RecordInput),
-            (draw_target, update_label).in_set(AppSystems::Update),
+            switch_mode,
+            pick_material,
+            find_target,
+            // Otherwise the click that returns to the game's window would dig.
+            request_edits.run_if(cursor_is_locked),
         )
+            .chain()
+            .in_set(AppSystems::RecordInput)
             .in_set(PausableSystems)
             .run_if(in_state(Screen::Gameplay).and_then(resource_exists::<SimWorld>)),
     );
+    app.add_plugins(hud::plugin);
 }
 
 /// Which grid the player builds on.
@@ -58,10 +63,7 @@ impl SelectedMaterial {
     }
 }
 
-/// What the player is aiming at, if anything is within reach.
-#[derive(Resource, Clone, Copy, Debug, Default)]
-pub struct Target(pub Option<Aim>);
-
+/// What a click would change.
 #[derive(Clone, Copy, Debug)]
 pub struct Aim {
     /// What a removal would clear.
@@ -71,6 +73,10 @@ pub struct Aim {
     /// Whether a player stands where the placement would go, so it can't be made.
     pub blocked: bool,
 }
+
+/// What the player is aiming at, if anything is within reach.
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub struct Target(pub Option<Aim>);
 
 /// The keys for the first materials that players can place. There's no way to pick others yet.
 const MATERIAL_KEYS: [KeyCode; 8] = [
@@ -105,6 +111,8 @@ fn pick_material(
     }
 }
 
+/// Finds out what the player is aiming at.
+///
 /// Casts a ray from the camera through the voxels, not the meshes. The camera may lag behind the
 /// body, so what it hits must also be within reach of the body, which is what the server checks.
 fn find_target(
@@ -133,6 +141,7 @@ fn find_target(
         if !own.state().can_reach(remove) {
             return None;
         }
+
         let material = selected.get(&registered).map(|(voxel, _)| voxel);
         let place = place
             .filter(|&shape| own.state().can_reach(shape))
@@ -177,91 +186,9 @@ fn clear_target(mut target: ResMut<Target>) {
     target.0 = None;
 }
 
-/// Outlines what a click would change: bright for removing, and faint for placing, or red if someone
-/// is in the way.
-fn draw_target(target: Res<Target>, mut gizmos: Gizmos) {
-    let Some(aim) = target.0 else {
-        return;
-    };
-    let outline = |gizmos: &mut Gizmos, shape: EditShape, color: Color, grow: f32| {
-        let (min, max) = shape.bounds();
-        let (min, max) = (
-            min.as_vec3() * VOXEL_SIZE_F32,
-            max.as_vec3() * VOXEL_SIZE_F32,
-        );
-        // A little larger than the voxels, so the lines aren't hidden in their faces.
-        let transform = Transform::from_translation((min + max) / 2.0)
-            .with_scale(max - min + grow * VOXEL_SIZE_F32);
-        gizmos.cube(transform, color);
-    };
-    outline(&mut gizmos, aim.remove, Color::srgb(1.0, 1.0, 1.0), 0.04);
-    if let Some(place) = aim.place {
-        let color = if aim.blocked {
-            Color::srgb(1.0, 0.1, 0.1)
-        } else {
-            Color::srgba(1.0, 0.9, 0.3, 0.5)
-        };
-        outline(&mut gizmos, place.shape, color, -0.04);
-    }
-}
-
-/// Marks the text that shows the build mode and material.
-#[derive(Component, Clone, Default)]
-struct BuildLabel;
-
-fn spawn_hud() -> impl Scene {
-    bsn! {
-        @widget::ui_root("Build HUD")
-        DespawnOnExit<Screen>(Screen::Gameplay)
-        Children [
-            #Crosshair
-            Node { width: px(4), height: px(4) }
-            BackgroundColor(Color::WHITE)
-            --
-            #BuildLabel
-            BuildLabel
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(16),
-                bottom: px(12),
-            }
-            Text("")
-            TextFont { font_size: px(18.0) }
-            TextColor(Color::WHITE)
-        ]
-    }
-}
-
-fn update_label(
-    mode: Res<BuildMode>,
-    selected: Res<SelectedMaterial>,
-    registered: Res<Registered>,
-    player: Res<PredictedPlayer>,
-    mut label: Single<&mut Text, With<BuildLabel>>,
-) {
-    let mode = match *mode {
-        BuildMode::Block => "1 m blocks",
-        BuildMode::Voxel => "0.25 m voxels",
-    };
-    let fly = match (player.flying_allowed(), player.state().flying) {
-        (false, _) => "",
-        (true, false) => "  ·  F flies",
-        (true, true) => "  ·  F walks",
-    };
-    let text = format!(
-        "{mode} (Tab)  ·  {} ({})  ·  Left click removes, right click places{fly}",
-        selected
-            .get(&registered)
-            .map_or("Nothing", |(_, name)| name),
-        selected.0 + 1,
-    );
-    if label.0 != text {
-        label.0 = text;
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
     use nice_voxels_base::terrain::Hills;
     use nice_voxels_multiplayer::client::WorldSettings;
 
@@ -271,6 +198,13 @@ mod tests {
     /// A world played alone, and the editing systems that don't need a window.
     fn app() -> App {
         let mut app = session::test_app();
+        app.world_mut().spawn((
+            PrimaryWindow,
+            CursorOptions {
+                grab_mode: CursorGrabMode::Locked,
+                ..default()
+            },
+        ));
         app.init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<BuildMode>()
@@ -278,7 +212,12 @@ mod tests {
             .init_resource::<Target>()
             .add_systems(
                 Update,
-                (switch_mode, pick_material, find_target, request_edits)
+                (
+                    switch_mode,
+                    pick_material,
+                    find_target,
+                    request_edits.run_if(cursor_is_locked),
+                )
                     .chain()
                     .in_set(AppSystems::RecordInput)
                     .run_if(resource_exists::<SimWorld>),
@@ -370,6 +309,17 @@ mod tests {
         assert!(aim.blocked && aim.place.is_some());
         tap(&mut app, MouseButton::Right);
         assert_eq!(world.edited_count(), 0);
+        // Clicking on the window to return to the game does nothing.
+        let mut cursors = app.world_mut().query::<&mut CursorOptions>();
+        let mut set_grab_mode = |app: &mut App, grab_mode| {
+            let mut cursor = cursors.single_mut(app.world_mut()).unwrap();
+            cursor.grab_mode = grab_mode;
+        };
+        set_grab_mode(&mut app, CursorGrabMode::None);
+        tap(&mut app, MouseButton::Left);
+        assert_eq!(world.edited_count(), 0);
+        set_grab_mode(&mut app, CursorGrabMode::Locked);
+
         // Digging there is fine.
         tap(&mut app, MouseButton::Left);
         assert!(world.edited_count() > 0);
