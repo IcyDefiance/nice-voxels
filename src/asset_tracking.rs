@@ -1,18 +1,16 @@
-//! A high-level way to load collections of asset handles as resources.
+//! Loads assets whose handles are kept in a resource. The resource is only inserted once they're
+//! loaded, so that whoever uses it doesn't have to wait for them.
 
-use std::collections::VecDeque;
-
-use bevy::prelude::*;
+use bevy::{asset::RecursiveDependencyLoadState, prelude::*};
 
 pub(super) fn plugin(app: &mut App) {
-    app.init_resource::<ResourceHandles>();
-    app.add_systems(PreUpdate, load_resource_assets);
+    app.init_resource::<LoadingResources>();
+    app.add_systems(PreUpdate, insert_loaded_resources);
 }
 
 pub trait LoadResource {
-    /// This will load the [`Resource`] as an [`Asset`]. When all of its asset dependencies
-    /// have been loaded, it will be inserted as a resource. This ensures that the resource only
-    /// exists when the assets are ready.
+    /// Starts loading the assets in this resource: its fields marked with `#[dependency]`. If one
+    /// of them can't be loaded, the resource is never inserted.
     fn load_resource<T: Resource + Asset + Clone + FromWorld>(&mut self) -> &mut Self;
 }
 
@@ -21,51 +19,91 @@ impl LoadResource for App {
         self.init_asset::<T>();
         let world = self.world_mut();
         let value = T::from_world(world);
-        let assets = world.resource::<AssetServer>();
-        let handle = assets.add(value);
-        let mut handles = world.resource_mut::<ResourceHandles>();
-        handles
-            .waiting
-            .push_back((handle.untyped(), |world, handle| {
-                let assets = world.resource::<Assets<T>>();
-                if let Some(value) = assets.get(handle.id().typed::<T>()) {
-                    world.insert_resource(value.clone());
-                }
-            }));
+        // Bevy keeps track of what an asset depends on, so the resource is one for as long as it
+        // loads.
+        let handle = world.resource::<AssetServer>().add(value);
+        let mut loading = world.resource_mut::<LoadingResources>();
+        loading.0.push((handle.untyped(), insert::<T>));
         self
     }
 }
 
-/// A function that inserts a loaded resource.
-type InsertLoadedResource = fn(&mut World, &UntypedHandle);
-
-#[derive(Resource, Default)]
-pub struct ResourceHandles {
-    // Use a queue for waiting assets so they can be cycled through and moved to
-    // `finished` one at a time.
-    waiting: VecDeque<(UntypedHandle, InsertLoadedResource)>,
-    finished: Vec<UntypedHandle>,
-}
-
-impl ResourceHandles {
-    /// Returns true if all requested [`Asset`]s have finished loading and are available as [`Resource`]s.
-    pub fn is_all_done(&self) -> bool {
-        self.waiting.is_empty()
+fn insert<T: Resource + Asset + Clone>(world: &mut World, handle: &UntypedHandle) {
+    let assets = world.resource::<Assets<T>>();
+    if let Some(value) = assets.get(handle.id().typed::<T>()) {
+        world.insert_resource(value.clone());
     }
 }
 
-fn load_resource_assets(world: &mut World) {
-    world.resource_scope(|world, mut resource_handles: Mut<ResourceHandles>| {
-        world.resource_scope(|world, assets: Mut<AssetServer>| {
-            for _ in 0..resource_handles.waiting.len() {
-                let (handle, insert_fn) = resource_handles.waiting.pop_front().unwrap();
-                if assets.is_loaded_with_dependencies(&handle) {
-                    insert_fn(world, &handle);
-                    resource_handles.finished.push(handle);
-                } else {
-                    resource_handles.waiting.push_back((handle, insert_fn));
-                }
+/// The resources whose assets are still loading, and how to insert each.
+#[derive(Resource, Default)]
+pub struct LoadingResources(Vec<(UntypedHandle, fn(&mut World, &UntypedHandle))>);
+
+impl LoadingResources {
+    /// Whether nothing is loading any more. Some of it may have failed.
+    pub fn is_done(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+fn insert_loaded_resources(world: &mut World) {
+    let loading = std::mem::take(&mut world.resource_mut::<LoadingResources>().0);
+    let mut still_loading = Vec::new();
+    for (handle, insert) in loading {
+        let state = world
+            .resource::<AssetServer>()
+            .recursive_dependency_load_state(&handle);
+        match state {
+            RecursiveDependencyLoadState::Loaded => insert(world, &handle),
+            // Bevy has already logged why.
+            RecursiveDependencyLoadState::Failed(_) => {}
+            _ => still_loading.push((handle, insert)),
+        }
+    }
+    world.resource_mut::<LoadingResources>().0 = still_loading;
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::audio::AudioLoader;
+
+    use super::*;
+    use crate::session::update_until;
+
+    #[derive(Resource)]
+    struct File(&'static str);
+
+    #[derive(Resource, Asset, Clone, TypePath)]
+    struct Sound(#[dependency] Handle<AudioSource>);
+
+    impl FromWorld for Sound {
+        fn from_world(world: &mut World) -> Self {
+            let file = format!("audio/sound_effects/{}", world.resource::<File>().0);
+            Self(world.resource::<AssetServer>().load(file))
+        }
+    }
+
+    #[test]
+    fn missing_files_dont_keep_anyone_waiting() {
+        for (file, exists) in [("button_click.ogg", true), ("missing.ogg", false)] {
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, AssetPlugin::default(), plugin))
+                .init_asset::<AudioSource>()
+                .init_asset_loader::<AudioLoader>()
+                .insert_resource(File(file))
+                .load_resource::<Sound>();
+            assert!(!app.world().resource::<LoadingResources>().is_done());
+
+            update_until(&mut app, |app| {
+                app.world().resource::<LoadingResources>().is_done()
+            });
+            assert_eq!(app.world().contains_resource::<Sound>(), exists, "{file}");
+            // It stays loaded.
+            app.update();
+            if let Some(sound) = app.world().get_resource::<Sound>() {
+                let sounds = app.world().resource::<Assets<AudioSource>>();
+                assert!(sounds.contains(&sound.0));
             }
-        });
-    });
+        }
+    }
 }

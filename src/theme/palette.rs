@@ -1,19 +1,14 @@
+//! The colours of the user interface.
+
 use bevy::prelude::*;
 
-/// #ddd369
-pub const LABEL_TEXT: Color = Color::srgb(0.867, 0.827, 0.412);
+pub const LABEL_TEXT: Color = Color::srgb_u8(0xdd, 0xd3, 0x69);
 
-/// #fcfbcc
-pub const HEADER_TEXT: Color = Color::srgb(0.988, 0.984, 0.800);
+pub const HEADER_TEXT: Color = Color::srgb_u8(0xfc, 0xfb, 0xcc);
 
-/// #ececec
-pub const BUTTON_TEXT: Color = Color::srgb(0.925, 0.925, 0.925);
-/// #4666bf
-pub const BUTTON_BACKGROUND: Color = Color::srgb(0.275, 0.400, 0.750);
-/// #6299d1
-pub const BUTTON_HOVERED_BACKGROUND: Color = Color::srgb(0.384, 0.600, 0.820);
-/// #3d4999
-pub const BUTTON_PRESSED_BACKGROUND: Color = Color::srgb(0.239, 0.286, 0.600);
+pub const BUTTON_TEXT: Color = Color::srgb_u8(0xec, 0xec, 0xec);
+pub const BUTTON_BACKGROUND: Color = Color::srgb_u8(0x46, 0x66, 0xbf);
+pub const BUTTON_HOVERED_BACKGROUND: Color = Color::srgb_u8(0x62, 0x99, 0xd1);
+pub const BUTTON_PRESSED_BACKGROUND: Color = Color::srgb_u8(0x3d, 0x49, 0x99);
 
-/// #14161f
-pub const FIELD_BACKGROUND: Color = Color::srgb(0.078, 0.086, 0.122);
+pub const FIELD_BACKGROUND: Color = Color::srgb_u8(0x14, 0x16, 0x1f);

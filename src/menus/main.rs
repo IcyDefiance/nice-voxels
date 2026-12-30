@@ -1,6 +1,6 @@
 //! The main menu (seen on the title screen).
 
-use bevy::prelude::*;
+use bevy::{prelude::*, ui_widgets::Activate};
 
 use crate::{menus::Menu, session::Notice, theme::widget};
 
@@ -30,22 +30,22 @@ fn spawn_main_menu(mut commands: Commands, notice: Res<Notice>) {
     });
 }
 
-fn open_worlds_menu(_: On<PointerClick>, mut next_menu: ResMut<NextState<Menu>>) {
+fn open_worlds_menu(_: On<Activate>, mut next_menu: ResMut<NextState<Menu>>) {
     next_menu.set(Menu::Worlds);
 }
 
-fn open_join_menu(_: On<PointerClick>, mut next_menu: ResMut<NextState<Menu>>) {
+fn open_join_menu(_: On<Activate>, mut next_menu: ResMut<NextState<Menu>>) {
     next_menu.set(Menu::Join);
 }
 
-fn open_settings_menu(_: On<PointerClick>, mut next_menu: ResMut<NextState<Menu>>) {
+fn open_settings_menu(_: On<Activate>, mut next_menu: ResMut<NextState<Menu>>) {
     next_menu.set(Menu::Settings);
 }
 
-fn open_credits_menu(_: On<PointerClick>, mut next_menu: ResMut<NextState<Menu>>) {
+fn open_credits_menu(_: On<Activate>, mut next_menu: ResMut<NextState<Menu>>) {
     next_menu.set(Menu::Credits);
 }
 
-fn exit_app(_: On<PointerClick>, mut app_exit: MessageWriter<AppExit>) {
+fn exit_app(_: On<Activate>, mut app_exit: MessageWriter<AppExit>) {
     app_exit.write(AppExit::Success);
 }

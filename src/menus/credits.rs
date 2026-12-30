@@ -1,8 +1,8 @@
 //! The credits menu.
 
-use bevy::{input::common_conditions::input_just_pressed, prelude::*};
+use bevy::{input::common_conditions::input_just_pressed, prelude::*, ui_widgets::Activate};
 
-use crate::{menus::Menu, theme::prelude::*};
+use crate::{menus::Menu, theme::widget};
 
 pub(super) fn plugin(app: &mut App) {
     app.add_systems(OnEnter(Menu::Credits), spawn_credits_menu.spawn());
@@ -75,7 +75,7 @@ fn grid(content: Vec<[&'static str; 2]>) -> impl Scene {
     }
 }
 
-fn go_back_on_click(_: On<PointerClick>, mut next_menu: ResMut<NextState<Menu>>) {
+fn go_back_on_click(_: On<Activate>, mut next_menu: ResMut<NextState<Menu>>) {
     next_menu.set(Menu::Main);
 }
 

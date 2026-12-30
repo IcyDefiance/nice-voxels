@@ -3,8 +3,11 @@
 use std::path::PathBuf;
 
 use bevy::{
-    input::common_conditions::input_just_pressed, input_focus::AutoFocus, prelude::*,
-    text::EditableText, ui_widgets::ScrollArea,
+    input::common_conditions::input_just_pressed,
+    input_focus::AutoFocus,
+    prelude::*,
+    text::EditableText,
+    ui_widgets::{Activate, ScrollArea},
 };
 use nice_voxels_multiplayer::{
     protocol::DEFAULT_PORT,
@@ -154,7 +157,7 @@ fn world_row(world: Listed) -> impl Scene {
 }
 
 fn row_button(action: RowAction, target: ToDelete) -> impl Scene {
-    let on_click = move |_: On<PointerClick>, mut commands: Commands| {
+    let on_click = move |_: On<Activate>, mut commands: Commands| {
         let target = target.clone();
         commands.queue(move |world: &mut World| act(world, action, target));
     };
@@ -202,7 +205,7 @@ fn spawn_new_world_menu(mut commands: Commands) {
     });
 }
 
-fn create_on_click(_: On<PointerClick>, mut commands: Commands) {
+fn create_on_click(_: On<Activate>, mut commands: Commands) {
     commands.run_system_cached(create);
 }
 
@@ -260,7 +263,7 @@ fn spawn_delete_menu(mut commands: Commands, target: Res<ToDelete>) {
 }
 
 fn delete(
-    _: On<PointerClick>,
+    _: On<Activate>,
     target: Res<ToDelete>,
     saved: Res<SavedWorlds>,
     mut error: Single<&mut Text, With<ErrorLabel>>,
@@ -275,11 +278,11 @@ fn delete(
     }
 }
 
-fn open_new_world_menu(_: On<PointerClick>, mut next_menu: ResMut<NextState<Menu>>) {
+fn open_new_world_menu(_: On<Activate>, mut next_menu: ResMut<NextState<Menu>>) {
     next_menu.set(Menu::NewWorld);
 }
 
-fn open_worlds_menu_on_click(_: On<PointerClick>, mut next_menu: ResMut<NextState<Menu>>) {
+fn open_worlds_menu_on_click(_: On<Activate>, mut next_menu: ResMut<NextState<Menu>>) {
     next_menu.set(Menu::Worlds);
 }
 
@@ -287,7 +290,7 @@ fn open_worlds_menu(mut next_menu: ResMut<NextState<Menu>>) {
     next_menu.set(Menu::Worlds);
 }
 
-fn open_main_menu_on_click(_: On<PointerClick>, mut next_menu: ResMut<NextState<Menu>>) {
+fn open_main_menu_on_click(_: On<Activate>, mut next_menu: ResMut<NextState<Menu>>) {
     next_menu.set(Menu::Main);
 }
 

@@ -1,19 +1,21 @@
-//! Development tools for the game. This plugin is only enabled in dev builds.
+//! Tools for developing the game, only in dev builds: logs when the screen, the menu or the pause
+//! changes, and shows the outlines of UI nodes when the key below Escape is pressed.
 
 use bevy::{
     dev_tools::states::log_transitions, input::common_conditions::input_just_pressed, prelude::*,
 };
 
-use crate::screens::Screen;
+use crate::{Pause, menus::Menu, screens::Screen};
 
 pub(super) fn plugin(app: &mut App) {
-    // Log `Screen` state transitions.
-    app.add_systems(Update, log_transitions::<Screen>);
-
-    // Toggle the debug overlay for UI.
     app.add_systems(
         Update,
-        toggle_debug_ui.run_if(input_just_pressed(TOGGLE_KEY)),
+        (
+            log_transitions::<Screen>,
+            log_transitions::<Menu>,
+            log_transitions::<Pause>,
+            toggle_debug_ui.run_if(input_just_pressed(TOGGLE_KEY)),
+        ),
     );
 }
 
