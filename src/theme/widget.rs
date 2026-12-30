@@ -6,7 +6,7 @@ use bevy::{
     ecs::system::IntoObserverSystem,
     prelude::*,
     text::{EditableText, TextCursorStyle},
-    ui_widgets::TextInput,
+    ui_widgets::{Activate, TextInput},
 };
 
 use crate::theme::{interaction::InteractionPalette, palette::*};
@@ -60,86 +60,49 @@ pub fn small_label(text: impl Into<String>) -> impl Scene {
     }
 }
 
-/// A large rounded button with text and an action defined as an [`Observer`].
-pub fn button<E, M, I>(text: impl Into<String>, action: I) -> impl Scene
-where
-    E: EntityEvent,
-    I: IntoObserverSystem<E, M, ()> + Clone + Sync,
-    M: 'static,
-{
-    button_base(
-        text,
-        action,
-        bsn! {
-            Node {
-                width: px(380),
-                height: px(80),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                border_radius: BorderRadius::MAX,
-            }
-        },
-    )
+/// A large rounded button with text, and what it does.
+pub fn button<M: 'static>(
+    text: impl Into<String>,
+    action: impl IntoObserverSystem<Activate, M, ()> + Clone + Sync,
+) -> impl Scene {
+    sized_button(text, action, vec2(380.0, 80.0), BorderRadius::MAX)
 }
 
 /// A button that fits next to others in a row.
-pub fn button_medium<E, M, I>(text: impl Into<String>, action: I) -> impl Scene
-where
-    E: EntityEvent,
-    I: IntoObserverSystem<E, M, ()> + Clone + Sync,
-    M: 'static,
-{
-    button_base(
-        text,
-        action,
-        bsn! {
-            Node {
-                width: px(180),
-                height: px(56),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                border_radius: BorderRadius::MAX,
-            }
-        },
-    )
+pub fn button_medium<M: 'static>(
+    text: impl Into<String>,
+    action: impl IntoObserverSystem<Activate, M, ()> + Clone + Sync,
+) -> impl Scene {
+    sized_button(text, action, vec2(180.0, 56.0), BorderRadius::MAX)
 }
 
-/// A small square button with text and an action defined as an [`Observer`].
-pub fn button_small<E, M, I>(text: impl Into<String>, action: I) -> impl Scene
-where
-    E: EntityEvent,
-    I: IntoObserverSystem<E, M, ()> + Clone + Sync,
-    M: 'static,
-{
-    button_base(
-        text,
-        action,
-        bsn! {
-            Node {
-                width: px(30),
-                height: px(30),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-            }
-        },
-    )
+/// A small square button for a single character.
+pub fn button_small<M: 'static>(
+    text: impl Into<String>,
+    action: impl IntoObserverSystem<Activate, M, ()> + Clone + Sync,
+) -> impl Scene {
+    sized_button(text, action, vec2(30.0, 30.0), BorderRadius::ZERO)
 }
 
-/// A simple button with text and an action defined as an [`Observer`]. The button's layout is provided by `button_bundle`.
-fn button_base<E, M, I>(text: impl Into<String>, action: I, button_bundle: impl Scene) -> impl Scene
-where
-    E: EventPattern<Event: EntityEvent>,
-    I: IntoObserverSystem<E, M, ()> + Clone + Sync,
-    M: 'static,
-{
+fn sized_button<M: 'static>(
+    text: impl Into<String>,
+    action: impl IntoObserverSystem<Activate, M, ()> + Clone + Sync,
+    size: Vec2,
+    border_radius: BorderRadius,
+) -> impl Scene {
     let text = text.into();
-
     bsn! {
         #Button
         Node
         Children [
             #ButtonInner
-            // Button
+            Node {
+                width: px(size.x),
+                height: px(size.y),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                border_radius: border_radius,
+            }
             BackgroundColor(BUTTON_BACKGROUND)
             InteractionPalette {
                 none: BUTTON_BACKGROUND,
@@ -151,10 +114,9 @@ where
                 Text(text)
                 TextFont { font_size: px(40.0) }
                 TextColor(BUTTON_TEXT)
-                // Don't bubble picking events from the text up to the button.
+                // So that the mouse is over the button, not its text.
                 Pickable::IGNORE
             ]
-            @button_bundle
             @on(action)
         ]
     }

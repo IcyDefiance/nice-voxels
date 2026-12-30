@@ -9,6 +9,7 @@ publish = false
 nice-voxels-modding = { path = "../modding" }
 nice-voxels-mods = { path = "../mods" }
 nice-voxels-multiplayer = { path = "../multiplayer" }
+clap = { version = "4.6", features = ["derive"] }
 # No rendering: the server runs without graphics.
 bevy = { version = "0.20.1", default-features = false, features = ["std", "bevy_log"] }
 
@@ -19,6 +20,9 @@ nice-voxels-base = { path = "../base" }
 bevy = { version = "0.20.1", default-features = false, features = ["bevy_state"] }
 bytes = "1.10"
 tempfile = "3"
+
+[target.'cfg(unix)'.dev-dependencies]
+nix = { version = "0.31", default-features = false, features = ["signal"] }
 
 [lints.clippy]
 too_many_arguments = "allow"

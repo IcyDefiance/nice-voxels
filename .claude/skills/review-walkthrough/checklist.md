@@ -104,19 +104,19 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 
 ## Server program
 
-- [ ] crates/server/src/main.rs
-- [ ] crates/server/tests/stopping.rs
+- [x] crates/server/src/main.rs @ 630ba41b8de6
+- [x] crates/server/tests/stopping.rs @ b4b37efa0236
 
 ## Game: app and shared parts
 
-- [ ] src/main.rs
-- [ ] src/asset_tracking.rs
-- [ ] src/audio.rs
-- [ ] src/dev_tools.rs
-- [ ] src/theme/mod.rs
-- [ ] src/theme/palette.rs
-- [ ] src/theme/interaction.rs
-- [ ] src/theme/widget.rs
+- [x] src/main.rs @ 29eabaf23ff9
+- [x] src/asset_tracking.rs @ b7f2c2d21979
+- [x] src/audio.rs @ 487cebacacbe
+- [x] src/dev_tools.rs @ a65af3cd38dc
+- [x] src/theme/mod.rs @ d46d64e57b04
+- [x] src/theme/palette.rs @ 6d8ae22ecd38
+- [x] src/theme/interaction.rs @ da9a02ee6235
+- [x] src/theme/widget.rs @ 6bcf1fd0e845
 
 ## Game: world and players
 

@@ -2,7 +2,7 @@
 
 use bevy::{
     input::common_conditions::input_just_pressed, input_focus::AutoFocus, prelude::*,
-    text::EditableText,
+    text::EditableText, ui_widgets::Activate,
 };
 
 use crate::{
@@ -55,7 +55,7 @@ fn spawn_join_menu(mut commands: Commands, last: Res<LastAddress>) {
     });
 }
 
-fn connect_on_click(_: On<PointerClick>, mut commands: Commands) {
+fn connect_on_click(_: On<Activate>, mut commands: Commands) {
     commands.run_system_cached(join);
 }
 
@@ -72,7 +72,7 @@ fn join(
     commands.queue(|world: &mut World| session::play(world, Play::Join(address)));
 }
 
-fn go_back_on_click(_: On<PointerClick>, mut next_menu: ResMut<NextState<Menu>>) {
+fn go_back_on_click(_: On<Activate>, mut next_menu: ResMut<NextState<Menu>>) {
     next_menu.set(Menu::Main);
 }
 

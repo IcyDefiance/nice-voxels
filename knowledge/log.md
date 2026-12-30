@@ -1,5 +1,10 @@
 # Directory Update Log
 
+## 2026-12-29
+
+* **Engine**: Menu buttons only react to the left mouse button, and report it with Bevy's `Activate` event. A missing asset no longer keeps the [loading screen](/tech/engine.md#app-structure) open forever.
+* **Networking**: The server program reads its flags with `clap`, so a flag without its value is an error instead of taking the next flag as the value.
+
 ## 2026-12-28
 
 * **Networking**: Joining a world with many edits is [about 40% faster](/tech/networking.md#measurements), as the server compares chunks with the terrain on all threads.
