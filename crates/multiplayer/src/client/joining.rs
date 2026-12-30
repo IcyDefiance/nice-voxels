@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use bevy::tasks::{AsyncComputeTaskPool, Task, futures::check_ready};
 use nice_voxels_modding::Generator;
-use nice_voxels_world::{ChunkDiff, ChunkPos, DiffError, EditCommand, EditedWorld, Registry};
+use nice_voxels_world::{ChunkDiff, ChunkPos, EditCommand, EditedWorld, Registry};
 
-use super::WorldSettings;
+use super::{MAX_CLIENT_CHUNKS, WorldSettings};
 
 /// The most edits a client keeps while joining. With 16 players who all edit as fast as they may,
 /// that's 13 minutes of them.
@@ -22,7 +22,7 @@ pub(super) struct Join {
     /// Edits made since, to apply on top of the chunks.
     edits: Vec<EditCommand>,
     /// Builds the world, once all chunks are here.
-    task: Option<Task<Result<EditedWorld, DiffError>>>,
+    task: Option<Task<Result<EditedWorld, String>>>,
 }
 
 impl Join {
@@ -61,7 +61,7 @@ impl Join {
     }
 
     /// Builds the world on other threads once all chunks are here. Returns it when it's done.
-    pub fn build(&mut self, registry: &Arc<Registry>) -> Option<Result<EditedWorld, DiffError>> {
+    pub fn build(&mut self, registry: &Arc<Registry>) -> Option<Result<EditedWorld, String>> {
         let Some(task) = &mut self.task else {
             if self.chunks.len() == self.expected {
                 self.task = Some(self.start_building(registry.clone()));
@@ -69,17 +69,12 @@ impl Join {
             return None;
         };
 
-        let result = check_ready(task)?;
-        if let Ok(world) = &result {
-            // Only those that came while it was being built.
-            for command in &self.edits {
-                world.apply(command);
-            }
-        }
-        Some(result)
+        let world = check_ready(task)?;
+        // Only the edits that came while it was being built are left.
+        Some(world.and_then(|world| apply_all(world, &self.edits)))
     }
 
-    fn start_building(&mut self, registry: Arc<Registry>) -> Task<Result<EditedWorld, DiffError>> {
+    fn start_building(&mut self, registry: Arc<Registry>) -> Task<Result<EditedWorld, String>> {
         let WorldSettings { seed, relief, .. } = self.settings;
         let generator = self.generator.clone();
         let chunks = std::mem::take(&mut self.chunks);
@@ -87,13 +82,21 @@ impl Join {
 
         AsyncComputeTaskPool::get().spawn(async move {
             let terrain = generator.build(seed, relief, registry.materials());
-            let world = EditedWorld::from_diffs(terrain, chunks)?;
-            for command in &edits {
-                world.apply(command);
-            }
-            Ok(world)
+            let world = EditedWorld::from_diffs(terrain, chunks).map_err(|e| e.to_string())?;
+            apply_all(world, &edits)
         })
     }
+}
+
+/// Fails if too many chunks are edited then.
+fn apply_all(world: EditedWorld, edits: &[EditCommand]) -> Result<EditedWorld, String> {
+    for command in edits {
+        if !world.has_room_for(command, MAX_CLIENT_CHUNKS) {
+            return Err("it's too large".into());
+        }
+        world.apply(command);
+    }
+    Ok(world)
 }
 
 #[cfg(test)]
@@ -169,5 +172,33 @@ mod tests {
             join.add_edit(place(0, 1)).unwrap();
         }
         assert!(join.add_edit(place(0, 1)).is_err());
+    }
+
+    /// Each edit is in a chunk of its own.
+    #[test]
+    fn worlds_that_get_too_large_are_refused() {
+        AsyncComputeTaskPool::get_or_init(TaskPool::new);
+        for count in [MAX_CLIENT_CHUNKS, MAX_CLIENT_CHUNKS + 1] {
+            let mut join = join();
+            for i in 0..count as i32 {
+                // Above each other, as working out the ground below takes a while.
+                let place = EditCommand {
+                    shape: EditShape::Voxel(ivec3(0, 1000 + i * 62, 0)),
+                    ..place(0, 1)
+                };
+                // Without its voxel again, the chunk hardly takes memory.
+                let op = EditOp::Remove;
+                for edit in [place, EditCommand { op, ..place }] {
+                    join.add_edit(edit).unwrap();
+                }
+            }
+            let world = loop {
+                if let Some(world) = join.build(&registry()) {
+                    break world;
+                }
+                std::thread::yield_now();
+            };
+            assert_eq!(world.is_ok(), count == MAX_CLIENT_CHUNKS);
+        }
     }
 }

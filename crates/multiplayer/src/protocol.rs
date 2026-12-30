@@ -23,9 +23,12 @@ pub const MAX_TICKS_PER_MOVE: usize = 30;
 /// The largest message a client accepts, in bytes. A single chunk's differences take at most about
 /// 953 kB: four bytes for each voxel.
 pub const MAX_SERVER_MESSAGE: usize = 1024 * 1024;
-/// The most edited chunks a client accepts when joining. Each takes about 60 kB of memory once it's
-/// built, however little changed in it, so a bad server can make a client use up to 4 GB.
-pub const MAX_JOIN_CHUNKS: u32 = 1 << 16;
+/// The most full-detail chunks that can be edited in a world. Each takes about 60 kB of memory,
+/// however little changed in it, so together they take up to 4 GB, plus the coarser ones.
+///
+/// That's 4 km by 4 km of ground where every chunk is edited. When a world is full, the server only
+/// accepts edits in chunks that are edited already, or nobody could join it any more.
+pub const MAX_EDITED_CHUNKS: usize = 1 << 16;
 /// The most relief a world can have, in metres.
 pub const MAX_RELIEF: f32 = 2000.0;
 

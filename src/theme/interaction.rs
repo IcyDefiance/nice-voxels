@@ -138,7 +138,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
-            AssetPlugin::default(),
+            crate::asset_tracking::test_assets(),
             InputPlugin,
             PickingPlugin,
             InteractionPlugin,

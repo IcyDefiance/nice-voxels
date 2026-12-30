@@ -2,6 +2,7 @@
 
 ## 2026-12-29
 
+* **Networking**: A world can have at most [65,536 edited chunks](/tech/networking.md#untrusted-input). The server refuses edits in further chunks, instead of letting the world get too large to join.
 * **Building**: Clicks only edit while the cursor is locked, so clicking on the game's window to return to it [no longer digs](/decisions/building-controls.md).
 * **Player movement**: Other players [move evenly](/tech/player-movement.md) instead of speeding up and slowing down with each update. Corrections of your own place by more than 3 m show at once.
 * **Engine**: Wrong command-line flags are explained on the title screen. Esc cancels loading, and [every menu](/tech/engine.md#app-structure) goes back in the same way.

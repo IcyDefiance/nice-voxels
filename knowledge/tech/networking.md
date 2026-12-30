@@ -6,7 +6,7 @@ tags: [multiplayer, networking, architecture, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/multiplayer
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-30T01:24:09Z"
+  at: "2026-12-30T04:55:49Z"
 ---
 
 # Overview
@@ -63,6 +63,7 @@ Each player is an entity with `Player` and `PlayerPose`, which replicon sends to
 * Messages from clients may be 1 KiB, and from the server 1 MiB. The server takes at most 256 messages per client per update, and 16 players by default.
 * A client that says nothing for 10 s after connecting, or uses a channel that doesn't exist, is disconnected. So is one that goes silent for 10 s. A refused client is disconnected after half a second. Only the first hello of each connection counts, or refused clients could stay by saying it again and take the place of real players.
 * Positions are never taken from clients, and directions that aren't real numbers count as standing still. Edits must be within 2²² voxels (about 1,000 km) of the origin.
+* **At most 65,536 full-detail chunks can be edited in a world** (`MAX_EDITED_CHUNKS`). At about 60 kB each, that's 4 GB, plus the coarser chunks. It's also about 4 km by 4 km of ground where every chunk is edited; 100,000 random edits within 1 km touched 7,003. The server refuses edits that would touch another chunk, so a world can't grow so large that nobody can join it. Near the limit, checking takes about 0.2 ms for an edit in a new chunk. A client leaves if the server goes more than 1,024 chunks over it. Clients can have a few more than the server, as a refused edit leaves its chunk behind.
 * While joining, a client keeps at most 262,144 edits to apply afterwards. If the server sends more, the client leaves.
 * **Clients don't trust servers either.** Replicon 0.45 panics on some malformed replication messages: a wrong length, an unknown component number or a repeated component. Clients check that these messages contain only what this game replicates. **When replicating another component, add it in `replication.rs`;** otherwise clients leave.
 * Tests send random and altered bytes on every channel, in both directions. When this was written they also ran once with 300 different seeds, without a panic.
@@ -90,7 +91,9 @@ cargo run --release -p nice-voxels-multiplayer --example measure
 # Known limits
 
 * **Clients can't tell which server they reached.** The connection is encrypted, but nothing proves the server's identity, and there are no accounts.
-* **A hostile player can use up the server's memory** by editing many places, up to the edit rate.
+* **A hostile player can fill a world** by editing many places, up to the edit rate. Then only chunks that are edited already can be changed.
+* A full world doesn't tell the player why an edit does nothing. Only the logs do.
+* A bad server can still use up a client's memory with endless players.
 * The server listens on IPv4 unless told otherwise (`--bind ::`). Others can only join over the internet if the port is forwarded.
 
 # Not tested

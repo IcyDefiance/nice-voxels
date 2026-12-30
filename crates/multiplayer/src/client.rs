@@ -30,7 +30,7 @@ use crate::{
     movement::PredictedPlayer,
     prediction::PredictedWorld,
     protocol::{
-        self, ActionMessage, DEFAULT_PORT, Goodbye, Hello, JoinProgress, MAX_JOIN_CHUNKS,
+        self, ActionMessage, DEFAULT_PORT, Goodbye, Hello, JoinProgress, MAX_EDITED_CHUNKS,
         MAX_RELIEF, Player, PlayerId, PlayerPose, WorldMessage,
     },
 };
@@ -39,6 +39,10 @@ use joining::Join;
 
 /// How long the server may take to send anything new while joining.
 const JOIN_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// The most full-detail chunks that can be edited here. An edit that the server refuses leaves its
+/// chunk behind, so there can be a few more than on the server.
+const MAX_CLIENT_CHUNKS: usize = MAX_EDITED_CHUNKS + 1024;
 
 /// Adds the client. The app needs Bevy's `StatesPlugin` and time, and the same mods as the server.
 pub fn plugin(app: &mut App) {
@@ -367,7 +371,7 @@ impl Session {
                     .ok_or(Problem::DifferentVersion)?;
 
                 if !(0.0..=MAX_RELIEF).contains(&relief)
-                    || chunks > MAX_JOIN_CHUNKS
+                    || chunks as usize > MAX_EDITED_CHUNKS
                     || !start.is_valid()
                 {
                     return Err("the server's world isn't valid".into());
@@ -407,6 +411,10 @@ impl Session {
                     by, id, command, ..
                 },
             ) => {
+                if !world.world().has_room_for(&command, MAX_CLIENT_CHUNKS) {
+                    return Err("the server's world is too large".into());
+                }
+
                 let started = Instant::now();
                 let result = if by == self.player {
                     world.confirm_own(id, command)
@@ -520,6 +528,10 @@ fn predict_edits(
     for &EditRequest(command) in requests.read() {
         if let Err(error) = command.validate_request(session.registry.materials()) {
             warn!("Refused {command:?}: {error}");
+            continue;
+        }
+        if !world.world().has_room_for(&command, MAX_EDITED_CHUNKS) {
+            warn!("Refused {command:?}: the world is full");
             continue;
         }
 

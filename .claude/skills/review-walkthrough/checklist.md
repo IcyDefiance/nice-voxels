@@ -28,7 +28,7 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 
 - [x] crates/world/src/edit.rs @ 3debfaab8da3
 - [x] crates/world/src/diff.rs @ 2131e62b0bca
-- [x] crates/world/src/edited.rs @ 074464f47f16
+- [x] crates/world/src/edited.rs @ d036eef79d47
 - [x] crates/world/src/replay.rs @ 7236608c6cd1
 - [x] crates/world/src/raycast.rs @ 0c6aec05250d
 
@@ -59,7 +59,7 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 ## Multiplayer crate: messages and connections
 
 - [x] crates/multiplayer/src/lib.rs @ f6cfb5fad754
-- [x] crates/multiplayer/src/protocol.rs @ 4b3cbba2f156
+- [x] crates/multiplayer/src/protocol.rs @ 74a103cee907
 - [x] crates/multiplayer/src/replication.rs @ d85450c71b37
 - [x] crates/multiplayer/src/link/mod.rs @ abd57581242c
 - [x] crates/multiplayer/src/link/server.rs @ 4bade56941a3
@@ -85,19 +85,19 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 - [x] crates/multiplayer/src/prediction.rs @ bb01e1ec76a3
 - [x] crates/multiplayer/src/server.rs @ 49ff19de2ff8
 - [x] crates/multiplayer/src/server/joining.rs @ 4e934ecf29c6
-- [x] crates/multiplayer/src/server/playing.rs @ b041b492a6ec
+- [x] crates/multiplayer/src/server/playing.rs @ dfdecf81fa96
 - [x] crates/multiplayer/src/server/thread.rs @ 65ab2b997abf
 - [x] crates/multiplayer/src/server/world.rs @ 5e600a5339cf
-- [x] crates/multiplayer/src/client.rs @ 5d83e2a79bca
-- [x] crates/multiplayer/src/client/joining.rs @ 8d11a7fe13a3
+- [x] crates/multiplayer/src/client.rs @ 56fdcfbfd0bd
+- [x] crates/multiplayer/src/client/joining.rs @ ecff4f3add40
 
 ## Multiplayer crate: integration tests and measurements
 
 - [x] crates/multiplayer/tests/common/mod.rs @ ae56d59ac5c4
 - [x] crates/multiplayer/tests/movement.rs @ dacb96910fdc
 - [x] crates/multiplayer/tests/saving.rs @ 15f999088667
-- [x] crates/multiplayer/tests/untrusted.rs @ a821ed96c2ed
-- [x] crates/multiplayer/tests/worlds.rs @ f95009b47730
+- [x] crates/multiplayer/tests/untrusted.rs @ 35b41bdafd13
+- [x] crates/multiplayer/tests/worlds.rs @ b491af895d9c
 - [x] crates/multiplayer/examples/measure.rs @ 990f7385bfc5
 - [x] crates/multiplayer/examples/measure_movement.rs @ 8925197508e8
 - [x] crates/multiplayer/examples/measure_saving.rs @ bcd3230a9db2
@@ -111,12 +111,12 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 
 - [x] src/main.rs @ 78b1ab098620
 - [x] src/flags.rs @ 7726b9e0310e
-- [x] src/asset_tracking.rs @ b7f2c2d21979
+- [x] src/asset_tracking.rs @ 7a9d04c130ef
 - [x] src/audio.rs @ 487cebacacbe
 - [x] src/dev_tools.rs @ a65af3cd38dc
 - [x] src/theme/mod.rs @ d46d64e57b04
 - [x] src/theme/palette.rs @ 6d8ae22ecd38
-- [x] src/theme/interaction.rs @ da9a02ee6235
+- [x] src/theme/interaction.rs @ b2cdca69174c
 - [x] src/theme/widget.rs @ 6bcf1fd0e845
 
 ## Game: world and players
@@ -136,7 +136,7 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 
 ## Game: screens and menus
 
-- [x] src/screens/mod.rs @ 3d549b46eb85
+- [x] src/screens/mod.rs @ c4eb50681435
 - [x] src/screens/title.rs @ b379aeaf3b95
 - [x] src/screens/loading.rs @ be441aed8dc0
 - [x] src/screens/gameplay.rs @ 4b9c737514f3
@@ -151,14 +151,14 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 ## Ideas for later
 
 - `crates/world/src/face_mask.rs`: once `u64::deposit_bits` and `extract_bits` are stable in Rust, they can replace `spread_bits` and `compact_bits`.
-- `crates/multiplayer/src/client.rs`: a bad server can fill a client's memory once it's playing: with edits in new places all the time, or with valid replicon messages such as endless players, or new values for a tick that never comes, which replicon keeps. The edits need a limit on the size of a whole world, so decide it together with `MAX_JOIN_CHUNKS` (below).
+- `crates/multiplayer/src/client.rs`: a bad server can fill a client's memory once it's playing with valid replicon messages, such as endless players, or new values for a tick that never comes, which replicon keeps.
+- When a world is full (`MAX_EDITED_CHUNKS`), clicks in chunks that nobody edited do nothing. The player should be told why.
 - Make everything a mod, including things like the world crate.
 - `crates/world/src/player/`: maybe make it a crate and a mod of its own.
 - `crates/base/src/terrain.rs`: probably make it a crate of its own. It's a mod already. The terrain will be replaced soon, so its review is skipped.
 - Only load the edits in view, and on the server those in view of any player. Now every edited chunk is always in memory: in the server's world, again as differences for saving, and in each client's world, as joining sends all of them however far away. Far away, only the coarse levels are needed, but those are worked out from full detail and aren't saved. So this needs a save that can be read in parts, and sending chunks as players move. Saving every level of detail as well would let the server read from the disk only the levels that some player can see. Consider a database such as SQLite for finding and replacing single chunks in a file; each chunk in it can still be encoded with postcard. `knowledge/decisions/saving.md` has measurements of redb, which was hardly faster than rewriting the save and made a file five times as big.
 - Machines should keep running when no player is near. Ideally the server loads only the logical machine, without its mesh or its whole chunk.
 - Machines could belong to a player or a team, so that a server can pause them while nobody of the team is logged in. That needs accounts.
-- `MAX_JOIN_CHUNKS` in `crates/multiplayer/src/protocol.rs`: find out how reasonable it is, and whether servers are likely to have that many edited chunks. Loading only the edits in view (above) would remove the need for it, or make it much smaller.
 - Restore a backup from the list of worlds, instead of copying files by hand as `knowledge/tech/saving.md` describes. It could show when each backup was made, set the current save and journal aside first so that it can be undone, and offer it when a world is damaged and won't open. `backups::list` already returns the times.
 - Consider other UI libraries for the menus, such as `bevy-react`, before building much more UI, like restoring backups (above).
 - `src/menus/settings.rs`: save the settings, as they're forgotten when the game closes. Best done once there are more of them, such as mouse speed and view distance. It needs a decision on where to keep the file.
