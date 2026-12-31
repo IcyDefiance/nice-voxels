@@ -1,5 +1,16 @@
 //! Reading and writing the files of one world.
 
+use super::{
+    SaveError,
+    backups::{self, Reason},
+    clock,
+    format::{self, Batch, Header, Save},
+};
+use crate::protocol::PlayerPose;
+use bevy::log::{info, warn};
+use jiff::{SignedDuration, Timestamp};
+use nice_voxels_world::{ChunkSource, EditCommand, EditedWorld, MISSING, Registry, replay};
+use rayon::ThreadPoolBuilder;
 use std::{
     ffi::OsString,
     fs::{self, File, OpenOptions, TryLockError},
@@ -7,19 +18,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-
-use bevy::log::{info, warn};
-use jiff::{SignedDuration, Timestamp};
-use nice_voxels_world::{ChunkSource, EditCommand, EditedWorld, MISSING, Registry, replay};
-use rayon::ThreadPoolBuilder;
 use uuid::Uuid;
-
-use super::{
-    SaveError,
-    backups::{self, Reason},
-    format::{self, Batch, Header, Save},
-};
-use crate::protocol::PlayerPose;
 
 pub(crate) const SAVE: &str = "world.save";
 pub(crate) const JOURNAL: &str = "world.journal";
@@ -112,7 +111,7 @@ impl WorldFiles {
 
     /// An unused name to keep a journal under.
     fn set_aside_as(&self, why: &str) -> PathBuf {
-        let now = Timestamp::now().strftime("%Y-%m-%dT%H-%M-%SZ");
+        let now = clock::now().strftime("%Y-%m-%dT%H-%M-%SZ");
         let mut names = (1..).map(|i| self.folder.join(format!("{JOURNAL}.{why}-{now}-{i}")));
         let unused = names.find(|path| !path.exists());
         unused.expect("there's always another number")
@@ -135,21 +134,21 @@ impl WorldFiles {
     }
 
     /// How long until [`merge`](Self::merge) should be called. `None` if there's nothing to do.
-    pub fn time_to_merge(&self, now: Timestamp) -> Option<Duration> {
+    pub fn time_to_merge(&self) -> Option<Duration> {
         if self.backup_due {
             return Some(Duration::ZERO);
         }
 
-        self.time_to_save(now)
+        self.time_to_save()
     }
 
     /// How long until a new save is due. `None` if there's nothing new.
-    fn time_to_save(&self, now: Timestamp) -> Option<Duration> {
+    fn time_to_save(&self) -> Option<Duration> {
         if !self.unmerged {
             return None;
         }
 
-        let age = now.duration_since(self.saved_at());
+        let age = clock::now().duration_since(self.saved_at());
         // A save from the future means that the clock was wrong, then or now.
         if age < SignedDuration::ZERO {
             return Some(Duration::ZERO);
@@ -166,10 +165,10 @@ impl WorldFiles {
     ///
     /// The order matters: once the new save is there, the old journal is set aside when loading,
     /// as it continues another one.
-    pub fn merge(&mut self, now: Timestamp) -> Result<(), SaveError> {
+    pub fn merge(&mut self) -> Result<(), SaveError> {
         // If only the backup failed, the save can wait for its time.
-        if !self.backup_due || self.time_to_save(now) == Some(Duration::ZERO) {
-            self.write_save(now)?;
+        if !self.backup_due || self.time_to_save() == Some(Duration::ZERO) {
+            self.write_save()?;
             self.backup_due = true;
         }
         if self.journal.is_none() {
@@ -183,7 +182,7 @@ impl WorldFiles {
     }
 
     /// Writes a new save with everything in the journal, which is no longer used after that.
-    fn write_save(&mut self, now: Timestamp) -> Result<(), SaveError> {
+    fn write_save(&mut self) -> Result<(), SaveError> {
         // The game is running, so leave most threads to it.
         let threads = (rayon::current_num_threads() / 4).max(1);
         let pool = ThreadPoolBuilder::new().num_threads(threads).build();
@@ -198,7 +197,7 @@ impl WorldFiles {
 
         let old_header = self.save.header.clone();
         self.save.header.id = Uuid::new_v4();
-        self.save.header.saved_at = now.as_second();
+        self.save.header.saved_at = clock::now().as_second();
         let path = self.folder.join(SAVE);
         let bytes = format::write_save(&self.save);
         if let Err(error) = replace(&path, &bytes) {
@@ -288,12 +287,7 @@ pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), 
     // Everything is fine, so files may change from here on.
     let mut notices = Vec::new();
     if renumbered {
-        let kept = backups::keep_original(
-            folder,
-            &[SAVE, JOURNAL],
-            Reason::MaterialsChanged,
-            Timestamp::now(),
-        )?;
+        let kept = backups::keep_original(folder, &[SAVE, JOURNAL], Reason::MaterialsChanged)?;
         info!(
             "The game's materials have changed since the world was saved. The original is in {}.",
             kept.display()
@@ -320,7 +314,7 @@ pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), 
     });
     if renumbered {
         // The edits in the old journal are in `save.chunks` by now.
-        files.write_save(Timestamp::now())?;
+        files.write_save()?;
         files.start_journal()?;
     }
 

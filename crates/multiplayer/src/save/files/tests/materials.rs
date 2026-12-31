@@ -111,7 +111,7 @@ fn mods_can_come_and_go() {
         );
         assert_eq!([60, 61].map(|y| loaded.world.voxel(0, at(y))), [MISSING; 2]);
         assert_eq!(originals(&folder).len(), 2);
-        files.merge(time(1)).unwrap();
+        merge_at(&mut files, 1).unwrap();
     }
     let (mut files, _) = open(&folder).unwrap();
     write(&mut files, &[block(60, EditOp::Remove)]);
@@ -174,7 +174,7 @@ fn place_in_both(files: &mut WorldFiles, material: Voxel, x: i32) -> [IVec3; 2] 
         op: EditOp::Place(material),
     });
     write(files, &edits[..1]);
-    files.merge(time(0)).unwrap();
+    merge_at(files, 0).unwrap();
     write(files, &edits[1..]);
     places
 }

@@ -70,16 +70,17 @@ The terrain will be replaced soon, so the review of `terrain.rs` is skipped.
 
 ## Multiplayer crate: saving
 
-- [x] crates/multiplayer/src/save/mod.rs @ 0471d6284577
+- [x] crates/multiplayer/src/save/mod.rs @ 525b9ddd26ae
 - [x] crates/multiplayer/src/save/format.rs @ 0120ee450698
-- [x] crates/multiplayer/src/save/backups.rs @ 17e8fb7d6555
-- [x] crates/multiplayer/src/save/files.rs @ 44fd15e1af4a
-- [x] crates/multiplayer/src/save/files/tests.rs @ 01ffde4fbb85
-- [x] crates/multiplayer/src/save/files/tests/damage.rs @ 53c40689afac
-- [x] crates/multiplayer/src/save/files/tests/materials.rs @ 63a06a15abed
-- [x] crates/multiplayer/src/save/files/tests/restoring.rs @ 1cf7a6d1c0bb
-- [x] crates/multiplayer/src/save/saver.rs @ ccf2541c7171
-- [x] crates/multiplayer/src/save/worlds.rs @ ffc55052851a
+- [x] crates/multiplayer/src/save/clock.rs @ 4d5ecd393b83
+- [x] crates/multiplayer/src/save/backups.rs @ efeb5c89bdb6
+- [x] crates/multiplayer/src/save/files.rs @ 39dd3ca2055a
+- [x] crates/multiplayer/src/save/files/tests.rs @ 250f69686ce1
+- [x] crates/multiplayer/src/save/files/tests/damage.rs @ 2ae7a0959345
+- [x] crates/multiplayer/src/save/files/tests/materials.rs @ bccf5556f0f6
+- [x] crates/multiplayer/src/save/files/tests/restoring.rs @ 44708fc086b0
+- [x] crates/multiplayer/src/save/saver.rs @ 497cdec0a251
+- [x] crates/multiplayer/src/save/worlds.rs @ cb5ccf28af65
 
 ## Multiplayer crate: server and client
 
@@ -102,7 +103,7 @@ The terrain will be replaced soon, so the review of `terrain.rs` is skipped.
 - [x] crates/multiplayer/tests/worlds.rs @ b491af895d9c
 - [x] crates/multiplayer/examples/measure.rs @ 990f7385bfc5
 - [x] crates/multiplayer/examples/measure_movement.rs @ 8925197508e8
-- [x] crates/multiplayer/examples/measure_saving.rs @ bcd3230a9db2
+- [x] crates/multiplayer/examples/measure_saving.rs @ 57434b28d9ec
 
 ## Server program
 

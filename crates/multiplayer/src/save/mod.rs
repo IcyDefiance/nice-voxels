@@ -8,10 +8,12 @@
 //! - [`mod@format`] turns worlds into bytes and back, and trusts nothing it reads.
 //! - [`files`] reads and writes a world's files.
 //! - [`backups`] decides which backups to keep, and restores them.
+//! - `clock` tells the time, which tests can choose.
 //! - [`saver`] writes on a thread of its own, so the server never waits for the disk.
 //! - [`worlds`] lists, creates and deletes worlds.
 
 pub mod backups;
+mod clock;
 pub mod files;
 pub mod format;
 pub mod saver;

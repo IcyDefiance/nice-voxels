@@ -7,21 +7,25 @@ use crate::save::backups::Backup;
 fn merging_makes_a_backup_every_half_hour_of_play() {
     let (_temp, folder) = create();
     let (mut files, _) = open(&folder).unwrap();
-    assert_eq!(files.time_to_merge(time(99)), None, "nothing changed");
+    set_time(99);
+    assert_eq!(files.time_to_merge(), None, "nothing changed");
     write(&mut files, &edits(5, 5, 50));
-    let wait = files.time_to_merge(time(10)).unwrap().as_secs();
-    assert!((20 * 60 - 5..=20 * 60).contains(&wait), "{wait}");
+    set_time(10);
+    assert_eq!(files.time_to_merge(), Some(Duration::from_secs(20 * 60)));
     drop(files);
     // Time also passes between sessions.
     let (mut files, _) = open(&folder).unwrap();
-    assert_eq!(files.time_to_merge(time(31)), Some(Duration::ZERO));
+    set_time(31);
+    assert_eq!(files.time_to_merge(), Some(Duration::ZERO));
     // The clock was set back.
-    assert_eq!(files.time_to_merge(time(-5)), Some(Duration::ZERO));
+    set_time(-5);
+    assert_eq!(files.time_to_merge(), Some(Duration::ZERO));
     let edits = edits(6, 30, 50);
     for (i, edit) in edits.iter().enumerate() {
         write(&mut files, &[*edit]);
-        files.merge(time(30 * (i as i64 + 1))).unwrap();
-        assert_eq!(files.time_to_merge(time(9999)), None);
+        merge_at(&mut files, 30 * (i as i64 + 1)).unwrap();
+        set_time(9999);
+        assert_eq!(files.time_to_merge(), None);
     }
     let backups = backups::half_hours(&folder);
     assert!((20..=22).contains(&backups.len()), "{}", backups.len());
@@ -31,7 +35,7 @@ fn merging_makes_a_backup_every_half_hour_of_play() {
     drop(files);
     // Everything is merged, also for the next session.
     let (files, _) = open(&folder).unwrap();
-    assert_eq!(files.time_to_merge(time(9999)), None);
+    assert_eq!(files.time_to_merge(), None);
 }
 
 #[test]
@@ -41,16 +45,15 @@ fn a_failed_backup_is_tried_again() {
     write(&mut files, &edits(18, 5, 40));
     let in_the_way = folder.join(backups::FOLDER);
     fs::write(&in_the_way, "").unwrap();
-    let start = Timestamp::from_second(time(0).as_second()).unwrap();
-    let later = start + SignedDuration::from_mins(1);
-    assert!(files.merge(start).is_err());
+    assert!(merge_at(&mut files, 0).is_err());
     fs::remove_file(&in_the_way).unwrap();
 
-    assert_eq!(files.time_to_merge(later), Some(Duration::ZERO));
-    files.merge(later).unwrap();
+    set_time(1);
+    assert_eq!(files.time_to_merge(), Some(Duration::ZERO));
+    files.merge().unwrap();
     let [backup] = backups::half_hours(&folder).try_into().unwrap();
-    assert_eq!(backup.time, start);
-    assert_eq!(files.time_to_merge(later), None);
+    assert_eq!(backup.time, time(0));
+    assert_eq!(files.time_to_merge(), None);
 }
 
 #[test]
@@ -61,13 +64,13 @@ fn saves_go_on_without_backups() {
     fs::write(folder.join(backups::FOLDER), "").unwrap();
 
     write(&mut files, &edits[..10]);
-    assert!(files.merge(time(0)).is_err());
+    assert!(merge_at(&mut files, 0).is_err());
     write(&mut files, &edits[10..]);
     let first = fs::read(folder.join(SAVE)).unwrap();
     // Only the backup is tried again, until the next save is due.
-    assert!(files.merge(time(1)).is_err());
+    assert!(merge_at(&mut files, 1).is_err());
     assert_eq!(fs::read(folder.join(SAVE)).unwrap(), first);
-    assert!(files.merge(time(31)).is_err());
+    assert!(merge_at(&mut files, 31).is_err());
     assert_ne!(fs::read(folder.join(SAVE)).unwrap(), first);
 
     drop(files);
@@ -83,7 +86,7 @@ fn restoring_a_backup_leaves_the_others_alone() {
     let (mut files, _) = open(&folder).unwrap();
     for (i, edit) in edits(12, 2, 40).into_iter().enumerate() {
         write(&mut files, &[edit]);
-        files.merge(time(i as i64)).unwrap();
+        merge_at(&mut files, i as i64).unwrap();
     }
     drop(files);
     let backups = folder.join(backups::FOLDER);
@@ -99,10 +102,10 @@ fn an_older_save_put_back_by_hand_is_used() {
     let edits = edits(4, 60, 50);
     let (mut files, _) = open(&folder).unwrap();
     write(&mut files, &edits[..20]);
-    files.merge(time(0)).unwrap();
+    merge_at(&mut files, 0).unwrap();
     let backup = backups::path(&folder, backups::half_hours(&folder)[0].time);
     write(&mut files, &edits[20..40]);
-    files.merge(time(60)).unwrap();
+    merge_at(&mut files, 60).unwrap();
     write(&mut files, &edits[40..]);
     drop(files);
     fs::copy(backup, folder.join(SAVE)).unwrap();
@@ -120,7 +123,7 @@ fn a_backup_can_replace_a_world_with_a_damaged_journal() {
     let (mut files, _) = open(&folder).unwrap();
     let backup = fs::read(folder.join(SAVE)).unwrap();
     write(&mut files, &edits[..10]);
-    files.merge(time(0)).unwrap();
+    merge_at(&mut files, 0).unwrap();
     write(&mut files, &edits[10..20]);
     write(&mut files, &edits[20..]);
     drop(files);
@@ -144,7 +147,7 @@ fn a_journal_only_continues_its_own_save() {
     let first = read();
     let (mut files, _) = open(&folder).unwrap();
     write(&mut files, &edits[..20]);
-    files.merge(time(0)).unwrap();
+    merge_at(&mut files, 0).unwrap();
     let second = read();
     drop(files);
 
@@ -152,7 +155,7 @@ fn a_journal_only_continues_its_own_save() {
     fs::write(folder.join(SAVE), first).unwrap();
     let (mut files, _) = open(&folder).unwrap();
     write(&mut files, &edits[20..40]);
-    files.merge(time(60)).unwrap();
+    merge_at(&mut files, 60).unwrap();
     write(&mut files, &edits[40..]);
     drop(files);
 
@@ -170,7 +173,7 @@ fn edits_after_going_back_are_kept_when_going_forward_again() {
     let first = fs::read(folder.join(SAVE)).unwrap();
     let (mut files, _) = open(&folder).unwrap();
     write(&mut files, &edits[..20]);
-    files.merge(time(0)).unwrap();
+    merge_at(&mut files, 0).unwrap();
     drop(files);
     let second = fs::read(folder.join(SAVE)).unwrap();
 
@@ -191,7 +194,8 @@ fn edits_after_going_back_are_kept_when_going_forward_again() {
 }
 
 fn restore(folder: &Path, backup: &Backup, minutes: i64) -> Result<Header, SaveError> {
-    backups::restore(folder, backup, &registry(), time(minutes))
+    set_time(minutes);
+    backups::restore(folder, backup, &registry())
 }
 
 /// The newest backup is the same as the save, whose journal would continue it.
@@ -201,9 +205,9 @@ fn every_backup_can_be_restored_again_and_undone() {
     let edits = edits(20, 60, 50);
     let (mut files, _) = open(&folder).unwrap();
     write(&mut files, &edits[..20]);
-    files.merge(time(0)).unwrap();
+    merge_at(&mut files, 0).unwrap();
     write(&mut files, &edits[20..40]);
-    files.merge(time(30)).unwrap();
+    merge_at(&mut files, 30).unwrap();
     write(&mut files, &edits[40..]);
     drop(files);
     let before = contents(&folder);
@@ -240,7 +244,7 @@ fn restoring_a_damaged_backup_or_an_open_world_changes_nothing() {
     let (_temp, folder) = create();
     let (mut files, _) = open(&folder).unwrap();
     write(&mut files, &edits(21, 5, 40));
-    files.merge(time(0)).unwrap();
+    merge_at(&mut files, 0).unwrap();
     write(&mut files, &edits(22, 5, 40));
     let backup = backups::list(&folder).remove(0);
     let before = contents(&folder);
@@ -267,7 +271,7 @@ fn damaged_worlds_can_be_restored() {
     let edits = edits(23, 40, 40);
     let (mut files, _) = open(&folder).unwrap();
     write(&mut files, &edits[..20]);
-    files.merge(time(0)).unwrap();
+    merge_at(&mut files, 0).unwrap();
     write(&mut files, &edits[20..]);
     drop(files);
     let backup = backups::list(&folder).remove(0);
@@ -303,7 +307,7 @@ fn a_backup_from_before_materials_changed_can_be_restored() {
     write(&mut files, &edits);
     drop(files);
     let files = [SAVE, JOURNAL];
-    let kept = backups::keep_original(&folder, &files, Reason::MaterialsChanged, time(0)).unwrap();
+    let kept = backups::keep_original(&folder, &files, Reason::MaterialsChanged).unwrap();
     let before = contents(&folder);
     fs::write(folder.join(SAVE), "nonsense").unwrap();
 
@@ -323,11 +327,11 @@ fn a_restore_that_stops_halfway_can_be_repeated_and_undone() {
     write(&mut files, &edits[..20]);
     drop(files);
     let world = [SAVE, JOURNAL];
-    backups::keep_original(&folder, &world, Reason::MaterialsChanged, time(0)).unwrap();
+    backups::keep_original(&folder, &world, Reason::MaterialsChanged).unwrap();
     let backup = backups::list(&folder).remove(0);
     let (mut files, _) = open(&folder).unwrap();
     write(&mut files, &edits[20..40]);
-    files.merge(time(1)).unwrap();
+    merge_at(&mut files, 1).unwrap();
     write(&mut files, &edits[40..]);
     drop(files);
     let before = contents(&folder);
@@ -360,7 +364,7 @@ fn unreadable_files_dont_prevent_restoring() {
     let (_temp, folder) = create();
     let (mut files, _) = open(&folder).unwrap();
     write(&mut files, &edits(26, 20, 40));
-    files.merge(time(0)).unwrap();
+    merge_at(&mut files, 0).unwrap();
     drop(files);
     let backup = backups::list(&folder).remove(0);
     let good = fs::read(folder.join(SAVE)).unwrap();
@@ -390,7 +394,7 @@ fn a_failed_copy_of_the_original_leaves_nothing_behind() {
     let (_temp, folder) = create();
     fs::create_dir(folder.join(JOURNAL)).unwrap();
     let files = [SAVE, JOURNAL];
-    let kept = backups::keep_original(&folder, &files, Reason::Restoring, time(0));
+    let kept = backups::keep_original(&folder, &files, Reason::Restoring);
     assert!(kept.is_err());
     let backups = fs::read_dir(folder.join(backups::FOLDER)).unwrap();
     assert_eq!(backups.count(), 0);

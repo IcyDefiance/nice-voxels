@@ -44,7 +44,7 @@ fn check_damaged_files(seed: u64) {
     let mut edits = edits(7, 40, 40);
     let mut possible = vec![played(&edits)];
     write(&mut files, &edits);
-    files.merge(time(0)).unwrap();
+    merge_at(&mut files, 0).unwrap();
     for batch in [batch(0..10), batch(10..20)] {
         files.write(&batch).unwrap();
         edits.extend(batch.edits);
@@ -127,6 +127,6 @@ fn links_dont_make_the_game_write_elsewhere() {
     }
     let (mut files, _) = open(&folder).unwrap();
     write(&mut files, &edits(14, 5, 40));
-    files.merge(time(0)).unwrap();
+    merge_at(&mut files, 0).unwrap();
     assert_eq!(fs::read(&other).unwrap(), b"mine");
 }

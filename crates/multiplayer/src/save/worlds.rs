@@ -17,6 +17,7 @@ use uuid::Uuid;
 use super::{
     SaveError,
     backups::{self, Backup},
+    clock,
     files::{self, JOURNAL, SAVE},
     format::{self, Header, MAX_NAME, Save},
 };
@@ -176,7 +177,7 @@ impl Worlds {
                 generator: generator.id().into(),
                 fingerprint: generator.fingerprint(),
                 id: Uuid::new_v4(),
-                saved_at: Timestamp::now().as_second(),
+                saved_at: clock::now().as_second(),
             },
             materials: self.registry.materials().ids(),
             chunks: Default::default(),
@@ -231,7 +232,7 @@ impl Worlds {
     /// Refuses if the world is open, or if checksums show that the backup is damaged. Nothing has
     /// changed after an error, except after [`SaveError::PartlyRestored`].
     pub fn restore(&self, folder: &Path, backup: &Backup) -> Result<Header, SaveError> {
-        backups::restore(folder, backup, &self.registry, Timestamp::now())
+        backups::restore(folder, backup, &self.registry)
     }
 
     fn listed(&self, folder: PathBuf) -> Listed {

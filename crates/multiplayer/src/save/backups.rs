@@ -6,21 +6,18 @@
 //!
 //! Restoring only reads a backup, so it can be done again.
 
+use super::{
+    SaveError, clock,
+    files::{self, JOURNAL, SAVE, rename, replace},
+    format::{self, Header},
+};
+use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
+use nice_voxels_world::Registry;
 use std::{
     cmp::Reverse,
     collections::HashSet,
     fs, io,
     path::{Path, PathBuf},
-};
-
-use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
-
-use nice_voxels_world::Registry;
-
-use super::{
-    SaveError,
-    files::{self, JOURNAL, SAVE, rename, replace},
-    format::{self, Header},
 };
 
 /// The folder of backups in a world's folder.
@@ -110,15 +107,16 @@ pub(super) fn local_time(time: Timestamp, format: &str) -> String {
     local.strftime(format).to_string()
 }
 
-/// Backs up the file `save`. Then deletes the backups that aren't worth keeping.
-pub(super) fn add(world: &Path, save: &Path, now: Timestamp) -> Result<(), SaveError> {
+/// Backs up the file `save`, which was made at `time`. Then deletes the backups that aren't worth
+/// keeping.
+pub(super) fn add(world: &Path, save: &Path, time: Timestamp) -> Result<(), SaveError> {
     let folder = world.join(FOLDER);
     fs::create_dir_all(&folder).map_err(SaveError::io("Creating", &folder))?;
 
     // A real copy: a hard link would change as well when someone writes into the save, as
     // restoring a backup by hand does.
     let bytes = fs::read(save).map_err(SaveError::io("Reading", save))?;
-    replace(&path(world, now), &bytes)?;
+    replace(&path(world, time), &bytes)?;
 
     for backup in outdated(half_hours(world), &TimeZone::system()) {
         let path = &backup.path;
@@ -134,10 +132,9 @@ pub(super) fn keep_original(
     world: &Path,
     files: &[&str],
     reason: Reason,
-    now: Timestamp,
 ) -> Result<PathBuf, SaveError> {
     let label = reason.label().expect("this kind of backup is a folder");
-    let time = now.strftime(FOLDER_TIME);
+    let time = clock::now().strftime(FOLDER_TIME);
     let mut names = (1..).map(|i| world.join(FOLDER).join(format!("{label}-{time}-{i}")));
     let kept = names.find(|path| !path.exists());
     let kept = kept.expect("there's always another number");
@@ -180,7 +177,6 @@ pub(super) fn restore(
     world: &Path,
     backup: &Backup,
     registry: &Registry,
-    now: Timestamp,
 ) -> Result<Header, SaveError> {
     let _lock = files::lock(world)?;
     let path = backup.save();
@@ -195,7 +191,7 @@ pub(super) fn restore(
         current.partition(|name| fs::read(world.join(name)).is_ok());
     let kept = match (&readable[..], &unreadable[..]) {
         ([], []) => None,
-        _ => Some(keep_original(world, &readable, Reason::Restoring, now)?),
+        _ => Some(keep_original(world, &readable, Reason::Restoring)?),
     };
 
     let replaced = replace_world(world, &unreadable, kept.as_deref(), &save, journal);
@@ -378,7 +374,8 @@ mod tests {
         fs::write(&save, "a save").unwrap();
         let start = at("2026-03-02T12:00:00Z");
         for i in 0..KEEP_NEWEST as i64 + 5 {
-            keep_original(world, &[SAVE], Reason::Restoring, start + i.seconds()).unwrap();
+            clock::set(start + i.seconds());
+            keep_original(world, &[SAVE], Reason::Restoring).unwrap();
         }
         for i in 1..=KEEP_NEWEST as i64 + 1 {
             add(world, &save, start - i.minutes()).unwrap();

@@ -11,7 +11,6 @@ use std::{
 };
 
 use bevy::log::error;
-use jiff::Timestamp;
 use nice_voxels_world::{EditCommand, Registry};
 
 use super::{
@@ -173,11 +172,9 @@ fn save_all(mut files: WorldFiles, jobs: &Receiver<Job>, problem: &Problem) -> R
     let mut retry_merge = Instant::now();
     loop {
         let retry_in = retry_merge.saturating_duration_since(Instant::now());
-        let merge_in = files
-            .time_to_merge(Timestamp::now())
-            .map(|t| t.max(retry_in));
+        let merge_in = files.time_to_merge().map(|t| t.max(retry_in));
         if merge_in == Some(Duration::ZERO) {
-            let result = files.merge(Timestamp::now());
+            let result = files.merge();
             if result.is_err() {
                 retry_merge = Instant::now() + RETRY_MERGE;
             }
