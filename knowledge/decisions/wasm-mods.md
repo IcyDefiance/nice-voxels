@@ -44,6 +44,6 @@ Wasm only wins the first two because its cache of height maps was larger, see [b
 
 # Useful for the native terrain
 
-* **A larger cache of height maps** may make loading faster. The first view needs 9,635 of them, about 150 MB. In the wasm version, going from 64 to 128 MiB made the first view about 25% faster. This wasn't tried with the native hills.
-* Heights take 4 bytes, but 2 would be enough, which halves that memory.
+* **A larger cache of height maps makes loading much faster.** The first view needs almost 10,000 of them, about 150 MB. With the native hills, keeping 8,192 instead of 4,096 took it from about 675 to 375 ms at 300 m of relief, and keeping 16,384 to about 332 ms. [This pull request](https://github.com/IcyDefiance/nice-voxels/pull/55) does the first.
+* Heights take 4 bytes, but 2 would be enough, which halves that memory, and is about 3% slower.
 * Reusing the voxel buffer makes a ground chunk with a known height map a third faster, but loading the first view didn't get measurably faster.
