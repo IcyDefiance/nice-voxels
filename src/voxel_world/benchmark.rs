@@ -394,7 +394,8 @@ fn run(
             let edit = benchmark.edit_frame / EDIT_EVERY;
             if edit < EDITS && benchmark.edit_frame.is_multiple_of(EDIT_EVERY) {
                 let op = if edit.is_multiple_of(2) {
-                    EditOp::Place(registered.0.materials().number("base:brick").unwrap())
+                    let brick = registered.0.materials().number("base:brick");
+                    EditOp::Place(brick.expect("the game has the base blocks"))
                 } else {
                     EditOp::Remove
                 };
