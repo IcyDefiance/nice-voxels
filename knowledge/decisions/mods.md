@@ -5,14 +5,14 @@ description: "Bevy plugins register materials and terrain generators under perma
 tags: [modding, materials, terrain, saving, multiplayer]
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-27T22:43:02Z"
+  at: "2026-12-31T21:56:37Z"
 ---
 
 # Status
 
 All of this is built: first in the seven pull requests under [the order of the work](#order-of-the-work), then changed as described in [the first design](#the-first-design). [Writing a mod](/tech/writing-a-mod.md) explains how to use it. Decided by the maintainer on 2026-12-24:
 
-* Mods are Bevy plugins compiled into the game, so there is no runtime loading or sandbox.
+* Mods are Bevy plugins compiled into the game, so there is no runtime loading or sandbox. Decided again on 2026-12-31, after [trying wasm modules](/decisions/wasm-mods.md).
 * A world whose mod was removed still loads. Its materials are replaced by one called "Missing", which players can remove. They don't come back if the mod returns; only the copy of the original world still has them.
 * Clients must have the same materials as the server. Refusing any other build is fine.
 * Servers and clients come in pairs, made from the same plugins. A mismatch only needs a general message, not a list of what differs.

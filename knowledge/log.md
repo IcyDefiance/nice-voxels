@@ -2,6 +2,7 @@
 
 ## 2026-12-31
 
+* **Modding**: Mods stay Bevy plugins. Running them as wasm modules was tried with the hills and [dropped](/decisions/wasm-mods.md): it was fast enough, but not worth the effort.
 * **Code**: The rules for writing code, from the walkthrough of all existing code, are in [CODE_STANDARDS.md](https://github.com/IcyDefiance/nice-voxels/blob/main/CODE_STANDARDS.md).
 * **Vision**: Whether machines run with no player near, and whether they belong to players or teams, are [open questions](/vision/game-vision.md#open-questions).
 * **Saving**: Single backups can be [deleted from the menu](/tech/saving.md#restoring-a-backup), also damaged ones.
