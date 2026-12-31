@@ -53,6 +53,15 @@ impl Reason {
     }
 }
 
+/// What's in a backup.
+struct Contents {
+    header: Header,
+    /// The bytes of the save.
+    save: Vec<u8>,
+    /// The bytes of the journal, if there is one that continues the save.
+    journal: Option<Vec<u8>>,
+}
+
 /// An earlier version of a world.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Backup {
@@ -90,14 +99,24 @@ impl Backup {
         files::read_header(&self.save(), registry)
     }
 
-    /// The bytes of the journal, if there is one that continues the save with this header.
-    fn read_journal(&self, header: &Header) -> Result<Option<Vec<u8>>, SaveError> {
-        match self.reason {
-            Reason::HalfHour => Ok(None),
+    /// Reads all of it. Fails if checksums show that it's damaged.
+    fn read(&self, registry: &Registry) -> Result<Contents, SaveError> {
+        let path = self.save();
+        let save = fs::read(&path).map_err(SaveError::io("Reading", &path))?;
+        let header = format::read_save(&save, registry)?.header;
+
+        let journal = match self.reason {
+            Reason::HalfHour => None,
             Reason::MaterialsChanged | Reason::Restoring => {
-                files::current_journal(&self.path, header.id)
+                files::current_journal(&self.path, header.id)?
             }
-        }
+        };
+
+        Ok(Contents {
+            header,
+            save,
+            journal,
+        })
     }
 }
 
@@ -179,10 +198,7 @@ pub(super) fn restore(
     registry: &Registry,
 ) -> Result<Header, SaveError> {
     let _lock = files::lock(world)?;
-    let path = backup.save();
-    let save = fs::read(&path).map_err(SaveError::io("Reading", &path))?;
-    let header = format::read_save(&save, registry)?.header;
-    let journal = backup.read_journal(&header)?;
+    let contents = backup.read(registry)?;
 
     // The disk may be why a backup is needed, so a file that can't be read mustn't be in the way.
     let current = [SAVE, JOURNAL].into_iter();
@@ -194,21 +210,20 @@ pub(super) fn restore(
         _ => Some(keep_original(world, &readable, Reason::Restoring)?),
     };
 
-    let replaced = replace_world(world, &unreadable, kept.as_deref(), &save, journal);
+    let replaced = replace_world(world, &unreadable, kept.as_deref(), &contents);
     replaced.map_err(|error| SaveError::PartlyRestored {
         kept,
         error: error.into(),
     })?;
-    Ok(header)
+    Ok(contents.header)
 }
 
-/// Moves the `unreadable` files to the folder `kept`, and then writes the save and journal.
+/// Moves the `unreadable` files to the folder `kept`, and then writes those of a backup.
 fn replace_world(
     world: &Path,
     unreadable: &[&str],
     kept: Option<&Path>,
-    save: &[u8],
-    journal: Option<Vec<u8>>,
+    contents: &Contents,
 ) -> Result<(), SaveError> {
     for name in unreadable {
         let from = world.join(name);
@@ -216,11 +231,11 @@ fn replace_world(
         rename(&from, &kept.join(name)).map_err(SaveError::io("Moving", &from))?;
     }
 
-    replace(&world.join(SAVE), save)?;
+    replace(&world.join(SAVE), &contents.save)?;
     // The newest backup is often the same as the save, so the world's journal would continue it.
     let current_journal = world.join(JOURNAL);
-    match journal {
-        Some(journal) => replace(&current_journal, &journal),
+    match &contents.journal {
+        Some(journal) => replace(&current_journal, journal),
         None => remove(&current_journal),
     }
 }
