@@ -5,7 +5,7 @@ description: "Bevy plugins register materials and terrain generators under perma
 tags: [modding, materials, terrain, saving, multiplayer]
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-31T21:56:37Z"
+  at: "2026-12-31T22:35:00Z"
 ---
 
 # Status
@@ -29,6 +29,8 @@ The rest was proposed in this page, and merged with those pull requests.
 * Voxels stay 16 bits, in a type of their own, `Voxel`, so a plain number can't be used as a material by accident. **A material's number is its place in the registry,** so it follows from the plugins and their order. 0 is air, and 1 is [Missing](#missing-materials).
 * A save has the list of ids that its numbers stood for. If that differs from the registry when the world is opened, [every number in it is changed](/tech/saving.md#changed-materials).
 * An id is `mod:name`, in lower-case letters, digits and `_`, at most 64 bytes. There can be at most 16,383 materials. Their numbers take two bytes in a message, and with three, the changes in a single chunk might not fit in one.
+
+**Mods refer to each other's materials with constants,** such as `blocks::STONE`, and depend on each other's crates for that. Decided by the maintainer on 2026-12-31, so that a typo doesn't compile. Before, they typed the ids, and a mistake showed at startup. `MaterialId` is a type of its own that checks its form when compiling. Saves still hold text, and a mod's plugin can still be missing from the game, so the check at startup stays.
 
 "Does it exist?" and "may a player place it?" become separate checks:
 
@@ -85,7 +87,7 @@ The first design converted each old version to the next one when a world was ope
 
 # Renaming a material
 
-A plugin says `app.rename_material("my_mod:old", "my_mod:new")`. When a world is opened, the old id in its list leads to the new material's number.
+A plugin says `app.rename_material("my_mod:old", NEW)`. When a world is opened, the old id in its list leads to the new material's number.
 
 * **No version number is needed.** The rename does nothing if the old id isn't in the list, so it can run every time and stay in the plugin for good. The save format's version belongs to the game, and mods come and go independently of it.
 * **Both ids may be in the list,** if the world was played with both materials. They become one.

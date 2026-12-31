@@ -11,23 +11,28 @@ use std::sync::{Arc, RwLock};
 
 use bevy::prelude::*;
 use fastnoise_lite::{FastNoiseLite, NoiseType};
-use nice_voxels_modding::{Generator, RegisterExt};
+use nice_voxels_modding::{Generator, MaterialId, RegisterExt};
 use nice_voxels_world::{
     AIR, CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkPos, ChunkSource, Face, FaceMask, VOXEL_SIZE_F32,
     Voxel, VoxelPos, index,
 };
 use rustc_hash::FxHashMap;
 
-/// Makes the hills available, as `base:hills`.
+use crate::blocks::{DIRT, GRASS, SNOW, STONE};
+
+/// The id of the [`hills`].
+pub const HILLS: &str = "base:hills";
+
+/// Makes the hills available.
 pub fn plugin(app: &mut App) {
     app.register_generator(hills());
 }
 
 /// The ids of the materials [`Hills`] are made of.
-const MATERIALS: [&str; 4] = ["base:stone", "base:dirt", "base:grass", "base:snow"];
+const MATERIALS: [MaterialId; 4] = [STONE, DIRT, GRASS, SNOW];
 
 pub fn hills() -> Generator {
-    Generator::new("base:hills", MATERIALS, Hills::new)
+    Generator::new(HILLS, MATERIALS, Hills::new)
 }
 
 const CHUNK_AREA: usize = CHUNK_SIZE * CHUNK_SIZE;
@@ -321,16 +326,16 @@ mod tests {
         let built = hills().build(1, 300.0, &materials);
         let id = |x: i32, z: i32, depth: i32| {
             let at = ivec3(x, ground.height(x, z) - depth, z);
-            &*materials.get(built.voxel(0, at)).unwrap().id
+            materials.get(built.voxel(0, at)).unwrap().id
         };
-        assert_eq!(id(0, 0, 5), "base:dirt");
-        assert_eq!(id(0, 0, 100), "base:stone");
+        assert_eq!(id(0, 0, 5), DIRT);
+        assert_eq!(id(0, 0, 100), STONE);
         let columns = (0..400).map(|i| (i * 100, i * 37));
         let (high, low): (Vec<_>, Vec<_>) =
             columns.partition(|&(x, z)| ground.height(x, z) > SNOW_HEIGHT);
         assert!(!high.is_empty() && !low.is_empty());
-        assert!(high.iter().all(|&(x, z)| id(x, z, 1) == "base:snow"));
-        assert!(low.iter().all(|&(x, z)| id(x, z, 1) == "base:grass"));
+        assert!(high.iter().all(|&(x, z)| id(x, z, 1) == SNOW));
+        assert!(low.iter().all(|&(x, z)| id(x, z, 1) == GRASS));
     }
 
     #[test]

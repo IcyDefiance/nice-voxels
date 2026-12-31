@@ -14,7 +14,7 @@ pub fn plugin(app: &mut App) {
                 name: "Nice Voxels",
                 version: env!("CARGO_PKG_VERSION"),
             },
-            default_generator: "base:hills",
+            default_generator: nice_voxels_base::terrain::HILLS,
         },
         nice_voxels_base::blocks::plugin,
         nice_voxels_base::terrain::plugin,

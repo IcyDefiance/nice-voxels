@@ -355,7 +355,7 @@ pub(super) mod tests {
                     name: "Test",
                     version: "1",
                 },
-                default_generator: "base:hills",
+                default_generator: nice_voxels_base::terrain::HILLS,
             },
             nice_voxels_base::blocks::plugin,
             nice_voxels_base::terrain::plugin,

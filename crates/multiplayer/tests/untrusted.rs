@@ -13,7 +13,7 @@ use bevy_quinnet::{
 use bevy_replicon::shared::{backend::channels::RepliconChannels, protocol::ProtocolHash};
 use bytes::Bytes;
 use common::*;
-use nice_voxels_modding::{Material, RegisterExt};
+use nice_voxels_modding::{Material, MaterialId, RegisterExt};
 use nice_voxels_multiplayer::{
     link::{LocalEnd, local_link},
     protocol::{
@@ -242,10 +242,12 @@ fn a_full_world_only_changes_where_it_was_edited() {
     assert_eq!(server_world(&server).edited_full_detail().len(), 2);
 }
 
+const BEDROCK: MaterialId = MaterialId::new("test:bedrock");
+
 /// Has a material that only generators can use.
 fn mods_with_bedrock(app: &mut App) {
     mods(app);
-    let mut bedrock = Material::new("test:bedrock", "Bedrock", [20, 20, 20]);
+    let mut bedrock = Material::new(BEDROCK, "Bedrock", [20, 20, 20]);
     bedrock.placeable = false;
     app.register_material(bedrock);
 }
@@ -259,7 +261,7 @@ fn some_materials_cant_be_placed() {
     };
     let mut server = server::build(&config, [server_end]).unwrap();
     let registry = server.world().resource::<ServerWorld>().registry.clone();
-    let bedrock = registry.materials().number("test:bedrock").unwrap();
+    let bedrock = registry.materials().number(BEDROCK).unwrap();
     let at = ivec3(4, terrain().height(0, 0) + 12, 0);
     let wood = wood_at(at);
     let unplaceable = EditCommand {

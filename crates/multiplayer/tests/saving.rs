@@ -6,8 +6,9 @@ use std::{sync::Arc, time::Instant};
 
 use bevy::prelude::*;
 use common::*;
+use nice_voxels_base::{blocks, terrain};
 use nice_voxels_modding::{
-    Generator, Material, ModdingPlugin, RegisterExt, Registered, registered_by,
+    Generator, Material, MaterialId, ModdingPlugin, RegisterExt, Registered, registered_by,
 };
 use nice_voxels_multiplayer::{
     client::WorldSettings,
@@ -115,7 +116,11 @@ fn a_world_that_cant_be_loaded_is_left_alone() {
 #[test]
 fn players_can_remove_missing_materials() {
     fn with_ore(app: &mut App) {
-        app.register_material(Material::new("my_mod:ore", "Ore", [1, 2, 3]));
+        app.register_material(Material::new(
+            MaterialId::new("my_mod:ore"),
+            "Ore",
+            [1, 2, 3],
+        ));
         mods(app);
     }
     let temp = tempfile::tempdir().unwrap();
@@ -145,7 +150,7 @@ fn players_can_remove_missing_materials() {
         run_until("moving", &mut [&mut server, &mut app], |apps| {
             poses(apps[0])[0].eye().y > 49.0
         });
-        let ore = registry.materials().number("my_mod:ore");
+        let ore = registry.materials().number(MaterialId::new("my_mod:ore"));
         edit(&mut app, command(ore.map_or(EditOp::Remove, EditOp::Place)));
         run_until("editing", &mut [&mut server, &mut app], |apps| {
             name(&server_world(apps[0])) == after && name(&client_world(apps[1])) == after
@@ -177,13 +182,10 @@ fn a_world_keeps_its_generator() {
     fn with_slab(app: &mut App) {
         app.register_generator(Generator::new(
             "my_mod:slab",
-            ["base:brick"],
+            [blocks::BRICK],
             |_, _, [v]| Slab(v),
         ));
-        app.add_plugins((
-            nice_voxels_base::blocks::plugin,
-            nice_voxels_base::terrain::plugin,
-        ));
+        app.add_plugins((blocks::plugin, terrain::plugin));
     }
     fn before(app: &mut App) {
         with_slab(app);
@@ -196,7 +198,7 @@ fn a_world_keeps_its_generator() {
         with_slab(app);
         app.add_plugins(ModdingPlugin {
             game: GAME,
-            default_generator: "base:hills",
+            default_generator: terrain::HILLS,
         });
     }
     let temp = tempfile::tempdir().unwrap();
@@ -212,7 +214,7 @@ fn a_world_keeps_its_generator() {
     let registry = app.world().resource::<Registered>().0.clone();
     for world in [server_world(&server), client_world(&app)] {
         let ground = world.voxel(0, ivec3(5, -1, 5));
-        assert_eq!(registry.materials().get(ground).unwrap().id, "base:brick");
+        assert_eq!(registry.materials().get(ground).unwrap().id, blocks::BRICK);
         assert_eq!(world.voxel(0, ivec3(5, 0, 5)), AIR);
     }
 }

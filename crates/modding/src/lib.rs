@@ -5,12 +5,16 @@
 //!
 //! ```
 //! use bevy::prelude::*;
-//! use nice_voxels_modding::{Material, RegisterExt};
+//! use nice_voxels_modding::{Material, MaterialId, RegisterExt};
+//!
+//! pub const COPPER_ORE: MaterialId = MaterialId::new("my_mod:copper_ore");
 //!
 //! pub fn plugin(app: &mut App) {
-//!     app.register_material(Material::new("my_mod:copper_ore", "Copper ore", [184, 115, 51]));
+//!     app.register_material(Material::new(COPPER_ORE, "Copper ore", [184, 115, 51]));
 //! }
 //! ```
+//!
+//! Other mods can depend on this one, and use the constant to refer to its material.
 //!
 //! The game and its server are separate apps, even when playing alone, and both add every mod. So
 //! a mod must not assume that there is a window or anything drawn. Its `build` can't read
@@ -19,7 +23,7 @@
 use std::sync::Arc;
 
 use bevy::prelude::*;
-pub use nice_voxels_world::{Generator, Material, MaterialRegistry, Registry};
+pub use nice_voxels_world::{Generator, Material, MaterialId, MaterialRegistry, Registry};
 
 /// Closes registration once every plugin is built. Every app with mods needs it, before or after
 /// them.
@@ -101,7 +105,7 @@ pub trait RegisterExt {
     ///
     /// # Panics
     ///
-    /// If the id is malformed or taken, or the app is finished already.
+    /// If the id is taken, or the app is finished already.
     fn register_material(&mut self, material: Material) -> &mut Self;
 
     /// Says that a material's id was `old` before it became `new`. Call it in a plugin's `build`, and
@@ -112,17 +116,19 @@ pub trait RegisterExt {
     ///
     /// ```
     /// # use bevy::prelude::*;
-    /// # use nice_voxels_modding::{Material, RegisterExt};
+    /// # use nice_voxels_modding::{Material, MaterialId, RegisterExt};
     /// # let mut app = App::new();
-    /// app.register_material(Material::new("my_mod:raw_copper", "Raw copper", [184, 115, 51]))
-    ///     .rename_material("my_mod:copper_ore", "my_mod:raw_copper");
+    /// const RAW_COPPER: MaterialId = MaterialId::new("my_mod:raw_copper");
+    ///
+    /// app.register_material(Material::new(RAW_COPPER, "Raw copper", [184, 115, 51]))
+    ///     .rename_material("my_mod:copper_ore", RAW_COPPER);
     /// ```
     ///
     /// # Panics
     ///
-    /// If an id is malformed, `old` was renamed before, or the app is finished already. The
+    /// If `old` is malformed or was renamed before, or the app is finished already. The
     /// [`ModdingPlugin`] checks the rest once every plugin is built.
-    fn rename_material(&mut self, old: &str, new: &str) -> &mut Self;
+    fn rename_material(&mut self, old: &str, new: MaterialId) -> &mut Self;
 
     /// Adds a terrain generator. Call it in a plugin's `build`. The [`ModdingPlugin`] checks it once
     /// every plugin is built, so the materials it uses may come later.
@@ -136,14 +142,17 @@ pub trait RegisterExt {
 impl RegisterExt for App {
     #[track_caller]
     fn register_material(&mut self, material: Material) -> &mut Self {
-        if let Err(error) = registering(self, &material.id).materials.register(material) {
+        if let Err(error) = registering(self, material.id.as_str())
+            .materials
+            .register(material)
+        {
             panic!("can't register a material: {error}");
         }
         self
     }
 
     #[track_caller]
-    fn rename_material(&mut self, old: &str, new: &str) -> &mut Self {
+    fn rename_material(&mut self, old: &str, new: MaterialId) -> &mut Self {
         if let Err(error) = registering(self, old).materials.rename(old, new) {
             panic!("can't rename a material: {error}");
         }
@@ -173,12 +182,16 @@ mod tests {
 
     use super::*;
 
+    const STONE: MaterialId = MaterialId::new("test:stone");
+    const DIRT: MaterialId = MaterialId::new("test:dirt");
+    const NOTHING: MaterialId = MaterialId::new("test:nothing");
+
     fn stone() -> Material {
-        Material::new("test:stone", "Stone", [0; 3])
+        Material::new(STONE, "Stone", [0; 3])
     }
 
     fn dirt() -> Material {
-        Material::new("test:dirt", "Dirt", [0; 3])
+        Material::new(DIRT, "Dirt", [0; 3])
     }
 
     /// A world of one material.
@@ -198,7 +211,7 @@ mod tests {
         }
     }
 
-    fn solid(material: &str) -> Generator {
+    fn solid(material: MaterialId) -> Generator {
         Generator::new("test:solid", [material], |_, _, [v]| Solid(v))
     }
 
@@ -215,7 +228,7 @@ mod tests {
         fn stone_mod(app: &mut App) {
             app.register_material(stone());
             // Its material comes later.
-            app.register_generator(solid("test:dirt"));
+            app.register_generator(solid(DIRT));
         }
         fn dirt_mod(app: &mut App) {
             app.register_material(dirt());
@@ -245,7 +258,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MODDING);
         app.register_material(dirt());
-        app.register_generator(solid("test:dirt"));
+        app.register_generator(solid(DIRT));
         app.finish();
         app.register_material(stone());
     }
@@ -257,9 +270,9 @@ mod tests {
     fn renames_need_a_material() {
         registered_by(|app| {
             app.add_plugins(MODDING);
-            app.register_generator(solid("test:dirt"));
+            app.register_generator(solid(DIRT));
             app.register_material(dirt());
-            app.rename_material("test:old", "test:nothing");
+            app.rename_material("test:old", NOTHING);
         });
     }
 
@@ -268,7 +281,7 @@ mod tests {
     fn generators_need_their_materials() {
         registered_by(|app| {
             app.add_plugins(MODDING);
-            app.register_generator(solid("test:nothing"));
+            app.register_generator(solid(NOTHING));
         });
     }
 }
