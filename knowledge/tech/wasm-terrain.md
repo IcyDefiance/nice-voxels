@@ -6,7 +6,7 @@ tags: [modding, wasm, terrain, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/wasm-host
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-31T19:47:11Z"
+  at: "2026-12-31T20:51:16Z"
 ---
 
 # Summary
@@ -28,17 +28,19 @@ This was an experiment first, for [issue 49](https://github.com/IcyDefiance/nice
 | `crates/base` | Its build script builds the hills, and `terrain.rs` includes them as `base:hills`. |
 
 * **Building:** `crates/base/build.rs` starts a second Cargo in the same workspace, always in release mode, with a target folder of its own in `OUT_DIR`. It replaces the outer Cargo's flags and removes Clippy's wrapper. Cargo's own artifact dependencies would need the unstable `bindeps` setting on every computer, and `.cargo/config.toml` isn't in the repository. It takes about 6 s, and only happens again when the hills or what they depend on change.
-* **Limits:** 5 s for each call, 64 MiB and one small table for each instance, 64 MiB for the cache of each world, and 4 km between the lowest and highest surface. [There is no limit yet](https://github.com/IcyDefiance/nice-voxels/issues/52) for many slow calls in a row, such as when looking for the ground.
+* **Limits:** 5 s for each call, 64 MiB and one small table for each instance, 128 MiB for the cache of each world, and 4 km between the lowest and highest surface. [There is no limit yet](https://github.com/IcyDefiance/nice-voxels/issues/52) for many slow calls in a row, such as when looking for the ground.
 * **Failing:** a `ChunkSource` always answers, so a failed module answers with solid ground, and `ChunkSource::failure` says why. Whoever keeps something made from voxels asks it afterwards. The client then ends the session. The server stops, and saves no edits or positions from after the failure. A save isn't replaced, but its journal goes on. A generator's fingerprint is an error, so no world is made with a wrong one. It isn't tried again until the program restarts.
 * **Always true, whatever the module says:** voxels above `surface_range` are air, and so are chunks entirely above it. `any_solid` finds something below it. Looking for the ground would never end otherwise.
 * **The library keeps the last 16 cached values in the module.** Reading one from the game copies it, 15 KB for a height map.
+* **The size of the cache matters a lot.** The first view needs 9,635 height maps, about 150 MB. With 64 MiB, up to half of them were made twice, and the first view took about 300 ms. With 256 MiB it takes about 205 ms.
+* **Values that weren't used lately are dropped,** not those stored longest ago, as the maintainer decided. That's about 5% slower for the hills, whose height maps are read a few times and then never again. It's for mods whose values take long to make and stay in use.
 
 Measured 2026-12-31 as [below](#playing), old native code against the game as it is now:
 
 | | Native | Game |
 | --- | ---: | ---: |
-| First view | 299–311 ms | 293–299 ms |
-| Terrain work per second of flying | 1.00–1.03 s | 1.06–1.08 s |
+| First view | 270–305 ms | 214–224 ms |
+| Terrain work per second of flying | 0.94–1.00 s | 0.76–0.78 s |
 | Ground chunk, new column | 420 µs | 362 µs |
 | Ground chunk, height map known | 247 µs | 175 µs |
 | Chunk of only stone, among 400 columns | 18 ns | 320 ns |

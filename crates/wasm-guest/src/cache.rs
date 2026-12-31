@@ -8,7 +8,8 @@ const RECENT: usize = 16;
 
 /// Values that took long to work out, for every copy of the module to use.
 ///
-/// The game keeps them, and throws away those stored longest ago when there are too many. So a value may have to be worked out again at any time, and must be the same then. It may only depend
+/// The game keeps them, and throws away those that weren't used lately when there are too many. So
+/// a value may have to be worked out again at any time, and must be the same then. It may only depend
 /// on its key and on what [`Terrain::new`](crate::Terrain::new) got. Once stored, it never changes.
 ///
 /// Reading a value copies it out of the game. The last few are kept in the module too, so asking for
