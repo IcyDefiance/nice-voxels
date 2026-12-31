@@ -14,7 +14,7 @@ use std::{
 };
 
 use bevy::platform::cell::SyncCell;
-use bevy_quinnet::shared::channels::{ChannelConfig, SendChannelsConfiguration};
+use bevy_quinnet::shared::channels::{ChannelConfig, MAX_CHANNEL_COUNT, SendChannelsConfiguration};
 use bevy_replicon::prelude::*;
 use bytes::Bytes;
 
@@ -90,5 +90,7 @@ fn transport() -> Arc<quinn::TransportConfig> {
     config.keep_alive_interval(Some(KEEP_ALIVE));
     config.max_idle_timeout(Some(timeout));
     config.receive_window(MAX_UNREAD.into());
+    // Each channel keeps a stream open. By default only 100 are allowed, and the rest never open.
+    config.max_concurrent_uni_streams((MAX_CHANNEL_COUNT as u32).into());
     Arc::new(config)
 }

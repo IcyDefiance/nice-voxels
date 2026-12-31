@@ -6,7 +6,7 @@ tags: [multiplayer, networking, architecture, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/multiplayer
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-30T04:55:49Z"
+  at: "2026-12-31T22:58:16Z"
 ---
 
 # Overview
@@ -23,6 +23,7 @@ The `nice-voxels-multiplayer` crate (`crates/multiplayer`) holds the server and 
 | `movement` | Moves the player on the client and again on the server; see [player movement](/tech/player-movement.md). |
 | `save` | Saves and loads worlds; see [saving](/tech/saving.md). |
 | `signals` | Stops properly when the system ends the program. |
+| `mods` | Lets [mods](/tech/writing-a-mod.md#messages-and-components) register messages and components of their own. |
 | `replication` | Checks replicon's own messages before a client reads them. |
 
 The server program is a small crate of its own, `nice-voxels-server` (`crates/server`). In the game, `session` starts the server if needed and connects; `players` draws the others.
@@ -65,7 +66,8 @@ Each player is an entity with `Player` and `PlayerPose`, which replicon sends to
 * Positions are never taken from clients, and directions that aren't real numbers count as standing still. Edits must be within 2²² voxels (about 1,000 km) of the origin.
 * **At most 65,536 full-detail chunks can be edited in a world** (`MAX_EDITED_CHUNKS`). At about 60 kB each, that's 4 GB, plus the coarser chunks. It's also about 4 km by 4 km of ground where every chunk is edited; 100,000 random edits within 1 km touched 7,003. The server refuses edits that would touch another chunk, so a world can't grow so large that nobody can join it. Near the limit, checking takes about 0.2 ms for an edit in a new chunk. A client leaves if the server goes more than 1,024 chunks over it. Clients can have a few more than the server, as a refused edit leaves its chunk behind.
 * While joining, a client keeps at most 262,144 edits to apply afterwards. If the server sends more, the client leaves.
-* **Clients don't trust servers either.** Replicon 0.45 panics on some malformed replication messages: a wrong length, an unknown component number or a repeated component. Clients check that these messages contain only what this game replicates. **When replicating another component, add it in `replication.rs`;** otherwise clients leave.
+* **Clients don't trust servers either.** Replicon 0.45 panics on some malformed replication messages: a wrong length, an unknown component number or a repeated component. Clients check that these messages contain only what this game and its mods replicate. **Register components with `replication::replicate`** (mods use `register_replicated`), never with replicon's own `replicate`; otherwise clients leave.
+* **Mods' messages are limited too.** The server drops those of clients that haven't joined, and more than the mod allows per second. What they contain is up to the mod. A bad server can still make a client keep endless messages for an update that never comes, as with [other replicon messages](https://github.com/IcyDefiance/nice-voxels/issues/43).
 * Tests send random and altered bytes on every channel, in both directions. When this was written they also ran once with 300 different seeds, without a panic.
 
 # Measurements

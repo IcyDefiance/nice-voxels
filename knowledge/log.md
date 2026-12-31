@@ -2,6 +2,7 @@
 
 ## 2026-12-31
 
+* **Modding**: Mods can send [messages and components of their own](/tech/writing-a-mod.md#messages-and-components) between the server and clients.
 * **Modding**: Mods refer to materials with [constants](/decisions/mods.md#materials) from the crate of the mod that adds them, instead of typing the ids.
 * **Modding**: Mods stay Bevy plugins. Running them as wasm modules was tried with the hills and [dropped](/decisions/wasm-mods.md): it was fast enough, but not worth the effort.
 * **Code**: The rules for writing code, from the walkthrough of all existing code, are in [CODE_STANDARDS.md](https://github.com/IcyDefiance/nice-voxels/blob/main/CODE_STANDARDS.md).

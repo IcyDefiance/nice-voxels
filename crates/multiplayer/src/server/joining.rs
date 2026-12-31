@@ -14,11 +14,12 @@ use rayon::prelude::*;
 
 use super::{
     ServerWorld,
-    playing::{FlyingAllowed, Joined},
+    playing::{FlyingAllowed, Joined, PlayerEntity},
     to_client,
 };
 use crate::{
     link::server::LocalClient,
+    mods::ModAllowances,
     protocol::{Goodbye, Hello, JoinProgress, Player, PlayerId, PlayerPose, WorldMessage},
 };
 
@@ -232,7 +233,9 @@ pub(super) fn accept_hellos(
         let player = commands.spawn((Player(id), start, Replicated)).id();
         commands.entity(client).remove::<Stranger>().insert((
             AuthorizedClient,
-            Joined::new(id, player, start),
+            Joined::new(id, start),
+            PlayerEntity(player),
+            ModAllowances::default(),
             Joining::new(snapshot),
         ));
     }

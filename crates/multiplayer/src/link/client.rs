@@ -18,7 +18,7 @@ use bytes::Bytes;
 use super::{LocalEnd, Packet, channel_configs, transport};
 use crate::{
     protocol::{MAX_CLIENT_MESSAGE, MAX_SERVER_MESSAGE},
-    replication,
+    replication::ReplicatedComponents,
 };
 
 /// Why a connection ended that worked before.
@@ -118,6 +118,7 @@ fn receive_from_server(
     mut quinnet: Option<ResMut<QuinnetClient>>,
     mut failures: MessageReader<ConnectionFailedEvent>,
     channels: Res<RepliconChannels>,
+    components: Res<ReplicatedComponents>,
     mut messages: ResMut<ClientMessages>,
     state: Res<State<ClientState>>,
     mut next_state: ResMut<NextState<ClientState>>,
@@ -127,7 +128,7 @@ fn receive_from_server(
     }
 
     let is_safe = |channel, message: &Bytes| {
-        channel < channels.server_channels().len() && replication::is_safe(channel, message.clone())
+        channel < channels.server_channels().len() && components.is_safe(channel, message.clone())
     };
 
     loop {

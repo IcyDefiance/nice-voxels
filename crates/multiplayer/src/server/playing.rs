@@ -8,6 +8,7 @@ use nice_voxels_world::{EditCommand, MaterialRegistry};
 
 use super::{ServerWorld, to_client};
 use crate::{
+    allowance::Allowance,
     link::server::LocalClient,
     movement::SimulatedPlayer,
     protocol::{ActionMessage, MAX_EDITED_CHUNKS, PlayerId, PlayerPose, WorldMessage},
@@ -64,43 +65,27 @@ fn fills_anyone(everyone: &[(Entity, PlayerPose)], command: &EditCommand) -> boo
     bodies.any(|body| body.is_filled_by(command))
 }
 
+/// On the entity of a client that joined: the entity of its player, which has their
+/// [`Player`](crate::protocol::Player) and [`PlayerPose`].
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlayerEntity(pub Entity);
+
 /// A client that was accepted.
 #[derive(Component)]
 pub(super) struct Joined {
     id: PlayerId,
-    /// Its entity in the world.
-    player: Entity,
     body: SimulatedPlayer,
-    /// Edits it may still make right now; refilled over time.
-    allowance: f32,
-    refilled: Instant,
+    /// Edits it may still make right now.
+    allowance: Allowance,
 }
 
 impl Joined {
-    pub(super) fn new(id: PlayerId, player: Entity, start: PlayerPose) -> Self {
+    pub(super) fn new(id: PlayerId, start: PlayerPose) -> Self {
         Self {
             id,
-            player,
             body: SimulatedPlayer::new(start),
-            // The first edit lowers it to the limit.
-            allowance: f32::MAX,
-            refilled: Instant::now(),
+            allowance: Allowance::new(),
         }
-    }
-
-    /// Uses up one edit of the player's allowance, if there's any left.
-    fn use_allowance(&mut self, limits: &EditLimits) -> bool {
-        let now = Instant::now();
-        let refill = (now - self.refilled).as_secs_f32() * limits.rate;
-        self.refilled = now;
-        // An infinite rate times no time at all isn't a number; `min` then gives the burst.
-        self.allowance = (self.allowance + refill).min(limits.burst);
-
-        let allowed = self.allowance >= 1.0;
-        if allowed {
-            self.allowance -= 1.0;
-        }
-        allowed
     }
 
     /// Whether the player may make this edit now. Refused edits use up the allowance too.
@@ -112,7 +97,7 @@ impl Joined {
         everyone: &[(Entity, PlayerPose)],
     ) -> bool {
         // The later checks need a valid command.
-        self.use_allowance(limits)
+        self.allowance.take(limits.rate, limits.burst)
             && command.validate_request(materials).is_ok()
             && (!limits.reach || self.body.state().can_reach(command.shape))
             && !(limits.keep_clear && fills_anyone(everyone, command))
@@ -123,11 +108,11 @@ impl Joined {
 pub(super) fn remove_player(
     remove: On<Remove<ConnectedClient>>,
     mut commands: Commands,
-    clients: Query<&Joined>,
+    clients: Query<(&Joined, &PlayerEntity)>,
 ) {
-    if let Ok(joined) = clients.get(remove.entity) {
+    if let Ok((joined, player)) = clients.get(remove.entity) {
         info!("Player {} left", joined.id.0);
-        commands.entity(joined.player).try_despawn();
+        commands.entity(player.0).try_despawn();
     }
 }
 
@@ -148,14 +133,14 @@ pub(super) fn play(
     mut server: ResMut<ServerWorld>,
     limits: Res<EditLimits>,
     flying: Res<FlyingAllowed>,
-    mut clients: Query<(Entity, &mut Joined, Has<LocalClient>)>,
+    mut clients: Query<(Entity, &mut Joined, &PlayerEntity, Has<LocalClient>)>,
     mut poses: Query<&mut PlayerPose>,
     mut messages: MessageWriter<ToClients<WorldMessage>>,
 ) {
     for action in actions.read() {
         // Clients that haven't joined can't do anything.
         if let Some(sender) = action.client_id.entity()
-            && let Ok((_, mut joined, _)) = clients.get_mut(sender)
+            && let Ok((_, mut joined, ..)) = clients.get_mut(sender)
         {
             joined.body.receive(action.message.clone());
         }
@@ -166,12 +151,12 @@ pub(super) fn play(
     // Where all players are by now, kept up to date below.
     let mut everyone: Vec<(Entity, PlayerPose)> = clients
         .iter()
-        .map(|(client, joined, _)| (client, joined.body.pose()))
+        .map(|(client, joined, ..)| (client, joined.body.pose()))
         .collect();
 
     for i in 0..everyone.len() {
         let client = everyone[i].0;
-        let Ok((_, mut joined, is_local)) = clients.get_mut(client) else {
+        let Ok((_, mut joined, player, is_local)) = clients.get_mut(client) else {
             continue;
         };
 
@@ -212,7 +197,7 @@ pub(super) fn play(
         if is_local {
             server.owner = Some(pose);
         }
-        if let Ok(mut current) = poses.get_mut(joined.player) {
+        if let Ok(mut current) = poses.get_mut(player.0) {
             current.set_if_neq(pose);
         }
     }

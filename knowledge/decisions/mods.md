@@ -5,7 +5,7 @@ description: "Bevy plugins register materials and terrain generators under perma
 tags: [modding, materials, terrain, saving, multiplayer]
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-31T22:35:00Z"
+  at: "2026-12-31T22:58:16Z"
 ---
 
 # Status
@@ -67,7 +67,8 @@ The risk is opening a world by mistake with a build that lacks a mod. The copy h
 | Crate | Contents |
 | --- | --- |
 | `crates/world` | Voxels, plus the registry. No Bevy, no built-in terrain, and no materials but Missing. |
-| `crates/modding` | The two `register` functions and the freezing: what a mod depends on. |
+| `crates/modding` | The functions that register content, and the freezing: what a mod depends on. |
+| `crates/multiplayer` | The server and the client's side of the connection. Mods that send something depend on it too. |
 | `crates/base` | Two plugins: base blocks (today's eight materials) and base terrain (today's hills). |
 | `crates/mods` | What the game is made of: its name, version, list of plugins and default generator. Adding a mod means adding a line here. |
 | `crates/server` | The server program, moved out of `crates/multiplayer`. |
@@ -102,6 +103,15 @@ A plugin says `app.rename_material("my_mod:old", NEW)`. When a world is opened, 
 * **Changing a game's plugins means raising its version.** Two development builds may differ and still have the same version, though. So the server also sends the id and fingerprint of the world's generator, and a hash of all its materials. A client that can't match them leaves with the second message.
 * With that, client and server have the same numbers, and no list has to be sent.
 * This changed the layout of the hello, so builds from before it can't be told why they are refused. There had been no releases yet. It must not change again.
+
+## Messages and components of mods
+
+Built on 2026-12-31, for [issue 56](https://github.com/IcyDefiance/nice-voxels/issues/56). [Writing a mod](/tech/writing-a-mod.md#messages-and-components) explains how to use it.
+
+* **Registering only fills a queue,** which is emptied when the app finishes. Replicon numbers channels in the order of registration, so this keeps the numbers of `Hello` and `Goodbye`, whatever the order of the plugins. It also lets mods register before replicon is there.
+* **They're Bevy messages and components,** used with replicon's own types, which `mods.rs` exports again. A layer of our own would hide replicon, but every mod would have to learn it.
+* **The mod gives a limit per second for each message from clients,** so nobody forgets it. The server drops the rest instead of disconnecting the client, as a slow connection can deliver many at once.
+* **Each type has a channel of its own,** so there's no order between types. One channel for everything would keep the order, but needs a format of our own, and a large message would hold up all others. There can be about 250 types in each direction.
 
 # Untrusted lists
 

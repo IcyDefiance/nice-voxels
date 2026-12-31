@@ -18,7 +18,10 @@ use bevy_replicon::{
 };
 
 use super::{Disconnected, LocalEnd, channel_configs, transport};
-use crate::protocol::{MAX_CLIENT_MESSAGE, MAX_SERVER_MESSAGE};
+use crate::{
+    mods::{ModAllowances, ModMessages},
+    protocol::{MAX_CLIENT_MESSAGE, MAX_SERVER_MESSAGE},
+};
 
 /// Messages taken from each client per update. The rest wait, which slows the client down.
 const MESSAGES_PER_UPDATE: usize = 256;
@@ -140,8 +143,9 @@ fn receive_from_quic(
     mut commands: Commands,
     server: Option<ResMut<QuinnetServer>>,
     channels: Res<RepliconChannels>,
+    mods: Res<ModMessages>,
     mut messages: ResMut<ServerMessages>,
-    clients: Query<(Entity, &NetworkId)>,
+    mut clients: Query<(Entity, &NetworkId, Option<&mut ModAllowances>)>,
 ) {
     let Some(mut server) = server else {
         return;
@@ -150,7 +154,7 @@ fn receive_from_quic(
         return;
     };
 
-    for (client, id) in &clients {
+    for (client, id, mut allowances) in &mut clients {
         let Some(connection) = endpoint.connection_mut(id.get()) else {
             continue;
         };
@@ -165,7 +169,9 @@ fn receive_from_quic(
                 commands.entity(client).try_despawn();
                 break;
             }
-            messages.insert_received(client, channel, message);
+            if mods.accepts(channel, allowances.as_deref_mut()) {
+                messages.insert_received(client, channel, message);
+            }
         }
     }
 }
@@ -173,14 +179,17 @@ fn receive_from_quic(
 fn receive_from_local(
     mut commands: Commands,
     channels: Res<RepliconChannels>,
+    mods: Res<ModMessages>,
     mut messages: ResMut<ServerMessages>,
-    mut clients: Query<(Entity, &mut LocalClient)>,
+    mut clients: Query<(Entity, &mut LocalClient, Option<&mut ModAllowances>)>,
 ) {
-    for (client, mut end) in &mut clients {
+    for (client, mut end, mut allowances) in &mut clients {
         for _ in 0..MESSAGES_PER_UPDATE {
             match end.0.receive() {
                 Ok(Some((channel, message))) if channel < channels.client_channels().len() => {
-                    messages.insert_received(client, channel, message);
+                    if mods.accepts(channel, allowances.as_deref_mut()) {
+                        messages.insert_received(client, channel, message);
+                    }
                 }
                 Ok(None) => break,
                 Ok(Some(_)) | Err(Disconnected) => {

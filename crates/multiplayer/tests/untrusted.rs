@@ -1,6 +1,8 @@
 //! Clients that are out of date, cheat, send nonsense or disappear, and servers that do.
 
 mod common;
+#[path = "common/lamps.rs"]
+mod lamps;
 
 use bevy::{math::DVec3, prelude::*, state::app::StatesPlugin};
 use bevy_quinnet::{
@@ -13,8 +15,10 @@ use bevy_quinnet::{
 use bevy_replicon::shared::{backend::channels::RepliconChannels, protocol::ProtocolHash};
 use bytes::Bytes;
 use common::*;
+use lamps::{LampChanged, LampRequest};
 use nice_voxels_modding::{Material, MaterialId, RegisterExt};
 use nice_voxels_multiplayer::{
+    client::{self, ConnectTo},
     link::{LocalEnd, local_link},
     protocol::{
         ActionMessage, Goodbye, Hello, JoinProgress, MAX_EDITED_CHUNKS, MAX_SERVER_MESSAGE,
@@ -31,6 +35,28 @@ use serde::{Serialize, de::DeserializeOwned};
 
 const CLIENT_CHANNELS: usize = 4;
 const SERVER_CHANNELS: usize = 4;
+/// The first channel of a mod, in each direction.
+const LAMP_REQUEST: usize = CLIENT_CHANNELS;
+const LAMP_CHANGED: usize = SERVER_CHANNELS;
+
+/// Has a mod with messages and components of its own.
+fn mods_with_lamps(app: &mut App) {
+    app.add_plugins((mods, lamps::plugin));
+}
+
+fn lamp_config() -> ServerConfig {
+    ServerConfig {
+        mods: mods_with_lamps,
+        ..closed_config()
+    }
+}
+
+/// A client with lamps that joins through a link in this process.
+fn join_with_lamps(end: LocalEnd) -> App {
+    let mut app = client_app_with(mods_with_lamps);
+    client::connect(app.world_mut(), ConnectTo::Local(end));
+    app
+}
 
 fn send(end: &LocalEnd, channel: usize, message: &impl Serialize) {
     let bytes = postcard::to_stdvec(message).unwrap();
@@ -332,15 +358,17 @@ fn nonsense_from_clients_does_no_harm() {
     let config = ServerConfig {
         max_players: 100,
         edit_limits: EditLimits::default(),
-        ..closed_config()
+        ..lamp_config()
     };
     let mut server = server::build(&config, ends.into_iter().chain([good_end])).unwrap();
-    let mut good = join_local(good);
+    let mut good = join_with_lamps(good);
     let hello = hello(&server);
     let mut samples = vec![
         postcard::to_stdvec(&hello).unwrap(),
         postcard::to_stdvec(&JoinProgress { batches: 3 }).unwrap(),
         postcard::to_stdvec(&moving(3, Vec3::X)).unwrap(),
+        postcard::to_stdvec(&LampRequest::Build(1)).unwrap(),
+        postcard::to_stdvec(&LampRequest::Switch(1)).unwrap(),
     ];
     // Within reach, but not inside anyone.
     let ground = ivec3(4, terrain().height(0, 0) + 12, 0);
@@ -362,7 +390,7 @@ fn nonsense_from_clients_does_no_harm() {
     for _ in 0..100 {
         for end in &bad {
             for _ in 0..20 {
-                let channel = random.next(CLIENT_CHANNELS as i32) as usize;
+                let channel = random.next(LAMP_REQUEST as i32 + 1) as usize;
                 let _ = end.send(channel, nonsense(&mut random, &samples));
             }
         }
@@ -374,7 +402,7 @@ fn nonsense_from_clients_does_no_harm() {
 
     // Channels that don't exist get a client disconnected.
     for (i, mut end) in bad.into_iter().enumerate() {
-        let _ = end.send(CLIENT_CHANNELS + i * 1000, Bytes::from_static(b"?"));
+        let _ = end.send(LAMP_REQUEST + 1 + i * 1000, Bytes::from_static(b"?"));
         update(&mut server, 2);
         while let Ok(Some(_)) = end.receive() {}
         assert!(end.receive().is_err(), "client {i} is still connected");
@@ -476,13 +504,18 @@ fn record_replication() -> [Vec<Vec<u8>>; 2] {
     let (mut watcher, end) = local_link();
     let (others, mut ends): (Vec<_>, Vec<_>) = (0..3).map(|_| local_link()).unzip();
     ends.push(end);
-    let mut server = server::build(&closed_config(), ends).unwrap();
+    let mut server = server::build(&lamp_config(), ends).unwrap();
     let hello = hello(&server);
     send(&watcher, HELLO, &hello);
     update(&mut server, 3);
     for other in others {
         send(&other, HELLO, &hello);
         update(&mut server, 3);
+        use LampRequest::{Break, Build, Switch};
+        for request in [Build(1), Build(2), Switch(1), Switch(1), Break(1)] {
+            send(&other, LAMP_REQUEST, &request);
+            update(&mut server, 1);
+        }
         for i in 0..5 {
             send(&other, ACTION, &moving(3, Vec3::X * (i + 1) as f32));
             update(&mut server, 3);
@@ -580,12 +613,20 @@ fn nonsense_from_a_server_does_no_harm() {
         .map(|m| postcard::to_stdvec(m).unwrap())
         .into();
     let recorded = record_replication();
-    let samples = [&recorded[0], &recorded[1], &own, &own];
+    let changed = LampChanged {
+        lamp: 1,
+        by: PlayerId(0),
+    };
+    // It starts with the number of an update, which may be in the future.
+    let changed = [0_u32, 1, 9999]
+        .map(|tick| postcard::to_stdvec(&(tick, changed)).unwrap())
+        .into();
+    let samples = [&recorded[0], &recorded[1], &own, &own, &changed];
 
     let mut random = Random(5);
     for round in 0..300 {
         let (client, end) = local_link();
-        let mut app = join_local(client);
+        let mut app = join_with_lamps(client);
         app.update();
         // Get to different stages before the nonsense starts.
         let stage = round % 3;
@@ -597,7 +638,7 @@ fn nonsense_from_a_server_does_no_harm() {
         }
 
         for _ in 0..30 {
-            let channel = random.next(SERVER_CHANNELS as i32) as usize;
+            let channel = random.next(LAMP_CHANGED as i32 + 1) as usize;
             let _ = end.send(channel, nonsense(&mut random, samples[channel]));
             app.update();
             if ended(&app).is_some() {

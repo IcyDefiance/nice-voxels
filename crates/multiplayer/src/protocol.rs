@@ -11,6 +11,8 @@ use nice_voxels_world::{
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::replication::replicate;
+
 /// Change this when messages or their meaning change, so that old clients are refused.
 pub const PROTOCOL_VERSION: u32 = 7;
 /// The port a server listens on unless told otherwise.
@@ -44,9 +46,10 @@ pub(crate) fn register(app: &mut App) {
         .add_client_message::<JoinProgress>(Channel::Ordered)
         .add_server_message::<WorldMessage>(Channel::Ordered)
         // Otherwise replicon could hold a message back until entities it knows of have arrived.
-        .make_message_independent::<WorldMessage>()
-        .replicate::<Player>()
-        .replicate::<PlayerPose>();
+        .make_message_independent::<WorldMessage>();
+
+    replicate::<Player>(app);
+    replicate::<PlayerPose>(app);
 }
 
 /// The first message a client sends.

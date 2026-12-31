@@ -17,11 +17,12 @@ use nice_voxels_modding::Registered;
 
 use crate::{
     link::{self, LocalEnd},
+    mods::NetworkPlugin,
     protocol::{self, DEFAULT_PORT, Goodbye},
 };
 
 use joining::{NextPlayerId, PlayerLimit, accept_hellos, drop_strangers, greet, send_joins};
-pub use playing::EditLimits;
+pub use playing::{EditLimits, PlayerEntity};
 use playing::{FlyingAllowed, play, remove_player, save_owner};
 pub use thread::ServerThread;
 pub use world::ServerWorld;
@@ -99,6 +100,7 @@ pub fn build(
     app.add_plugins((
         MinimalPlugins,
         StatesPlugin,
+        NetworkPlugin,
         RepliconPlugins
             .set(RepliconSharedPlugin {
                 auth_method: AuthMethod::Custom,
