@@ -205,9 +205,10 @@ pub(super) fn restore(
     let current = current.filter(|name| world.join(name).exists());
     let (readable, unreadable): (Vec<_>, Vec<_>) =
         current.partition(|name| fs::read(world.join(name)).is_ok());
-    let kept = match (&readable[..], &unreadable[..]) {
-        ([], []) => None,
-        _ => Some(keep_original(world, &readable, Reason::Restoring)?),
+    let kept = if readable.is_empty() && unreadable.is_empty() {
+        None
+    } else {
+        Some(keep_original(world, &readable, Reason::Restoring)?)
     };
 
     let replaced = replace_world(world, &unreadable, kept.as_deref(), &contents);
