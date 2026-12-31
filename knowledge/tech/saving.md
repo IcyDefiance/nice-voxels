@@ -6,7 +6,7 @@ tags: [saving, architecture, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/multiplayer/src/save
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-31T16:52:34Z"
+  at: "2026-12-31T17:01:52Z"
 ---
 
 # Overview
@@ -30,8 +30,8 @@ Worlds are in `nice-voxels/worlds` in the user's data folder: `~/.local/share` o
 | `world.save` | The whole world at one moment: name, seed, relief, [the generator's id and fingerprint](/decisions/mods.md#generators), the ids of [the materials](/decisions/mods.md#materials) in the order of the numbers they had, the edited full-detail chunks as `ChunkDiff`s, and the owner's position. Never changed, only replaced. |
 | `world.journal` | What happened since: `EditCommand`s in order, and the owner's position. |
 | `backups/<UTC time>.save` | Earlier versions of `world.save`. |
-| `backups/materials-<UTC time>-1/` | The save and journal as they were before [materials changed](#changed-materials). Never deleted by the game. |
-| `backups/replaced-<UTC time>-1/` | The save and journal as they were before [a backup was restored](#restoring-a-backup). Never deleted by the game. |
+| `backups/materials-<UTC time>-1/` | The save and journal as they were before [materials changed](#changed-materials). Only deleted if the player does it. |
+| `backups/replaced-<UTC time>-1/` | The save and journal as they were before [a backup was restored](#restoring-a-backup). Only deleted if the player does it. |
 | `lock` | Locked while a program has the world open, so a second one can't open it. The system releases it after a crash. |
 
 Coarse chunks aren't saved; `EditedWorld::from_diffs` rebuilds them.
@@ -80,7 +80,9 @@ Edits in a journal are only renumbered and checked if it continues the save. Oth
 
 # Restoring a backup
 
-The **Backups** button in the list of worlds opens a menu with a world's backups, newest first, and a Restore button for each, which asks before it does anything. Worlds that can't be played have it too, if they have backups. The world as it was becomes a backup as well, so restoring can be undone, except for a world that was damaged already.
+The **Backups** button in the list of worlds opens a menu with a world's backups, newest first, and buttons to restore or delete each one, which ask before they do anything. Worlds that can't be played have it too, if they have backups. The world as it was becomes a backup as well, so restoring can be undone, except for a world that was damaged already.
+
+Backups for each half hour of play are thinned out automatically, but the folders aren't, as each may be the only copy of something. Deleting one can't be undone.
 
 How it works, and what happens if it fails at any step, is in the docs of [the `backups` module](https://github.com/IcyDefiance/nice-voxels/blob/main/crates/multiplayer/src/save/backups.rs).
 

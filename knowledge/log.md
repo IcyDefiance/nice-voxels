@@ -3,6 +3,7 @@
 ## 2026-12-31
 
 * **Vision**: Whether machines run with no player near, and whether they belong to players or teams, are [open questions](/vision/game-vision.md#open-questions).
+* **Saving**: Single backups can be [deleted from the menu](/tech/saving.md#restoring-a-backup), also damaged ones.
 
 ## 2026-12-30
 

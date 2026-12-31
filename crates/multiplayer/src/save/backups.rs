@@ -9,7 +9,8 @@
 //! - `materials-<time>-<n>/` has the save and journal from before the game's materials changed.
 //! - `replaced-<time>-<n>/` has the save and journal from before a backup was restored.
 //!
-//! The game never deletes the folders, so they add up.
+//! The game never deletes the folders by itself, as each may be the only copy of something. The
+//! player can delete any backup.
 //!
 //! # Restoring
 //!
@@ -274,6 +275,17 @@ fn replace_world(
         Some(journal) => replace(&current_journal, journal),
         None => remove(&current_journal),
     }
+}
+
+/// Deletes a backup for good. Refuses if the world is open.
+pub(super) fn delete(world: &Path, backup: &Backup) -> Result<(), SaveError> {
+    let _lock = files::lock(world)?;
+    let path = &backup.path;
+    let deleted = match backup.reason {
+        Reason::HalfHour => fs::remove_file(path),
+        Reason::MaterialsChanged | Reason::Restoring => fs::remove_dir_all(path),
+    };
+    deleted.map_err(SaveError::io("Deleting", path))
 }
 
 /// Deletes a file if it's there, and returns once that's on the disk.

@@ -399,3 +399,31 @@ fn a_failed_copy_of_the_original_leaves_nothing_behind() {
     let backups = fs::read_dir(folder.join(backups::FOLDER)).unwrap();
     assert_eq!(backups.count(), 0);
 }
+
+#[test]
+fn only_the_chosen_backup_is_deleted() {
+    let (_temp, folder) = create();
+    let (mut files, _) = open(&folder).unwrap();
+    for minutes in [0, 30] {
+        write(&mut files, &edits(27, 5, 40));
+        merge_at(&mut files, minutes).unwrap();
+    }
+    let newest = backups::list(&folder).remove(0);
+    let refused = backups::delete(&folder, &newest);
+    assert!(matches!(refused, Err(SaveError::InUse)));
+    drop(files);
+    restore(&folder, &newest, 60).unwrap();
+    restore(&folder, &newest, 90).unwrap();
+    let world = contents(&folder);
+
+    // Two folders, and then two files.
+    let mut left = backups::list(&folder);
+    assert_eq!(left.len(), 4);
+    for i in [1, 1, 0, 0] {
+        let deleted = left.remove(i);
+        backups::delete(&folder, &deleted).unwrap();
+        assert_eq!(backups::list(&folder), left);
+        assert!(backups::delete(&folder, &deleted).is_err(), "it's gone");
+    }
+    assert_eq!(contents(&folder), world);
+}

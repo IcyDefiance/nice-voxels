@@ -235,6 +235,11 @@ impl Worlds {
         backups::restore(folder, backup, &self.registry)
     }
 
+    /// Deletes a backup of a world for good. Refuses if the world is open.
+    pub fn delete_backup(&self, folder: &Path, backup: &Backup) -> Result<(), SaveError> {
+        backups::delete(folder, backup)
+    }
+
     fn listed(&self, folder: PathBuf) -> Listed {
         let header = files::read_header(&folder.join(SAVE), &self.registry);
         let name = match &header {
