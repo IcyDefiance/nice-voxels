@@ -107,6 +107,8 @@ pub(crate) fn row_bit(axis: Axis, v: IVec3) -> (usize, usize) {
     (row as usize, bit as usize)
 }
 
+// Once `u64::deposit_bits` and `extract_bits` are stable, they can replace these two functions.
+
 /// Moves bit i to bit 2i, for a `v` of at most 32 bits.
 ///
 /// It moves the upper half of the bits away from the lower one, then does the same within each

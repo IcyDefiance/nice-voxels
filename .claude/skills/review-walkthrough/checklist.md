@@ -16,7 +16,7 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 
 ## World crate: generators and meshing
 
-- [x] crates/world/src/face_mask.rs @ 374701ad2ee5
+- [x] crates/world/src/face_mask.rs @ 42b214fd37fc
 - [x] crates/world/src/source.rs @ 987633d4957d
 - [x] crates/world/src/generator.rs @ 43653a1d1940
 - [x] crates/world/src/bumps.rs @ 14c40e18633c
@@ -48,6 +48,8 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 - [x] crates/world/examples/report.rs @ e343fb30bceb
 
 ## Mods
+
+The terrain will be replaced soon, so the review of `terrain.rs` is skipped.
 
 - [x] crates/modding/src/lib.rs @ e262ec8fb1ef
 - [x] crates/base/src/lib.rs @ dd9332538040
@@ -148,18 +150,3 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 - [x] src/menus/pause.rs @ 500f73fb9737
 - [x] src/menus/settings.rs @ 906097e9b239
 - [x] src/menus/credits.rs @ 3102ddf1c050
-
-## Ideas for later
-
-- `crates/world/src/face_mask.rs`: once `u64::deposit_bits` and `extract_bits` are stable in Rust, they can replace `spread_bits` and `compact_bits`.
-- `crates/multiplayer/src/client.rs`: a bad server can fill a client's memory once it's playing with valid replicon messages, such as endless players, or new values for a tick that never comes, which replicon keeps.
-- When a world is full (`MAX_EDITED_CHUNKS`), clicks in chunks that nobody edited do nothing. The player should be told why.
-- Make everything a mod, including things like the world crate.
-- `crates/world/src/player/`: maybe make it a crate and a mod of its own.
-- `crates/base/src/terrain.rs`: probably make it a crate of its own. It's a mod already. The terrain will be replaced soon, so its review is skipped.
-- Only load the edits in view, and on the server those in view of any player. Now every edited chunk is always in memory: in the server's world, again as differences for saving, and in each client's world, as joining sends all of them however far away. Far away, only the coarse levels are needed, but those are worked out from full detail and aren't saved. So this needs a save that can be read in parts, and sending chunks as players move. Saving every level of detail as well would let the server read from the disk only the levels that some player can see. Consider a database such as SQLite for finding and replacing single chunks in a file; each chunk in it can still be encoded with postcard. `knowledge/decisions/saving.md` has measurements of redb, which was hardly faster than rewriting the save and made a file five times as big.
-- `crates/multiplayer/src/save/format.rs`: consider a parser library for the markers, lengths and checksums, best together with the new save format above. `winnow` and `binrw` are made for binary data, and `chumsky` mostly for text. Postcard reads the contents already, and can add checksums itself (its `use-crc` feature), so there may be little left to simplify.
-- Machines should keep running when no player is near. Ideally the server loads only the logical machine, without its mesh or its whole chunk.
-- Machines could belong to a player or a team, so that a server can pause them while nobody of the team is logged in. That needs accounts.
-- Consider other UI libraries for the menus, such as `bevy-react`, before building much more UI.
-- `src/menus/settings.rs`: save the settings, as they're forgotten when the game closes. Best done once there are more of them, such as mouse speed and view distance. It needs a decision on where to keep the file.
