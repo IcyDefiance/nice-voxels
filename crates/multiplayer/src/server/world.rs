@@ -1,26 +1,28 @@
 //! The server's world, and saving it.
 
-use std::{path::Path, sync::Arc};
-
-use bevy::prelude::*;
-use nice_voxels_world::{EditCommand, EditedWorld, Registry};
-
 use super::ServerConfig;
 use crate::{
     protocol::PlayerPose,
     save::{
         SaveError, backups,
-        files::Loaded,
+        files::{JOURNAL, Loaded, SAVE},
         saver::{Problem, Saver},
     },
 };
+use bevy::prelude::*;
+use nice_voxels_world::{EditCommand, EditedWorld, Registry};
+use std::{path::Path, sync::Arc};
 
 /// Says why a world can't be loaded, and what the player could do about it.
 fn cant_load(folder: &Path, error: &SaveError) -> String {
     let backups = folder.join(backups::FOLDER);
     let hint = match error {
-        SaveError::NotASave | SaveError::Damaged(_) if backups.exists() => {
-            format!(" There are backups in {}.", backups.display())
+        SaveError::NotASave | SaveError::Damaged(_) if !backups::list(folder).is_empty() => {
+            format!(
+                " Its backups are in {}. To go back to one, use the game's list of worlds. Or move \
+                 {SAVE} and {JOURNAL} away, and copy the backup to {SAVE}.",
+                backups.display()
+            )
         }
         _ => String::new(),
     };
@@ -133,5 +135,24 @@ impl ServerWorld {
     pub(super) fn finish_saving(&mut self) -> Result<(), String> {
         self.save_owner();
         self.saver.take().map_or(Ok(()), Saver::finish)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    #[test]
+    fn a_damaged_worlds_backups_are_only_mentioned_if_there_are_any() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join(backups::FOLDER);
+        fs::create_dir(&folder).unwrap();
+        let mentioned =
+            || cant_load(temp.path(), &SaveError::NotASave).contains(folder.to_str().unwrap());
+        assert!(!mentioned());
+        fs::write(folder.join("2026-03-02T12-00-00Z.save"), "").unwrap();
+        assert!(mentioned());
     }
 }

@@ -3,6 +3,7 @@
 //! Each menu appears when [`Menu`] changes to it, and disappears when it changes again. Escape goes
 //! back from all of them; see [`Menu::back`].
 
+mod backups;
 mod credits;
 mod join;
 mod main;
@@ -10,14 +11,14 @@ mod pause;
 mod settings;
 mod worlds;
 
-use bevy::{input::common_conditions::input_just_pressed, prelude::*, ui_widgets::Activate};
-
 use crate::screens::Screen;
+use bevy::{input::common_conditions::input_just_pressed, prelude::*, ui_widgets::Activate};
 
 pub(super) fn plugin(app: &mut App) {
     app.init_state::<Menu>();
 
     app.add_plugins((
+        backups::plugin,
         credits::plugin,
         join::plugin,
         main::plugin,
@@ -37,6 +38,9 @@ pub enum Menu {
     Worlds,
     NewWorld,
     DeleteWorld,
+    Backups,
+    RestoreBackup,
+    DeleteBackup,
     Join,
     Credits,
     Settings,
@@ -49,7 +53,8 @@ impl Menu {
         match self {
             Menu::None | Menu::Main => None,
             Menu::Worlds | Menu::Join | Menu::Credits => Some(Menu::Main),
-            Menu::NewWorld | Menu::DeleteWorld => Some(Menu::Worlds),
+            Menu::NewWorld | Menu::DeleteWorld | Menu::Backups => Some(Menu::Worlds),
+            Menu::RestoreBackup | Menu::DeleteBackup => Some(Menu::Backups),
             Menu::Settings if screen == Screen::Title => Some(Menu::Main),
             Menu::Settings => Some(Menu::Pause),
             // Closes it.

@@ -15,7 +15,6 @@ use std::{
 
 use bevy::prelude::*;
 use common::*;
-use jiff::Timestamp;
 use nice_voxels_multiplayer::{
     save::{files::WorldFiles, format::Batch, worlds::Worlds},
     server::{self, ServerConfig, ServerWorld},
@@ -68,14 +67,14 @@ fn measure_files(worlds: &Worlds, count: usize, spread: i32) -> PathBuf {
     let journal = kib("world.journal");
     drop(files);
     let (from_journal, (mut files, _)) = timed(|| open_files(&folder));
-    files.merge(Timestamp::now()).unwrap();
+    files.merge().unwrap();
 
     // A second of building at the limit for one player.
     let second = random_edits(20, spread);
     let mut writes = [(); 100].map(|_| timed(|| write(&mut files, &second, 20)).0);
     writes.sort();
 
-    files.merge(Timestamp::now()).unwrap();
+    files.merge().unwrap();
     drop(files);
     let (from_save, _) = timed(|| open_files(&folder));
 
@@ -116,7 +115,7 @@ fn measure_server(folder: &Path) {
     let (start, started) = std::sync::mpsc::channel();
     let merge = std::thread::spawn(move || {
         started.recv().unwrap();
-        timed(|| files.merge(Timestamp::now()).unwrap()).0
+        timed(|| files.merge().unwrap()).0
     });
     let server = server::build(&config, []).unwrap();
     start.send(()).unwrap();

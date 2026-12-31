@@ -5,8 +5,8 @@ description: "Nice Voxels is a voxel-based automation game that pairs GregTech: 
 tags: [vision, design]
 status: draft
 generated:
-  by: claude-code/claude-opus-5-5
-  at: "2026-12-21T03:12:29Z"
+  by: claude-code/claude-opus-5-6
+  at: "2026-12-31T15:12:16Z"
 ---
 
 # Summary
@@ -29,4 +29,6 @@ Nothing beyond the points above has been decided yet. Still open:
 * Progression structure: how many tiers there are, and what gates each one.
 * World generation. The current terrain is a placeholder. Voxel scale and building are settled in [Two-scale building](/decisions/two-scale-building.md), and view distance in [View distance](/decisions/view-distance.md).
 * Logistics: belts, pipes, power and how they look in a voxel world.
+* Whether machines keep running when no player is near. If so, the server should ideally load only the machine's logic, without its mesh or its whole chunk.
+* Whether machines belong to a player or a team, so that a server can pause them while nobody of the team is logged in. That needs accounts.
 * How large public servers might get, if they come. That the game is both single-player and co-op is settled in [Multiplayer](/decisions/multiplayer.md).

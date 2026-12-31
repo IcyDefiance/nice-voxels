@@ -1,11 +1,9 @@
 //! Which voxels on one side of a chunk are solid, and how such masks combine across LOD levels.
 
-use std::array;
-
-use glam::{BVec3, IVec3};
-
 use crate::chunk::{CHUNK_SIZE, FULL_ROW};
 use crate::positions::{Axis, Face, LocalPos, local_pos};
+use glam::{BVec3, IVec3};
+use std::array;
 
 /// Which voxels in one outer layer of a chunk are solid: one bit per voxel, in 62 rows.
 ///
@@ -106,6 +104,8 @@ pub(crate) fn row_bit(axis: Axis, v: IVec3) -> (usize, usize) {
     };
     (row as usize, bit as usize)
 }
+
+// Once `u64::deposit_bits` and `extract_bits` are stable, they can replace these two functions.
 
 /// Moves bit i to bit 2i, for a `v` of at most 32 bits.
 ///

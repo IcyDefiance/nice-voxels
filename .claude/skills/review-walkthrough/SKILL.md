@@ -54,7 +54,7 @@ Look at tests next to the code they cover: say which behaviour they pin down and
 - Reproduce a bug with a failing test first, where practical.
 - Back up a speed claim with a benchmark, before and after (`crates/world/benches/world.rs`, or the `measure*` examples in `crates/multiplayer`).
 - A change to generated terrain, the save format or the network protocol affects existing worlds or other players. Read the matching `knowledge/` page and point that out before suggesting it.
-- Put larger ideas under "Ideas for later" in the checklist, with the file and the reason, and carry on.
+- Suggest a GitHub issue for a larger idea, with the file and the reason, and carry on. Create it only if the user agrees, as issues are public. Undecided game design goes in the open questions in `knowledge/` instead.
 - Doc comments follow the style already in the repo: short, plain sentences that say what the caller needs and why, not how. Leave self-explanatory items alone.
 - Design reasons and surprises that span files go in `knowledge/`, following the rules in `AGENTS.md`.
 

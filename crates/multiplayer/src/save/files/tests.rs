@@ -2,17 +2,15 @@ mod damage;
 mod materials;
 mod restoring;
 
-use std::sync::Arc;
-
-use bevy::math::ivec3;
-use nice_voxels_world::{AIR, CHUNK_VOLUME, ChunkSource, EditOp, EditShape, Node, Voxel};
-use tempfile::TempDir;
-
 use super::*;
 use crate::save::{
     format::tests::{batch, pose, registry, terrain},
     worlds::Worlds,
 };
+use bevy::math::ivec3;
+use nice_voxels_world::{AIR, CHUNK_VOLUME, ChunkSource, EditOp, EditShape, Node, Voxel};
+use std::sync::Arc;
+use tempfile::TempDir;
 
 const SEED: u64 = 7;
 const RELIEF: f32 = 30.0;
@@ -24,8 +22,9 @@ fn open(folder: &Path) -> Result<(WorldFiles, Loaded), SaveError> {
     super::open(folder, &registry())
 }
 
-/// A new world in a temporary folder.
+/// A new world in a temporary folder, made at [`time`] 0.
 fn create() -> (TempDir, PathBuf) {
+    set_time(0);
     let temp = tempfile::tempdir().unwrap();
     let folder = Worlds::new(temp.path(), registry())
         .create("Test", SEED, RELIEF)
@@ -34,7 +33,16 @@ fn create() -> (TempDir, PathBuf) {
 }
 
 fn time(minutes: i64) -> Timestamp {
-    Timestamp::now() + SignedDuration::from_mins(minutes)
+    Timestamp::from_second(1_800_000_000).unwrap() + SignedDuration::from_mins(minutes)
+}
+
+fn set_time(minutes: i64) {
+    clock::set(time(minutes));
+}
+
+fn merge_at(files: &mut WorldFiles, minutes: i64) -> Result<(), SaveError> {
+    set_time(minutes);
+    files.merge()
 }
 
 /// Returns random numbers below its argument, always the same ones for a seed.
@@ -129,7 +137,7 @@ fn loads_the_same_world_through_journals_and_merges() {
         for (i, batch) in part.chunks(100).enumerate() {
             write(&mut files, batch);
             if session == 1 && i == 2 {
-                files.merge(time(40)).unwrap();
+                merge_at(&mut files, 40).unwrap();
             }
         }
         done += part.len();
@@ -147,10 +155,10 @@ fn undone_edits_leave_nothing() {
         [EditOp::Place(WOOD), EditOp::Remove].map(|op| EditCommand { shape: at, op });
     let (mut files, _) = open(&folder).unwrap();
     write(&mut files, &[place]);
-    files.merge(time(1)).unwrap();
+    merge_at(&mut files, 1).unwrap();
     assert!(!files.save.chunks.is_empty());
     write(&mut files, &[remove]);
-    files.merge(time(2)).unwrap();
+    merge_at(&mut files, 2).unwrap();
     assert!(files.save.chunks.is_empty());
     drop(files);
     assert_eq!(load(&folder).world.edited_count(), 0);
@@ -170,13 +178,13 @@ fn the_owners_position_is_kept() {
     drop(files);
     let (mut files, loaded) = open(&folder).unwrap();
     assert_eq!(loaded.owner, Some(pose(2.0)));
-    files.merge(time(1)).unwrap();
+    merge_at(&mut files, 1).unwrap();
     drop(files);
 
     let (mut files, loaded) = open(&folder).unwrap();
     assert_eq!(loaded.owner, Some(pose(2.0)));
     files.write(&owner(3.0)).unwrap();
-    files.merge(time(2)).unwrap();
+    merge_at(&mut files, 2).unwrap();
     drop(files);
     assert_eq!(load(&folder).owner, Some(pose(3.0)));
 }
@@ -190,13 +198,13 @@ fn a_merge_can_stop_at_every_step() {
             unfinished.truncate(unfinished.len() / 2);
             fs::write(files.folder.join("world.save.tmp"), unfinished).unwrap();
         }),
-        ("the new save", |files| files.write_save(time(1)).unwrap()),
+        ("the new save", |files| files.write_save().unwrap()),
         ("half a new journal", |files| {
-            files.write_save(time(1)).unwrap();
+            files.write_save().unwrap();
             fs::write(files.folder.join("world.journal.tmp"), "NVXL").unwrap();
         }),
         ("the new journal", |files| {
-            files.write_save(time(1)).unwrap();
+            files.write_save().unwrap();
             files.start_journal().unwrap();
         }),
     ];
@@ -205,8 +213,9 @@ fn a_merge_can_stop_at_every_step() {
         let (_temp, folder) = create();
         let (mut files, _) = open(&folder).unwrap();
         write(&mut files, &edits[..100]);
-        files.merge(time(0)).unwrap();
+        merge_at(&mut files, 0).unwrap();
         write(&mut files, &edits[100..200]);
+        set_time(1);
         stop_after(&mut files);
         drop(files);
 
@@ -274,7 +283,7 @@ fn a_merge_can_fail_after_replacing_the_save() {
 
     // Files can be changed, but the folder can't be opened to sync it.
     allow(0o300);
-    let result = files.merge(time(0));
+    let result = merge_at(&mut files, 0);
     allow(0o700);
     assert!(matches!(result, Err(SaveError::Io { .. })));
     assert_ne!(fs::read(folder.join(SAVE)).unwrap(), before);
@@ -319,11 +328,11 @@ fn a_failed_write_is_repaired_by_the_next() {
     for name in ["world.save.tmp", "world.journal.tmp"] {
         fs::create_dir(folder.join(name)).unwrap();
     }
-    assert!(files.merge(time(1)).is_err());
+    assert!(merge_at(&mut files, 1).is_err());
     write(&mut files, &edits[20..25]);
     // Only the journal can't. Nothing may go into the old one.
     fs::remove_dir(folder.join("world.save.tmp")).unwrap();
-    assert!(files.merge(time(1)).is_err());
+    assert!(merge_at(&mut files, 1).is_err());
     let more = Batch {
         edits: edits[25..].to_vec(),
         owner: None,

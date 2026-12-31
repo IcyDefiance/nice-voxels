@@ -7,18 +7,22 @@
 //!
 //! - [`mod@format`] turns worlds into bytes and back, and trusts nothing it reads.
 //! - [`files`] reads and writes a world's files.
-//! - [`backups`] decides which backups to keep.
+//! - [`backups`] decides which backups to keep, and restores them.
+//! - `clock` tells the time, which tests can choose.
 //! - [`saver`] writes on a thread of its own, so the server never waits for the disk.
 //! - [`worlds`] lists, creates and deletes worlds.
 
 pub mod backups;
+mod clock;
 pub mod files;
 pub mod format;
 pub mod saver;
 pub mod worlds;
 
-use std::{io, path::Path};
-
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 use thiserror::Error;
 
 /// Why a world can't be loaded or saved. Its text is for the player.
@@ -46,6 +50,16 @@ pub enum SaveError {
     /// The contents make no sense.
     #[error("it's damaged: {0}")]
     Damaged(String),
+    /// Something failed after restoring a backup had started to change the world's files.
+    #[error(
+        "{error}. The world may be only partly restored, so try again.{}",
+        kept.as_ref().map_or(String::new(), |k| format!(" As it was before, it's in {}.", k.display()))
+    )]
+    PartlyRestored {
+        /// Where the world is as it was, if there was anything of it.
+        kept: Option<PathBuf>,
+        error: Box<SaveError>,
+    },
     /// Another program has the world open.
     #[error("it's open in another game or server")]
     InUse,

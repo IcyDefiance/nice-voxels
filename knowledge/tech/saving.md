@@ -6,7 +6,7 @@ tags: [saving, architecture, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/multiplayer/src/save
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-29T02:17:10Z"
+  at: "2026-12-31T17:01:52Z"
 ---
 
 # Overview
@@ -17,7 +17,7 @@ The server saves its world; [the decision](/decisions/saving.md) says why it wor
 | --- | --- |
 | `format` | Turns a save and a journal into bytes and back, and checks them. |
 | `files` | One world's folder: opening, adding to the journal, merging. |
-| `backups` | Making backups and choosing which to delete. |
+| `backups` | Making backups, choosing which to delete, and restoring them. |
 | `saver` | The thread that does the writing while the server runs. |
 | `worlds` | The folder with all worlds: listing, creating and deleting. |
 
@@ -30,7 +30,8 @@ Worlds are in `nice-voxels/worlds` in the user's data folder: `~/.local/share` o
 | `world.save` | The whole world at one moment: name, seed, relief, [the generator's id and fingerprint](/decisions/mods.md#generators), the ids of [the materials](/decisions/mods.md#materials) in the order of the numbers they had, the edited full-detail chunks as `ChunkDiff`s, and the owner's position. Never changed, only replaced. |
 | `world.journal` | What happened since: `EditCommand`s in order, and the owner's position. |
 | `backups/<UTC time>.save` | Earlier versions of `world.save`. |
-| `backups/materials-<UTC time>-1/` | The save and journal as they were before [materials changed](#changed-materials). Never deleted by the game. |
+| `backups/materials-<UTC time>-1/` | The save and journal as they were before [materials changed](#changed-materials). Only deleted if the player does it. |
+| `backups/replaced-<UTC time>-1/` | The save and journal as they were before [a backup was restored](#restoring-a-backup). Only deleted if the player does it. |
 | `lock` | Locked while a program has the world open, so a second one can't open it. The system releases it after a crash. |
 
 Coarse chunks aren't saved; `EditedWorld::from_diffs` rebuilds them.
@@ -53,7 +54,7 @@ Coarse chunks aren't saved; `EditedWorld::from_diffs` rebuilds them.
 # Damaged files and versions
 
 * Every part has a checksum, and every value is checked before use, as files may come from someone else.
-* Damage anywhere but in an unfinished last batch is an error. Nothing on the disk is changed, and the message says where the backups are.
+* Damage anywhere but in an unfinished last batch is an error. Nothing on the disk is changed, and the message says where the backups are and how to go back to one.
 * The format version is `format::VERSION`. Other versions and unknown sections are refused, so an older game can't drop data it doesn't know.
 * A world is also refused, with a message naming the cause, if the game doesn't have its generator, or if the generator makes different terrain now.
 * **Raise the version when the layout changes, or when `EditedWorld::apply` does something else with the same edit,** as journals are replayed with it. The test `the_layout_stays_the_same` compares the written bytes with a stored checksum, and says what to do when it fails. It doesn't notice a change in `EditedWorld::apply`.
@@ -79,17 +80,22 @@ Edits in a journal are only renumbered and checked if it continues the save. Oth
 
 # Restoring a backup
 
-This is done by hand:
+The **Backups** button in the list of worlds opens a menu with a world's backups, newest first, and buttons to restore or delete each one, which ask before they do anything. Worlds that can't be played have it too, if they have backups. The world as it was becomes a backup as well, so restoring can be undone, except for a world that was damaged already.
 
-1. Close the game or stop the server.
-2. Copy the chosen file from `backups` over `world.save`.
-3. Start again. The journal belongs to another save, so it is set aside under another name rather than used. If the game still says that the start of the journal is damaged, move `world.journal` away too.
+Backups for each half hour of play are thinned out automatically, but the folders aren't, as each may be the only copy of something. Deleting one can't be undone.
 
-To undo a change of materials, copy both files from the `materials-` folder instead.
+How it works, and what happens if it fails at any step, is in the docs of [the `backups` module](https://github.com/IcyDefiance/nice-voxels/blob/main/crates/multiplayer/src/save/backups.rs).
+
+By hand, for example for a server:
+
+1. Stop the server.
+2. Move `world.save` and `world.journal` to another folder. **Don't leave the journal:** the newest backup is often the same as the save, so the journal would continue it, and nothing would be restored.
+3. Copy the chosen file from `backups` to `world.save`. From a `materials-` or `replaced-` folder, copy both files.
+4. Start again.
 
 # Running it
 
-* **Play** on the title screen lists the worlds, with Play, Host and Delete for each. Deleting asks first, and deletes the backups too.
+* **Play** on the title screen lists the worlds, with Play, Host, [Backups](#restoring-a-backup) and Delete for each. Deleting asks first, and deletes the backups too.
 * `--world <name>` starts the game in that world, and `--host [port]` hosts it (`default` if no world is named). A world that doesn't exist is made.
 * The server program takes `--world <name>` (`server` if not given) and `--worlds <folder>`. `--seed` and `--relief` are for new worlds, and give an error if an existing one has others.
 
