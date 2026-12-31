@@ -11,7 +11,10 @@ use std::{
 
 use bevy::{math::DVec3, prelude::*, state::app::StatesPlugin, time::TimeUpdateStrategy};
 use bytes::Bytes;
-use nice_voxels_base::terrain::Hills;
+use nice_voxels_base::{
+    blocks,
+    terrain::{self, HILLS, Hills},
+};
 use nice_voxels_modding::{Game, ModdingPlugin, registered_by};
 use nice_voxels_multiplayer::{
     client::{
@@ -53,10 +56,10 @@ pub fn mods(app: &mut App) {
     app.add_plugins((
         ModdingPlugin {
             game: GAME,
-            default_generator: "base:hills",
+            default_generator: HILLS,
         },
-        nice_voxels_base::blocks::plugin,
-        nice_voxels_base::terrain::plugin,
+        blocks::plugin,
+        terrain::plugin,
     ));
 }
 
@@ -64,7 +67,7 @@ pub fn mods(app: &mut App) {
 pub fn registry() -> Arc<Registry> {
     static REGISTRY: LazyLock<Arc<Registry>> = LazyLock::new(|| {
         let registry = registered_by(mods);
-        assert_eq!(registry.materials().number("base:wood"), Some(WOOD));
+        assert_eq!(registry.materials().number(blocks::WOOD), Some(WOOD));
         registry
     });
     REGISTRY.clone()
@@ -254,7 +257,7 @@ pub fn terrain() -> Hills {
 /// Terrain like that of the servers here, but with another relief.
 pub fn hills(relief: f32) -> Hills {
     let registry = registry();
-    let materials = ["base:stone", "base:dirt", "base:grass", "base:snow"];
+    let materials = [blocks::STONE, blocks::DIRT, blocks::GRASS, blocks::SNOW];
     let numbers = materials.map(|id| registry.materials().number(id).unwrap());
     Hills::new(SEED, relief, numbers)
 }

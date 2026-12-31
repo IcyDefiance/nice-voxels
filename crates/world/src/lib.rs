@@ -40,7 +40,8 @@ pub use face_mask::FaceMask;
 pub use generator::{Generator, Registry};
 pub use lod_tree::{Change, LodSettings, LodTree, Node};
 pub use material::{
-    MAX_ID_BYTES, MAX_MATERIALS, MISSING, Material, MaterialRegistry, RegisterError, is_valid_id,
+    MAX_ID_BYTES, MAX_MATERIALS, MISSING, Material, MaterialId, MaterialRegistry, RegisterError,
+    is_valid_id,
 };
 pub use mesh::{ChunkMesher, Quad};
 pub use positions::{

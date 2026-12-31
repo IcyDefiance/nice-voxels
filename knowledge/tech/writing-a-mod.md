@@ -6,7 +6,7 @@ tags: [modding, materials, terrain]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/modding
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-25T22:30:17Z"
+  at: "2026-12-31T22:35:00Z"
 ---
 
 # Overview
@@ -24,6 +24,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+nice-voxels-base = { path = "../base" }
 nice-voxels-modding = { path = "../modding" }
 nice-voxels-world = { path = "../world" }
 bevy = { version = "0.20.1", default-features = false, features = ["std"] }
@@ -33,19 +34,24 @@ bevy = { version = "0.20.1", default-features = false, features = ["std"] }
 
 ```rust
 use bevy::prelude::*;
-use nice_voxels_modding::{Generator, Material, RegisterExt};
+use nice_voxels_base::blocks::STONE;
+use nice_voxels_modding::{Generator, Material, MaterialId, RegisterExt};
 use nice_voxels_world::{
     AIR, CHUNK_VOLUME, Chunk, ChunkPos, ChunkSource, Voxel, VoxelPos, position,
 };
 
+pub const CLAY: MaterialId = MaterialId::new("plains:clay");
+
+/// The id of the terrain.
+pub const PLAINS: &str = "plains:flat";
+
 pub fn plugin(app: &mut App) {
-    app.register_material(Material::new("plains:clay", "Clay", [170, 110, 80]))
+    app.register_material(Material::new(CLAY, "Clay", [170, 110, 80]))
         .register_generator(plains());
 }
 
 fn plains() -> Generator {
-    let materials = ["base:stone", "plains:clay"];
-    Generator::new("plains:flat", materials, |_seed, _relief, [stone, clay]| {
+    Generator::new(PLAINS, [STONE, CLAY], |_seed, _relief, [stone, clay]| {
         Plains { stone, clay }
     })
 }
@@ -91,9 +97,17 @@ To put it in the game:
 1. Add `"crates/plains"` to the workspace's members in the root `Cargo.toml`.
 2. In `crates/mods/Cargo.toml`, add `plains = { path = "../plains" }` to the dependencies, and raise the version.
 3. In `crates/mods/src/lib.rs`, add `plains::plugin` to the list of plugins. The order decides the order of materials in the game.
-4. To use its terrain for new worlds, set `default_generator` to `"plains:flat"` there. Worlds that exist keep theirs.
+4. To use its terrain for new worlds, set `default_generator` to `plains::PLAINS` there. Worlds that exist keep theirs.
 
 The new material goes into worlds that exist too. There's no way yet to pick any but the first eight materials in the game.
+
+# Using things of other mods
+
+Depend on the mod's crate, and use its constants, as this one does with `STONE`. A wrong or badly formed id then doesn't compile. So give each of your own things a public constant too.
+
+* The other mod's plugin also has to be in the list in `crates/mods/src/lib.rs`. Depending on its crate doesn't add it. If it's missing, the game stops at startup.
+* Two mods can't depend on each other. Put what both need in a third crate.
+* To support a mod that may not be there, make the dependency optional, with a Cargo feature.
 
 # What must stay the same
 
@@ -103,8 +117,10 @@ Players' worlds refer to a mod's things by id, and hold only what differs from t
 * **A material's id** can only change together with a rename, which stays in the plugin for good:
 
   ```rust
-  app.rename_material("plains:clay", "plains:red_clay");
+  app.rename_material("plains:clay", RED_CLAY);
   ```
+
+  The old id is text, as its constant is gone by then.
 
   Its name, its colour and whether players can place it can change at any time.
 * **Removing a material** turns it into a magenta one called "Missing" in worlds that have it, for good. Players can remove that. The original world is kept with its backups.

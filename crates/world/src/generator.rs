@@ -7,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 use glam::ivec3;
 
 use crate::chunk::{AIR, CHUNK_SIZE, CHUNK_VOLUME, Voxel};
-use crate::material::{MaterialRegistry, RegisterError, is_valid_id};
+use crate::material::{MaterialId, MaterialRegistry, RegisterError, is_valid_id};
 use crate::positions::ChunkPos;
 use crate::source::ChunkSource;
 
@@ -30,7 +30,7 @@ type Build = dyn Fn(u64, f32, &[Voxel]) -> Box<dyn ChunkSource> + Send + Sync;
 #[derive(Clone)]
 pub struct Generator {
     id: String,
-    materials: Vec<String>,
+    materials: Vec<MaterialId>,
     build: Arc<Build>,
     fingerprint: OnceLock<u64>,
 }
@@ -42,12 +42,12 @@ impl Generator {
     /// highest possible ground (0 or more), and the voxels of its materials, in the order given here.
     pub fn new<const N: usize, S: ChunkSource + 'static>(
         id: impl Into<String>,
-        materials: [&str; N],
+        materials: [MaterialId; N],
         build: impl Fn(u64, f32, [Voxel; N]) -> S + Send + Sync + 'static,
     ) -> Self {
         Self {
             id: id.into(),
-            materials: materials.map(String::from).into(),
+            materials: materials.into(),
             build: Arc::new(move |seed, relief, voxels| {
                 let voxels = voxels.try_into().expect("there's a voxel for each id");
                 Box::new(build(seed, relief, voxels))
@@ -72,7 +72,7 @@ impl Generator {
         relief: f32,
         materials: &MaterialRegistry,
     ) -> Box<dyn ChunkSource> {
-        let voxel_of = |id: &String| {
+        let voxel_of = |&id: &MaterialId| {
             materials
                 .number(id)
                 .unwrap_or_else(|| panic!("there is no \"{id}\", which \"{}\" uses", self.id))
@@ -174,10 +174,14 @@ impl Registry {
                 return Err(RegisterError::BadId(id));
             }
 
-            if let Some(missing) = generator.materials.iter().find(|m| !materials.contains(m)) {
+            if let Some(missing) = generator
+                .materials
+                .iter()
+                .find(|m| !materials.contains(**m))
+            {
                 return Err(RegisterError::UnknownMaterial {
                     generator: id,
-                    material: missing.clone(),
+                    material: missing.to_string(),
                 });
             }
 
@@ -230,13 +234,16 @@ mod tests {
     use crate::material::Material;
     use crate::positions::{LocalPos, VoxelPos};
 
-    const IDS: [&str; 3] = ["test:stone", "test:dirt", "test:grass"];
+    const STONE: MaterialId = MaterialId::new("test:stone");
+    const DIRT: MaterialId = MaterialId::new("test:dirt");
+    const GRASS: MaterialId = MaterialId::new("test:grass");
+    const IDS: [MaterialId; 3] = [STONE, DIRT, GRASS];
 
     fn bumps(id: &str) -> Generator {
         Generator::new(id, IDS, Bumps::with_materials)
     }
 
-    fn materials(ids: &[&str]) -> MaterialRegistry {
+    fn materials(ids: &[MaterialId]) -> MaterialRegistry {
         let mut registry = MaterialRegistry::default();
         for id in ids {
             registry.register(Material::new(*id, "", [0; 3])).unwrap();
@@ -246,21 +253,25 @@ mod tests {
 
     #[test]
     fn generators_get_their_materials() {
-        let ids = ["test:grass", "test:other", "test:stone", "test:dirt"];
+        let ids = [GRASS, MaterialId::new("test:other"), STONE, DIRT];
         let materials = materials(&ids);
         let source = bumps("test:bumps").build(1, 30.0, &materials);
         let top = ground(&*source, 5, 9) - 1;
-        let id = |y| &*materials.get(source.voxel(0, ivec3(5, y, 9))).unwrap().id;
+        let id = |y| materials.get(source.voxel(0, ivec3(5, y, 9))).unwrap().id;
         assert_eq!(top + 1, Bumps::new(1, 30.0).height(5, 9));
-        assert_eq!(id(top), "test:grass");
-        assert_eq!(id(top - 1), "test:dirt");
-        assert_eq!(id(top - 100), "test:stone");
+        assert_eq!(id(top), GRASS);
+        assert_eq!(id(top - 1), DIRT);
+        assert_eq!(id(top - 100), STONE);
     }
 
     #[test]
     fn fingerprints_show_changes_but_not_names() {
         let original = bumps("test:bumps").fingerprint();
-        let renamed = Generator::new("a:b", ["a:c", "a:d", "a:e"], Bumps::with_materials);
+        let renamed = Generator::new(
+            "a:b",
+            ["a:c", "a:d", "a:e"].map(MaterialId::new),
+            Bumps::with_materials,
+        );
         assert_eq!(renamed.fingerprint(), original);
         let steeper = Generator::new("test:bumps", IDS, |seed, relief, materials| {
             Bumps::with_materials(seed, relief * 1.01, materials)

@@ -259,7 +259,7 @@ mod tests {
         let ground = ground(&app, 10, 10);
         let world = app.world().resource::<SimWorld>().0.clone();
         let registry = app.world().resource::<Registered>().0.clone();
-        let id = |at| &*registry.materials().get(world.voxel(0, at)).unwrap().id;
+        let id = |at| registry.materials().get(world.voxel(0, at)).unwrap().id;
         // 2 m above the ground, looking straight down.
         let eye = vec3(10.5, ground as f32 + 8.5, 10.5) * VOXEL_SIZE_F32;
         app.world_mut().spawn((
@@ -281,8 +281,11 @@ mod tests {
         tap(&mut app, MouseButton::Right);
         // The block fills only the air in its cell, above the grass.
         let top = ivec3(10, max.y - 1, 10);
-        assert_eq!(id(top), "base:wood");
-        assert_eq!(id(ivec3(10, ground - 1, 10)), "base:grass");
+        assert_eq!(id(top), nice_voxels_base::blocks::WOOD);
+        assert_eq!(
+            id(ivec3(10, ground - 1, 10)),
+            nice_voxels_base::blocks::GRASS
+        );
 
         // Switch to 0.25 m voxels and remove the top voxel of the block.
         tap(&mut app, KeyCode::Tab);

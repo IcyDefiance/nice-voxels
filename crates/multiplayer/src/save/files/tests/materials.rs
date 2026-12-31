@@ -3,7 +3,7 @@
 use super::*;
 use crate::save::{files, format::tests::base};
 use bevy::math::IVec3;
-use nice_voxels_modding::{Material, RegisterExt, registered_by};
+use nice_voxels_modding::{Material, MaterialId, RegisterExt, registered_by};
 use nice_voxels_world::{MAX_MATERIALS, MISSING};
 use std::collections::HashSet;
 
@@ -16,12 +16,15 @@ fn originals(folder: &Path) -> Vec<PathBuf> {
     paths.filter(|path| path.is_dir()).collect()
 }
 
+const ORE: MaterialId = MaterialId::new("my_mod:ore");
+const COPPER: MaterialId = MaterialId::new("my_mod:copper");
+
 fn ore() -> Material {
-    Material::new("my_mod:ore", "Ore", [1, 2, 3])
+    Material::new(ORE, "Ore", [1, 2, 3])
 }
 
 fn copper() -> Material {
-    Material::new("my_mod:copper", "Copper", [4, 5, 6])
+    Material::new(COPPER, "Copper", [4, 5, 6])
 }
 
 /// The base blocks, and a mod that comes before them, so all of their numbers are different.
@@ -82,7 +85,7 @@ fn mods_can_come_and_go() {
 
     // The mod is added. The new numbers are on the disk before anything is played.
     let with_ore = with_ore();
-    let ore = with_ore.materials().number("my_mod:ore").unwrap();
+    let ore = with_ore.materials().number(ORE).unwrap();
     let (mut files, loaded) = files::open(&folder, &with_ore).unwrap();
     assert_eq!(loaded.notice, None);
     assert_same_materials((&loaded.world, &with_ore), (&played(&edits), &registry()));
@@ -187,18 +190,15 @@ fn renamed_materials_stay() {
     });
     let renamed = registered_by(|app| {
         base(app);
-        app.rename_material("my_mod:ore", "my_mod:raw_ore");
-        app.rename_material("my_mod:raw_ore", "my_mod:copper");
+        app.rename_material("my_mod:ore", MaterialId::new("my_mod:raw_ore"));
+        app.rename_material("my_mod:raw_ore", COPPER);
         app.register_material(copper());
     });
-    let number = renamed.materials().number("my_mod:copper").unwrap();
-    for (before, ids) in [
-        (with_ore(), &["my_mod:ore"][..]),
-        (with_both, &["my_mod:ore", "my_mod:copper"]),
-    ] {
+    let number = renamed.materials().number(COPPER).unwrap();
+    for (before, ids) in [(with_ore(), &[ORE][..]), (with_both, &[ORE, COPPER])] {
         let (_temp, folder) = create();
         let mut places = Vec::new();
-        for (x, id) in (0..).zip(ids) {
+        for (x, id) in (0..).zip(ids.iter().copied()) {
             let (mut files, _) = files::open(&folder, &before).unwrap();
             let old = before.materials().number(id).unwrap();
             assert_ne!(old, number);
