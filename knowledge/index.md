@@ -23,6 +23,7 @@ description: "Design intent, decisions and technical setup for Nice Voxels, a vo
 * [Saving](/decisions/saving.md) - The server saves each world as a full save plus a live journal of edits, with half-hourly backups; saves from another terrain generator are refused for now.
 * [Changing the terrain generator](/decisions/generator-changes.md) - Draft: old worlds keep the ground they were made with, while new ores can still be added to them wherever nobody has dug.
 * [Mods, materials and generators](/decisions/mods.md) - Bevy plugins register materials and terrain generators under permanent text ids, and worlds are adapted when the plugins change.
+* [No wasm mods](/decisions/wasm-mods.md) - Mods stay Bevy plugins compiled into the game; running them as wasm modules was tried with the hills and dropped, with the reasons and results.
 
 # Tech
 
