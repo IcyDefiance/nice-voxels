@@ -5,7 +5,7 @@ description: "Bevy plugins register materials and terrain generators under perma
 tags: [modding, materials, terrain, saving, multiplayer]
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-31T22:58:16Z"
+  at: "2026-12-31T23:32:14Z"
 ---
 
 # Status
@@ -110,7 +110,9 @@ Built on 2026-12-31, for [issue 56](https://github.com/IcyDefiance/nice-voxels/i
 
 * **Registering only fills a queue,** which is emptied when the app finishes. Replicon numbers channels in the order of registration, so this keeps the numbers of `Hello` and `Goodbye`, whatever the order of the plugins. It also lets mods register before replicon is there.
 * **They're Bevy messages and components,** used with replicon's own types, which `mods.rs` exports again. A layer of our own would hide replicon, but every mod would have to learn it.
-* **The mod gives a limit per second for each message from clients,** so nobody forgets it. The server drops the rest instead of disconnecting the client, as a slow connection can deliver many at once.
+* **The mod gives a limit per second for each message from clients,** so nobody forgets it. A client can send 5 seconds' worth at once, as a slow connection can deliver many together. The server drops the rest and logs it once, instead of disconnecting the client.
+* **Sizes are checked in memory too,** not only over QUIC, so that a mod can't work alone and fail with others.
+* **Several mods may replicate the same component,** such as one of Bevy's, as it means the same thing each time. A message belongs to one mod.
 * **Each type has a channel of its own,** so there's no order between types. One channel for everything would keep the order, but needs a format of our own, and a large message would hold up all others. There can be about 250 types in each direction.
 
 # Untrusted lists

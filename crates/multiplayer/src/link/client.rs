@@ -15,8 +15,9 @@ use bevy_quinnet::{
 use bevy_replicon::{client::ClientSystems, prelude::*};
 use bytes::Bytes;
 
-use super::{LocalEnd, Packet, channel_configs, transport};
+use super::{LocalEnd, Packet, channel_configs, fits, transport};
 use crate::{
+    mods::ModMessages,
     protocol::{MAX_CLIENT_MESSAGE, MAX_SERVER_MESSAGE},
     replication::ReplicatedComponents,
 };
@@ -196,10 +197,22 @@ fn send_to_server(
     mut link: ResMut<ClientLink>,
     mut quinnet: Option<ResMut<QuinnetClient>>,
     channels: Res<RepliconChannels>,
+    mods: Res<ModMessages>,
     mut messages: ResMut<ClientMessages>,
 ) {
     let mut failed = false;
     for (channel, message) in messages.drain_sent() {
+        if !fits(
+            channels.client_channels()[channel],
+            &message,
+            MAX_CLIENT_MESSAGE,
+        ) {
+            let name = mods.client_message(channel).unwrap_or("message");
+            let size = message.len();
+            error!("Not sending a `{name}` of {size} bytes, as {MAX_CLIENT_MESSAGE} is the limit");
+            continue;
+        }
+
         let sent = match &link.end {
             ClientEnd::Local(end) => end.send(channel, message).is_ok(),
             ClientEnd::Quic => quinnet

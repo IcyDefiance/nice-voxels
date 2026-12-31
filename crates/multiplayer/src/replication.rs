@@ -43,7 +43,8 @@ enum MutationPart {
     NewValues = 2,
 }
 
-/// Sends a component to clients, for entities with [`Replicated`].
+/// Sends a component to clients, for entities with [`Replicated`]. Doing it again is
+/// harmless, as replicon then only uses the first.
 pub(crate) fn replicate<C>(app: &mut App)
 where
     C: Component<Mutability: MutWrite<C>> + Serialize + DeserializeOwned,
@@ -53,9 +54,12 @@ where
     let mut components = app
         .world_mut()
         .get_resource_or_init::<ReplicatedComponents>();
-    components
-        .0
-        .push(|message| from_buf::<C, _>(message).is_ok());
+    components.0.push(can_read::<C>);
+}
+
+/// Reads a component, and tells whether that worked.
+fn can_read<C: Component + DeserializeOwned>(message: &mut Bytes) -> bool {
+    from_buf::<C, _>(message).is_ok()
 }
 
 /// How to read each replicated component. Its place is the number that replicon gives it.
@@ -155,10 +159,7 @@ mod tests {
 
     /// Knows a [`Number`] as 0 and a [`Switch`] as 1.
     fn components() -> ReplicatedComponents {
-        ReplicatedComponents(vec![
-            |message| from_buf::<Number, _>(message).is_ok(),
-            |message| from_buf::<Switch, _>(message).is_ok(),
-        ])
+        ReplicatedComponents(vec![can_read::<Number>, can_read::<Switch>])
     }
 
     /// An entity, followed by the length of `data` and `data` itself.

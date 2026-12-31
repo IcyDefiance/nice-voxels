@@ -91,13 +91,14 @@ impl Joined {
     /// Whether the player may make this edit now. Refused edits use up the allowance too.
     fn may_edit(
         &mut self,
+        now: Duration,
         command: &EditCommand,
         limits: &EditLimits,
         materials: &MaterialRegistry,
         everyone: &[(Entity, PlayerPose)],
     ) -> bool {
         // The later checks need a valid command.
-        self.allowance.take(limits.rate, limits.burst)
+        self.allowance.take(now, limits.rate, limits.burst)
             && command.validate_request(materials).is_ok()
             && (!limits.reach || self.body.state().can_reach(command.shape))
             && !(limits.keep_clear && fills_anyone(everyone, command))
@@ -164,7 +165,13 @@ pub(super) fn play(
         while let Some((id, command)) = joined.body.play(&*world, flying.0) {
             everyone[i].1 = joined.body.pose();
 
-            let allowed = joined.may_edit(&command, &limits, registry.materials(), &everyone);
+            let allowed = joined.may_edit(
+                time.elapsed(),
+                &command,
+                &limits,
+                registry.materials(),
+                &everyone,
+            );
             let has_room = allowed && world.has_room_for(&command, limits.chunks);
             if allowed && !has_room {
                 warn_once!("The world is full: no more chunks can be edited");

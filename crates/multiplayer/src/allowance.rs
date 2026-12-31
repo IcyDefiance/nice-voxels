@@ -1,11 +1,12 @@
 //! Limits how often a client may do something.
 
-use bevy::platform::time::Instant;
+use std::time::Duration;
 
 /// How many times a client may do something right now. Refilled as time passes.
 pub(crate) struct Allowance {
     left: f32,
-    refilled: Instant,
+    /// When, as the time since the app started.
+    refilled: Duration,
 }
 
 impl Allowance {
@@ -13,14 +14,14 @@ impl Allowance {
         Self {
             // The first use lowers it to the limit.
             left: f32::MAX,
-            refilled: Instant::now(),
+            refilled: Duration::ZERO,
         }
     }
 
     /// Uses it once, if there's any left. It refills by `rate` a second, up to `burst`.
-    pub fn take(&mut self, rate: f32, burst: f32) -> bool {
-        let now = Instant::now();
-        let refill = (now - self.refilled).as_secs_f32() * rate;
+    /// `now` is the time since the app started.
+    pub fn take(&mut self, now: Duration, rate: f32, burst: f32) -> bool {
+        let refill = now.saturating_sub(self.refilled).as_secs_f32() * rate;
         self.refilled = now;
         // An infinite rate times no time at all isn't a number; `min` then gives the burst.
         self.left = (self.left + refill).min(burst);

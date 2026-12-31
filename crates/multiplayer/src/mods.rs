@@ -45,34 +45,49 @@
 //! The game and the server both add every mod, so the systems of both sides are in both. Those of
 //! the server need `run_if(in_state(ServerState::Running))`, which is never true in the game's own
 //! app. Those of the client can wait for [`SimWorld`](crate::client::SimWorld), which exists while
-//! playing.
+//! playing. But don't read messages in such a system: they can arrive while the world is still
+//! loading, and Bevy drops what nobody reads within two updates.
 //!
 //! # Order
 //!
-//! Messages of one type arrive in the order they were sent, and none are lost. There's no order
-//! between types, nor between those of mods and players' moves and edits. If the order matters, use
+//! Messages of one type arrive in the order they were sent, and none get lost on the way. The server
+//! does drop those above the [limit](NetworkExt::register_client_message). There's no order between
+//! types, nor between those of mods and players' moves and edits. If the order matters, use
 //! one type with several variants.
 //!
 //! A message from the server arrives after the entities it had spawned or removed by then, but maybe
-//! before the latest values of their components. It can also arrive while the client is still
-//! loading the world.
+//! before the latest values of their components.
 //!
 //! An [`Entity`] has another number on each client. Replicon translates those in components that are
 //! marked with `#[entities]`, but not those in messages. So messages should refer to things by a
-//! position, or by an id that the mod gives them.
+//! position, or by an id that the mod gives them. A component may also refer to an entity that the
+//! server has removed. Players who join after that get an empty entity in its place.
+//!
+//! # Sizes
+//!
+//! These are the limits once everything is turned into bytes, also when playing alone:
+//!
+//! - A message from a client can have 1 KiB, and one from the server 1 MiB. Larger ones aren't sent,
+//!   which is logged as an error.
+//! - Entities that appear or get new components in the same update can have 1 MiB together, or
+//!   clients are disconnected. For a player who joins, those are all entities there are.
+//! - Later, those of its components that change in the same update can have about 1100 bytes
+//!   together. Otherwise clients keep the old values, and maybe those of other entities too. That's
+//!   logged as an error once. Split larger things over several entities.
 //!
 //! # Untrusted input
 //!
 //! Anyone can write a client or a server that sends whatever they like. This is taken care of:
 //!
 //! - What can't be read as its type is ignored, or ends the session if it's a component.
-//! - Clients can only send messages once they joined, up to 1 KiB each, and only as often as the
-//!   mod allows. The server drops the rest.
+//! - Clients can only send messages once they joined, and only as often as the mod allows. The
+//!   server drops the rest. Those who send larger ones than they may are disconnected.
 //!
 //! The mod has to do the rest. **Any value that the type can hold may arrive,** such as numbers
 //! that are infinite, or a machine that isn't there. The server must check whether the player may do
 //! what they ask for, and neither side may panic. Don't send types that contain themselves, such as
-//! trees, as reading a very deep one crashes the program.
+//! trees, as reading a very deep one crashes the program. Lists of values that take no bytes, such
+//! as `Vec<()>`, are bad too: a few bytes can claim billions of them, and reading those takes forever.
 //!
 //! Many messages can arrive in one update, and changes made with [`Commands`] only happen after the
 //! system. So an earlier message may have removed what the next one is about, and by default Bevy
@@ -89,28 +104,39 @@
 //! The order in the queue is that of the mods, which is the same in the game and the server. If
 //! what they registered differs, so does the hash in `Hello`, and the server refuses the client.
 
-use std::{any::TypeId, collections::HashSet};
+use std::time::Duration;
 
 use bevy::prelude::*;
 use bevy_quinnet::shared::channels::MAX_CHANNEL_COUNT;
 pub use bevy_replicon::prelude::{
     ClientId, FromClient, Replicated, SendTargets, ServerState, ToClients,
 };
-use bevy_replicon::{prelude::*, shared::replication::registry::receive_fns::MutWrite};
+use bevy_replicon::{
+    prelude::*,
+    shared::{
+        message::registry::RemoteMessageRegistry, replication::registry::receive_fns::MutWrite,
+    },
+};
 use serde::{Serialize, de::DeserializeOwned};
 
 pub use crate::server::PlayerEntity;
 use crate::{allowance::Allowance, replication::replicate};
 
+/// How many seconds' worth of messages a client can send at once.
+const BURST: f32 = 5.0;
+
 /// Registering what a mod sends, from its plugin.
 pub trait NetworkExt {
     /// Adds a message from clients to the server. Call it in a plugin's `build`.
     ///
-    /// Each client can send `per_second` of them, also all at once. The server drops any more.
+    /// Each client can send `per_second` of them on average, and 5 seconds' worth at once. The server
+    /// drops any more, and logs a warning the first time. A slow connection can deliver many at once,
+    /// so choose a limit well above what players need.
     ///
     /// # Panics
     ///
-    /// If it's registered already, or the app is finished.
+    /// If the app is finished. Also when it finishes, if a message is registered twice or is one of
+    /// the game's own.
     fn register_client_message<M: Message + Serialize + DeserializeOwned>(
         &mut self,
         per_second: u32,
@@ -120,15 +146,15 @@ pub trait NetworkExt {
     ///
     /// # Panics
     ///
-    /// If it's registered already, or the app is finished.
+    /// Like [`register_client_message`](Self::register_client_message).
     fn register_server_message<M: Message + Serialize + DeserializeOwned>(&mut self) -> &mut Self;
 
     /// Sends a component to clients, for entities with [`Replicated`]. Call it in a plugin's
-    /// `build`.
+    /// `build`. Several mods can do so for the same component, such as one of Bevy's.
     ///
     /// # Panics
     ///
-    /// If it's registered already, or the app is finished.
+    /// If the app is finished.
     fn register_replicated<C>(&mut self) -> &mut Self
     where
         C: Component<Mutability: MutWrite<C>> + Serialize + DeserializeOwned;
@@ -141,10 +167,14 @@ impl NetworkExt for App {
         per_second: u32,
     ) -> &mut Self {
         queue::<M>(self, move |app| {
+            assert_new::<M>(app);
             app.add_client_message::<M>(Channel::Ordered);
 
             let mut messages = app.world_mut().resource_mut::<ModMessages>();
-            messages.limits.push(per_second);
+            messages.client.push(ClientMessage {
+                name: ShortName::of::<M>().to_string(),
+                per_second,
+            });
             messages.clear.push(clear::<M>);
         })
     }
@@ -152,9 +182,11 @@ impl NetworkExt for App {
     #[track_caller]
     fn register_server_message<M: Message + Serialize + DeserializeOwned>(&mut self) -> &mut Self {
         queue::<M>(self, |app| {
+            assert_new::<M>(app);
             app.add_server_message::<M>(Channel::Ordered);
 
             let mut messages = app.world_mut().resource_mut::<ModMessages>();
+            messages.server.push(ShortName::of::<M>().to_string());
             messages.clear.push(clear::<M>);
         })
     }
@@ -178,21 +210,17 @@ impl Plugin for NetworkPlugin {
 
     /// # Panics
     ///
-    /// If there are more messages than channels.
+    /// If a message is registered twice, or there are more messages than channels.
     fn finish(&self, app: &mut App) {
-        let first_channel = app
-            .world()
-            .resource::<RepliconChannels>()
-            .client_channels()
-            .len();
-        app.insert_resource(ModMessages {
-            first_channel,
-            limits: Vec::new(),
-            clear: Vec::new(),
-        });
+        let channels = app.world().resource::<RepliconChannels>();
+        let messages = ModMessages::new(
+            channels.client_channels().len(),
+            channels.server_channels().len(),
+        );
+        app.insert_resource(messages);
 
         let queue = app.world_mut().remove_resource::<Queue>();
-        for register in queue.unwrap_or_default().register {
+        for register in queue.unwrap_or_default().0 {
             register(app);
         }
 
@@ -211,10 +239,7 @@ impl Plugin for NetworkPlugin {
 
 /// What mods registered so far, while plugins are being built.
 #[derive(Resource, Default)]
-struct Queue {
-    register: Vec<Box<dyn FnOnce(&mut App) + Send + Sync>>,
-    known: HashSet<TypeId>,
-}
+struct Queue(Vec<Box<dyn FnOnce(&mut App) + Send + Sync>>);
 
 #[track_caller]
 fn queue<T: 'static>(
@@ -228,47 +253,119 @@ fn queue<T: 'static>(
     );
 
     let mut queue = app.world_mut().get_resource_or_init::<Queue>();
-    assert!(
-        queue.known.insert(TypeId::of::<T>()),
-        "`{name}` is registered twice"
-    );
-    queue.register.push(Box::new(register));
+    queue.0.push(Box::new(register));
 
     app
+}
+
+/// Panics if the message is registered in either direction. A client would send back every message
+/// that it gets if it went both ways.
+fn assert_new<M: Message>(app: &App) {
+    let registry = app.world().resource::<RemoteMessageRegistry>();
+    let channel = registry
+        .client_message_channel::<M>()
+        .or(registry.server_message_channel::<M>());
+    assert!(
+        channel.is_none(),
+        "the message `{}` is registered twice",
+        ShortName::of::<M>()
+    );
+}
+
+/// A message from clients to the server.
+struct ClientMessage {
+    name: String,
+    /// How many a client may send on average.
+    per_second: u32,
 }
 
 /// The messages that mods registered. Exists once the app is finished.
 #[derive(Resource)]
 pub(crate) struct ModMessages {
-    /// The first of the client's channels that belongs to a mod.
-    first_channel: usize,
-    /// How many messages a client may send each second, on each channel from the first on.
-    limits: Vec<u32>,
+    /// The channel of the first message in `client`. The others follow it.
+    first_client_channel: usize,
+    client: Vec<ClientMessage>,
+    /// The channel of the first message in `server`. The others follow it.
+    first_server_channel: usize,
+    /// The names of messages from the server.
+    server: Vec<String>,
     /// Drops the messages of a type that nobody has read yet.
     clear: Vec<fn(&mut World)>,
 }
 
 impl ModMessages {
+    fn new(first_client_channel: usize, first_server_channel: usize) -> Self {
+        Self {
+            first_client_channel,
+            client: Vec::new(),
+            first_server_channel,
+            server: Vec::new(),
+            clear: Vec::new(),
+        }
+    }
+
+    /// The name of the message on one of the client's channels, if it's from a mod.
+    pub fn client_message(&self, channel: usize) -> Option<&str> {
+        let index = channel.checked_sub(self.first_client_channel)?;
+        self.client.get(index).map(|message| &*message.name)
+    }
+
+    /// The name of the message on one of the server's channels, if it's from a mod.
+    pub fn server_message(&self, channel: usize) -> Option<&str> {
+        let index = channel.checked_sub(self.first_server_channel)?;
+        self.server.get(index).map(|name| &**name)
+    }
+
     /// Whether the server takes this message from a client. It takes all that aren't from mods, as
-    /// the game has other limits for those. A client that hasn't joined has no `allowances`.
-    pub fn accepts(&self, channel: usize, allowances: Option<&mut ModAllowances>) -> bool {
-        let Some(index) = channel.checked_sub(self.first_channel) else {
+    /// the game has other limits for those. A client that hasn't joined has no `allowances`. `now` is
+    /// the time since the app started.
+    pub fn accepts(
+        &self,
+        channel: usize,
+        now: Duration,
+        allowances: Option<&mut ModAllowances>,
+    ) -> bool {
+        let Some(index) = channel.checked_sub(self.first_client_channel) else {
             return true;
         };
-        let (Some(allowances), Some(&limit)) = (allowances, self.limits.get(index)) else {
+        let (Some(allowances), Some(message)) = (allowances, self.client.get(index)) else {
             return false;
         };
 
         if allowances.0.len() <= index {
-            allowances.0.resize_with(index + 1, Allowance::new);
+            allowances.0.resize_with(index + 1, ModAllowance::new);
         }
-        allowances.0[index].take(limit as f32, limit as f32)
+        let allowance = &mut allowances.0[index];
+        let rate = message.per_second as f32;
+        let accepted = allowance.left.take(now, rate, rate * BURST);
+        if !accepted && !allowance.warned {
+            allowance.warned = true;
+            let name = &message.name;
+            warn!("A client sends too many `{name}` messages; dropping some of them");
+        }
+        accepted
+    }
+}
+
+/// How many messages of one type a client may still send.
+struct ModAllowance {
+    left: Allowance,
+    /// Whether the log says already that it sent too many.
+    warned: bool,
+}
+
+impl ModAllowance {
+    fn new() -> Self {
+        Self {
+            left: Allowance::new(),
+            warned: false,
+        }
     }
 }
 
 /// How many messages of mods a client may still send, for each type. Clients get it when they join.
 #[derive(Component, Default)]
-pub(crate) struct ModAllowances(Vec<Allowance>);
+pub(crate) struct ModAllowances(Vec<ModAllowance>);
 
 fn clear<M: Message>(world: &mut World) {
     world.resource_mut::<Messages<M>>().clear();
@@ -284,49 +381,32 @@ pub(crate) fn clear_messages(world: &mut World) {
 
 #[cfg(test)]
 mod tests {
-    use serde::Deserialize;
-
     use super::*;
-
-    #[derive(Message, Serialize, Deserialize)]
-    struct Ping;
-
-    #[test]
-    #[should_panic(expected = "`Ping` is registered twice")]
-    fn types_are_registered_once() {
-        App::new()
-            .register_client_message::<Ping>(1)
-            .register_client_message::<Ping>(1);
-    }
-
-    /// A client would send back every message that it gets.
-    #[test]
-    #[should_panic(expected = "`Ping` is registered twice")]
-    fn messages_go_only_one_way() {
-        App::new()
-            .register_client_message::<Ping>(1)
-            .register_server_message::<Ping>();
-    }
 
     #[test]
     fn clients_are_limited_for_each_type() {
-        let messages = ModMessages {
-            first_channel: 3,
-            limits: vec![2, 0, 1],
-            clear: Vec::new(),
-        };
+        let mut messages = ModMessages::new(3, 0);
+        messages.client = [2, 0, 1]
+            .map(|per_second| ClientMessage {
+                name: "Ping".into(),
+                per_second,
+            })
+            .into();
+        let start = Duration::from_secs(1000);
         // The game's own channels aren't limited here, even before joining.
-        assert!((0..3).all(|channel| messages.accepts(channel, None)));
-        assert!((3..7).all(|channel| !messages.accepts(channel, None)));
+        assert!((0..3).all(|channel| messages.accepts(channel, start, None)));
+        assert!((3..7).all(|channel| !messages.accepts(channel, start, None)));
 
         let mut allowances = ModAllowances::default();
         // Starting with the last, so that the others get theirs too.
-        for (channel, allowed) in [(5, 1), (4, 0), (3, 2), (6, 0)] {
-            let accepted = (0..100).filter(|_| messages.accepts(channel, Some(&mut allowances)));
-            // On a very slow computer, it refills a little meanwhile.
-            let accepted = accepted.count();
-            assert!((allowed..50).contains(&accepted), "{channel}: {accepted}");
-            assert!(allowed > 0 || accepted == 0, "{channel}: {accepted}");
+        for (channel, at_once, after_two_seconds) in [(5, 5, 2), (4, 0, 0), (3, 10, 4), (6, 0, 0)] {
+            for (seconds, expected) in [(0, at_once), (2, after_two_seconds), (1000, at_once)] {
+                let now = start + Duration::from_secs(seconds);
+                let accepted = (0..100)
+                    .filter(|_| messages.accepts(channel, now, Some(&mut allowances)))
+                    .count();
+                assert_eq!(accepted, expected, "{channel} after {seconds} s");
+            }
         }
     }
 }

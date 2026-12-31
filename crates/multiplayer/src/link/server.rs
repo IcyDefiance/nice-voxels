@@ -2,7 +2,7 @@
 
 use std::{error::Error, net::SocketAddr};
 
-use bevy::prelude::*;
+use bevy::{ecs::system::SystemParam, prelude::*};
 use bevy_quinnet::{
     server::{
         ConnectionEvent, ConnectionLostEvent, EndpointAddrConfiguration, QuinnetServer,
@@ -17,7 +17,7 @@ use bevy_replicon::{
     shared::backend::connected_client::{NetworkId, NetworkIdMap},
 };
 
-use super::{Disconnected, LocalEnd, channel_configs, transport};
+use super::{DATAGRAM_SIZE, Disconnected, LocalEnd, Packet, channel_configs, fits, transport};
 use crate::{
     mods::{ModAllowances, ModMessages},
     protocol::{MAX_CLIENT_MESSAGE, MAX_SERVER_MESSAGE},
@@ -25,10 +25,6 @@ use crate::{
 
 /// Messages taken from each client per update. The rest wait, which slows the client down.
 const MESSAGES_PER_UPDATE: usize = 256;
-/// Replicon splits unreliable messages at this size. Larger ones are lost without an error where the
-/// network only carries packets of 1200 bytes, the least that QUIC needs: up to 39 of those are for
-/// QUIC and quinnet.
-const DATAGRAM_SIZE: usize = 1150;
 
 pub(crate) fn plugin(app: &mut App) {
     app.add_plugins(QuinnetServerPlugin {
@@ -139,12 +135,40 @@ fn track_quic_clients(
     }
 }
 
+/// Takes in what clients send, however it gets here.
+#[derive(SystemParam)]
+struct Inbox<'w> {
+    time: Res<'w, Time<Real>>,
+    channels: Res<'w, RepliconChannels>,
+    mods: Res<'w, ModMessages>,
+    messages: ResMut<'w, ServerMessages>,
+}
+
+impl Inbox<'_> {
+    /// Hands a message to replicon, or drops it if a mod's limit says so. Returns `false` if a real
+    /// client can't have sent it.
+    fn insert(
+        &mut self,
+        client: Entity,
+        (channel, message): Packet,
+        allowances: Option<&mut ModAllowances>,
+    ) -> bool {
+        let known = self.channels.client_channels().get(channel);
+        if !known.is_some_and(|&known| fits(known, &message, MAX_CLIENT_MESSAGE)) {
+            return false;
+        }
+
+        if self.mods.accepts(channel, self.time.elapsed(), allowances) {
+            self.messages.insert_received(client, channel, message);
+        }
+        true
+    }
+}
+
 fn receive_from_quic(
     mut commands: Commands,
     server: Option<ResMut<QuinnetServer>>,
-    channels: Res<RepliconChannels>,
-    mods: Res<ModMessages>,
-    mut messages: ResMut<ServerMessages>,
+    mut inbox: Inbox,
     mut clients: Query<(Entity, &NetworkId, Option<&mut ModAllowances>)>,
 ) {
     let Some(mut server) = server else {
@@ -164,13 +188,10 @@ fn receive_from_quic(
                 break;
             };
             let channel = usize::from(channel);
-            if channel >= channels.client_channels().len() {
-                warn!("Disconnecting {client}: it used channel {channel}, which doesn't exist");
+            if !inbox.insert(client, (channel, message), allowances.as_deref_mut()) {
+                warn!("Disconnecting {client}: it sent something impossible on channel {channel}");
                 commands.entity(client).try_despawn();
                 break;
-            }
-            if mods.accepts(channel, allowances.as_deref_mut()) {
-                messages.insert_received(client, channel, message);
             }
         }
     }
@@ -178,24 +199,19 @@ fn receive_from_quic(
 
 fn receive_from_local(
     mut commands: Commands,
-    channels: Res<RepliconChannels>,
-    mods: Res<ModMessages>,
-    mut messages: ResMut<ServerMessages>,
+    mut inbox: Inbox,
     mut clients: Query<(Entity, &mut LocalClient, Option<&mut ModAllowances>)>,
 ) {
     for (client, mut end, mut allowances) in &mut clients {
         for _ in 0..MESSAGES_PER_UPDATE {
-            match end.0.receive() {
-                Ok(Some((channel, message))) if channel < channels.client_channels().len() => {
-                    if mods.accepts(channel, allowances.as_deref_mut()) {
-                        messages.insert_received(client, channel, message);
-                    }
-                }
+            let is_fine = match end.0.receive() {
                 Ok(None) => break,
-                Ok(Some(_)) | Err(Disconnected) => {
-                    commands.entity(client).try_despawn();
-                    break;
-                }
+                Ok(Some(packet)) => inbox.insert(client, packet, allowances.as_deref_mut()),
+                Err(Disconnected) => false,
+            };
+            if !is_fine {
+                commands.entity(client).try_despawn();
+                break;
             }
         }
     }
@@ -205,6 +221,7 @@ fn send_to_clients(
     mut commands: Commands,
     mut server: Option<ResMut<QuinnetServer>>,
     channels: Res<RepliconChannels>,
+    mods: Res<ModMessages>,
     mut messages: ResMut<ServerMessages>,
     clients: Query<(Option<&LocalClient>, Option<&NetworkId>)>,
 ) {
@@ -215,7 +232,29 @@ fn send_to_clients(
             continue;
         }
 
+        let kind = channels.server_channels()[channel];
+        let size = message.len();
         let result = match clients.get(client) {
+            Ok(_) if !fits(kind, &message, MAX_SERVER_MESSAGE) => {
+                if kind == Channel::Unreliable {
+                    // Replicon tries again in every update.
+                    error_once!(
+                        "Not sending {size} bytes of changed components, as {DATAGRAM_SIZE} is the \
+                         limit for an entity"
+                    );
+                    continue;
+                }
+                if let Some(name) = mods.server_message(channel) {
+                    error!(
+                        "Not sending a `{name}` of {size} bytes, as {MAX_SERVER_MESSAGE} is the limit"
+                    );
+                    continue;
+                }
+                error!(
+                    "{size} bytes are too many for one message, as {MAX_SERVER_MESSAGE} is the limit"
+                );
+                Err("the message is too large".into())
+            }
             Ok((Some(end), _)) => end.0.send(channel, message).map_err(|_| "it left".into()),
             Ok((_, Some(id))) => {
                 let endpoint = server.as_mut().and_then(|s| s.get_endpoint_mut());
@@ -230,7 +269,7 @@ fn send_to_clients(
         };
 
         if let Err(error) = result
-            && channels.server_channels()[channel] != Channel::Unreliable
+            && kind != Channel::Unreliable
         {
             info!("Disconnecting {client}, couldn't send to it: {error}");
             failed.push(client);

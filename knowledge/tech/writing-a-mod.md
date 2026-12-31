@@ -6,7 +6,7 @@ tags: [modding, materials, terrain, networking]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/modding
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-31T22:58:16Z"
+  at: "2026-12-31T23:32:14Z"
 ---
 
 # Overview
@@ -114,7 +114,7 @@ Depend on the mod's crate, and use its constants, as this one does with `STONE`.
 A mod can send messages between clients and the server, and show entities of the server on every client. It depends on `nice-voxels-multiplayer` for that, and registers its types in its plugin's `build`:
 
 ```rust
-app.register_client_message::<SwitchLamp>(5) // at most 5 a second from each client
+app.register_client_message::<SwitchLamp>(5) // 5 a second from each client, on average
     .register_server_message::<LampBroke>()
     .register_replicated::<Lamp>();
 ```
@@ -125,6 +125,9 @@ The docs at the top of [`mods.rs`](https://github.com/IcyDefiance/nice-voxels/bl
 * **A message type only goes one way.** A question and its answer need two types.
 * **There's no order between types.** If it matters, use one type with several variants.
 * **Use replicated components for what things are like now,** as players who join later get them too. Messages only reach those who are there.
+* **There are size limits,** also when playing alone: 1 KiB for a message from a client, 1 MiB for one from the server, and about 1100 bytes for all that changes on one entity at once. Everything replicated together has to fit in 1 MiB, or nobody can join.
+* **The server drops messages above the limit,** so choose one well above what players need.
+* **Don't read messages in systems that wait for `SimWorld`.** They can arrive while the world loads, and are gone by then.
 * **Nothing of this is saved yet.** Entities of a mod are gone when the server stops; see [issue 58](https://github.com/IcyDefiance/nice-voxels/issues/58).
 
 # What must stay the same
