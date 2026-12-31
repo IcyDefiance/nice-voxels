@@ -159,6 +159,10 @@ mod tests {
     use std::fs;
 
     use super::*;
+    use crate::save::{
+        format::tests::{Failed, base, pose, registry},
+        worlds::Worlds,
+    };
 
     #[test]
     fn a_damaged_worlds_backups_are_only_mentioned_if_there_are_any() {
@@ -170,5 +174,25 @@ mod tests {
         assert!(!mentioned());
         fs::write(folder.join("2026-03-02T12-00-00Z.save"), "").unwrap();
         assert!(mentioned());
+    }
+
+    #[test]
+    fn the_owner_isnt_saved_after_the_terrain_failed() {
+        let temp = tempfile::tempdir().unwrap();
+        let worlds = Worlds::new(temp.path(), registry());
+        let config = ServerConfig {
+            saved_world: Some(worlds.create("Test", 1, 30.0).unwrap()),
+            ..ServerConfig::new(base)
+        };
+
+        let mut server = ServerWorld::open(&config, registry()).unwrap();
+        server.owner = Some(pose(1.0));
+        server.save_owner();
+        server.world = Arc::new(EditedWorld::new(Failed));
+        server.owner = Some(pose(2.0));
+        server.finish_saving().unwrap();
+
+        let server = ServerWorld::open(&config, registry()).unwrap();
+        assert_eq!(server.owner, Some(pose(1.0)));
     }
 }

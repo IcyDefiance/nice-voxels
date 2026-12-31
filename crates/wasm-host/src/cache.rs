@@ -44,7 +44,7 @@ impl SharedCache {
         // Before locking, as copying takes a while.
         let (key, value) = (Box::from(key), Arc::from(value));
         let mut halves = self.0.write().unwrap_or_else(PoisonError::into_inner);
-        if halves.new.contains_key(&key) {
+        if halves.new.contains_key(&key) || halves.old.contains_key(&key) {
             return;
         }
 
@@ -66,6 +66,11 @@ mod tests {
         let cache = SharedCache::default();
         assert_eq!(cache.get(b"key"), None);
         cache.put(b"key", b"first");
+        cache.put(b"key", b"second");
+        assert_eq!(cache.get(b"key").as_deref(), Some(&b"first"[..]));
+
+        // Nor once it's in the older half.
+        cache.put(b"large", &vec![0; HALF_BYTES - 200]);
         cache.put(b"key", b"second");
         assert_eq!(cache.get(b"key").as_deref(), Some(&b"first"[..]));
     }

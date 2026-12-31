@@ -4,15 +4,12 @@ mod restoring;
 
 use super::*;
 use crate::save::{
-    format::tests::{batch, pose, registry, terrain},
+    format::tests::{Failed, batch, pose, registry, terrain},
     worlds::Worlds,
 };
 use bevy::math::ivec3;
-use nice_voxels_world::{
-    AIR, CHUNK_VOLUME, Chunk, ChunkPos, ChunkSource, EditOp, EditShape, Node, SourceFailed, Voxel,
-    VoxelPos, ground,
-};
-use std::{ops::Range, sync::Arc};
+use nice_voxels_world::{AIR, CHUNK_VOLUME, ChunkSource, EditOp, EditShape, Node, Voxel, ground};
+use std::sync::Arc;
 use tempfile::TempDir;
 
 const SEED: u64 = 7;
@@ -347,30 +344,6 @@ fn a_failed_write_is_repaired_by_the_next() {
     let loaded = load(&folder);
     assert_eq!(loaded.notice, None);
     assert_same(&loaded.world, &played(&edits));
-}
-
-/// Terrain that a mod no longer makes.
-struct Failed;
-
-impl ChunkSource for Failed {
-    fn chunk(&self, _: u32, _: ChunkPos) -> Chunk {
-        Chunk::Uniform(MISSING)
-    }
-
-    fn voxel(&self, _: u32, _: VoxelPos) -> Voxel {
-        MISSING
-    }
-
-    fn surface_range(&self) -> Range<i32> {
-        0..1
-    }
-
-    fn failure(&self) -> Option<SourceFailed> {
-        Some(SourceFailed {
-            generator: "test:failed".into(),
-            reason: "it took too long".into(),
-        })
-    }
 }
 
 #[test]

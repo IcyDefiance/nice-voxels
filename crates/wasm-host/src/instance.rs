@@ -22,6 +22,12 @@ use wasmtime::{
 const TIME_LIMIT: Duration = Duration::from_secs(5);
 /// How much memory an instance may have.
 const MEMORY_LIMIT: usize = 64 << 20;
+/// How many items its table may have. Compilers put the functions there that are called through a
+/// pointer.
+const TABLE_LIMIT: usize = 10_000;
+/// How many heights may lie between the lowest and the highest surface, which is 4 km. A world's relief
+/// is at most half of that. The game tries one height after another to find the ground.
+const MAX_HEIGHTS: i32 = 1 << 14;
 /// The longest key in the cache, in bytes.
 const MAX_KEY: usize = 1024;
 /// How much of a module's own message to show.
@@ -117,9 +123,11 @@ fn cache_put(
 /// Stops the module, which panicked with this message.
 fn panicked(mut caller: Caller<'_, State>, message: u32, len: u32) -> wasmtime::Result<()> {
     let memory = memory_of(&mut caller)?;
-    let message = String::from_utf8_lossy(part(memory.data(&caller), message, len)?);
+    let message = part(memory.data(&caller), message, len)?;
 
-    // It's shown to the player, so it must fit on the screen.
+    // It's shown to the player, so it must fit on the screen. The rest is cut off first, as it may be
+    // very long. A character has up to 4 bytes.
+    let message = String::from_utf8_lossy(&message[..message.len().min(4 * MAX_MESSAGE)]);
     let one_line = message.split_whitespace().collect::<Vec<_>>().join(" ");
     let printable = one_line.chars().filter(|c| !c.is_control());
     Err(CallError::Panicked(printable.take(MAX_MESSAGE).collect()).into())
@@ -173,7 +181,13 @@ impl Instance {
         materials: &[Voxel],
         cache: Arc<SharedCache>,
     ) -> Result<Self, CallError> {
-        let limits = StoreLimitsBuilder::new().memory_size(MEMORY_LIMIT).build();
+        // The sizes are for each memory and table, so their number matters too.
+        let limits = StoreLimitsBuilder::new()
+            .memories(1)
+            .memory_size(MEMORY_LIMIT)
+            .tables(1)
+            .table_elements(TABLE_LIMIT)
+            .build();
         let mut store = Store::new(program.module().engine(), State { limits, cache });
         store.limiter(|state| &mut state.limits);
         reset_time(&mut store);
@@ -224,7 +238,8 @@ impl Instance {
         let range = self.call(|f| &f.surface_range, ())?;
         let (start, end) = (range as i32, (range >> 32) as i32);
 
-        if start < -WORLD_LIMIT || end > WORLD_LIMIT || start >= end {
+        let is_possible = start >= -WORLD_LIMIT && end <= WORLD_LIMIT && start < end;
+        if !is_possible || end - start > MAX_HEIGHTS {
             return Err(CallError::Nonsense("an impossible range of heights"));
         }
         Ok(start..end)

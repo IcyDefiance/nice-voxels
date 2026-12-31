@@ -16,6 +16,8 @@ struct Bodies {
     face_mask: &'static str,
     voxel: &'static str,
     any_solid: &'static str,
+    /// Anything else in the module.
+    more: &'static str,
 }
 
 impl Default for Bodies {
@@ -31,6 +33,7 @@ impl Default for Bodies {
             voxel: "(select (i32.load (i32.const 0)) (i32.const 0)
                 (i32.lt_s (local.get 2) (i32.const 10)))",
             any_solid: "(i32.lt_s (local.get 1) (i32.const 10))",
+            more: "",
         }
     }
 }
@@ -44,6 +47,7 @@ impl Bodies {
             face_mask,
             voxel,
             any_solid,
+            more,
         } = self;
         let text = format!(
             r#"(module
@@ -61,7 +65,8 @@ impl Bodies {
                 (func (export "face_mask") (param i32 i32 i32 i32 i32) (result i64) {face_mask})
                 (func (export "voxel") (param i32 i32 i32 i32) (result i32) {voxel})
                 (func (export "any_solid") (param i32 i32 i32 i32 i32 i32) (result i32)
-                    {any_solid}))"#
+                    {any_solid})
+                {more})"#
         );
         Program::new(&wat::parse_str(text).unwrap()).unwrap()
     }
@@ -125,6 +130,24 @@ fn memory_is_limited() {
         ..Bodies::default()
     };
     assert_eq!(bodies.terrain().failure(), None);
+
+    let table = Bodies {
+        // The same with a table.
+        start: "(loop $more (br_if $more
+            (i32.ne (table.grow (ref.null func) (i32.const 1000)) (i32.const -1))))
+            (i32.gt_u (table.size) (i32.const 10000)) (if (then unreachable))",
+        more: "(table 1 funcref)",
+        ..Bodies::default()
+    };
+    assert_eq!(table.terrain().failure(), None);
+
+    for more in ["(memory 1)", "(table 1 funcref) (table 1 funcref)"] {
+        let several = Bodies {
+            more,
+            ..Bodies::default()
+        };
+        assert!(several.failure().contains("limit"), "{more}");
+    }
 }
 
 #[test]
@@ -198,7 +221,12 @@ fn impossible_answers_are_refused() {
         );
     }
 
-    for surface_range in ["i64.const 0", "i64.const 0x7fff_ffff_0000_0000"] {
+    for surface_range in [
+        "i64.const 0",
+        "i64.const 0x7fff_ffff_0000_0000",
+        // One more than allowed.
+        "i64.const 0x4001_0000_0000",
+    ] {
         let bodies = Bodies {
             surface_range,
             ..Bodies::default()
@@ -220,6 +248,29 @@ fn there_is_always_ground_below() {
     let everywhere = |y| terrain.any_solid([0, y, 0].into(), [1, WORLD_LIMIT, 1].into());
     assert!(!everywhere(0));
     assert!(everywhere(-1));
+    assert_eq!(terrain.failure(), None);
+}
+
+/// Otherwise players could see ground that they fall through.
+#[test]
+fn there_is_only_air_above() {
+    let bodies = Bodies {
+        surface_range: "i64.const 0x3e_0000_0000",
+        voxel: "(i32.load (i32.const 0))",
+        face_mask: "(i64.store (i32.const 8) (i64.const 1)) i64.const 0x3e_0000_0008",
+        ..Bodies::default()
+    };
+    let terrain = bodies.terrain();
+    let is_air = |y| {
+        let pos = ChunkPos::new(0, y, 0);
+        [
+            terrain.chunk(0, pos).is_all(AIR),
+            terrain.voxel(0, pos.origin()) == AIR,
+            *terrain.face_mask(0, pos, Face::PosX).rows() == [0; 62],
+        ]
+    };
+    assert_eq!(is_air(0), [false; 3]);
+    assert_eq!(is_air(1), [true; 3]);
     assert_eq!(terrain.failure(), None);
 }
 

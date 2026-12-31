@@ -120,6 +120,10 @@ impl WasmTerrain {
 
 impl ChunkSource for WasmTerrain {
     fn chunk(&self, level: u32, pos: ChunkPos) -> Chunk {
+        if self.is_above_all(level, pos.origin().y) {
+            return Chunk::Uniform(AIR);
+        }
+
         let chunk = self.ask(|instance| {
             let chunk = instance.chunk(level, pos)?;
             let is_known = chunk.has_only(|voxel| self.is_known(voxel));
@@ -129,6 +133,10 @@ impl ChunkSource for WasmTerrain {
     }
 
     fn face_mask(&self, level: u32, pos: ChunkPos, face: Face) -> FaceMask {
+        if self.is_above_all(level, pos.origin().y) {
+            return FaceMask::EMPTY;
+        }
+
         let mask = self.ask(|instance| instance.face_mask(level, pos, face));
         mask.unwrap_or(FaceMask::FULL)
     }

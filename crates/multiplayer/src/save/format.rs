@@ -343,7 +343,8 @@ pub(crate) mod tests {
     };
     use nice_voxels_modding::{Game, ModdingPlugin, registered_by};
     use nice_voxels_world::{
-        ChunkSource, EditOp, EditShape, MAX_ID_BYTES, MaterialRegistry, Voxel, replay,
+        Chunk, ChunkPos, ChunkSource, EditOp, EditShape, MAX_ID_BYTES, MISSING, MaterialRegistry,
+        SourceFailed, Voxel, VoxelPos, replay,
     };
 
     use super::*;
@@ -373,6 +374,30 @@ pub(crate) mod tests {
         let registry = registry();
         let generator = registry.default_generator();
         generator.build(seed, relief, registry.materials())
+    }
+
+    /// Terrain that a mod no longer makes.
+    pub struct Failed;
+
+    impl ChunkSource for Failed {
+        fn chunk(&self, _: u32, _: ChunkPos) -> Chunk {
+            Chunk::Uniform(MISSING)
+        }
+
+        fn voxel(&self, _: u32, _: VoxelPos) -> Voxel {
+            MISSING
+        }
+
+        fn surface_range(&self) -> std::ops::Range<i32> {
+            0..1
+        }
+
+        fn failure(&self) -> Option<SourceFailed> {
+            Some(SourceFailed {
+                generator: "test:failed".into(),
+                reason: "it took too long".into(),
+            })
+        }
     }
 
     pub fn pose(x: f64) -> PlayerPose {

@@ -13,13 +13,17 @@
 //! - **Time:** a call that takes longer than a few seconds is stopped. Compiled modules check a
 //!   counter in every loop and function, and a thread here raises it many times a second. Stopping
 //!   happens at a slightly different moment each time, so it's always an error, never a result.
-//! - **Memory:** each instance may only have so much.
+//! - **Memory:** each instance may only have so much, but there's one for each thread and world.
 //! - **Answers** are checked: the materials of voxels, the length of lists, and that they're inside
 //!   the module's memory.
 //!
-//! Its answers can still be wrong. The game relies on one thing, that it's solid below the
-//! [`surface_range`](nice_voxels_world::ChunkSource::surface_range) and air above it, or looking for
-//! the ground could take forever. So that's never asked.
+//! Its answers can still be wrong. But whoever looks for the ground relies on the
+//! [`surface_range`](nice_voxels_world::ChunkSource::surface_range), so that can't be huge, and some
+//! questions about what's outside of it never reach the module. Voxels, and chunks that are entirely
+//! above it, are air there. And `any_solid` always finds something below it.
+//!
+//! One thing isn't covered yet: the time limit is for a single call. A module that takes seconds for
+//! every voxel can keep the game waiting for hours, as finding the ground takes many calls.
 //!
 //! # Sharing between threads
 //!

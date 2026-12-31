@@ -28,9 +28,9 @@ This was an experiment first, for [issue 49](https://github.com/IcyDefiance/nice
 | `crates/base` | Its build script builds the hills, and `terrain.rs` includes them as `base:hills`. |
 
 * **Building:** `crates/base/build.rs` starts a second Cargo in the same workspace, always in release mode, with a target folder of its own in `OUT_DIR`. It replaces the outer Cargo's flags and removes Clippy's wrapper. Cargo's own artifact dependencies would need the unstable `bindeps` setting on every computer, and `.cargo/config.toml` isn't in the repository. It takes about 6 s, and only happens again when the hills or what they depend on change.
-* **Limits:** 5 s for each call, 64 MiB for each instance, and 64 MiB for the cache of each world.
-* **Failing:** a `ChunkSource` always answers, so a failed module answers with solid ground, and `ChunkSource::failure` says why. Whoever keeps something made from voxels asks it afterwards. The client then ends the session. The server stops, and saves no edits or positions from after the failure. A save isn't replaced, but its journal goes on. A generator's fingerprint is an error, so no world is made with a wrong one.
-* **Always true, whatever the module says:** it's solid below `surface_range` and air above it. Looking for the ground would never end otherwise.
+* **Limits:** 5 s for each call, 64 MiB and one small table for each instance, 64 MiB for the cache of each world, and 4 km between the lowest and highest surface. [There is no limit yet](https://github.com/IcyDefiance/nice-voxels/issues/52) for many slow calls in a row, such as when looking for the ground.
+* **Failing:** a `ChunkSource` always answers, so a failed module answers with solid ground, and `ChunkSource::failure` says why. Whoever keeps something made from voxels asks it afterwards. The client then ends the session. The server stops, and saves no edits or positions from after the failure. A save isn't replaced, but its journal goes on. A generator's fingerprint is an error, so no world is made with a wrong one. It isn't tried again until the program restarts.
+* **Always true, whatever the module says:** voxels above `surface_range` are air, and so are chunks entirely above it. `any_solid` finds something below it. Looking for the ground would never end otherwise.
 * **The library keeps the last 16 cached values in the module.** Reading one from the game copies it, 15 KB for a height map.
 
 Measured 2026-12-31 as [below](#playing), old native code against the game as it is now:

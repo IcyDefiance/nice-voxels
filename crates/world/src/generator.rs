@@ -30,7 +30,7 @@ pub struct Generator {
     id: String,
     materials: Vec<String>,
     build: Arc<Build>,
-    fingerprint: OnceLock<u64>,
+    fingerprint: OnceLock<Result<u64, SourceFailed>>,
 }
 
 impl Generator {
@@ -84,21 +84,21 @@ impl Generator {
     /// differently. It can miss a change to something rare.
     ///
     /// Materials count by their place in the generator's list, so neither their ids nor their
-    /// numbers matter. Worked out the first time it's asked for, and then again if that fails.
+    /// numbers matter. Worked out the first time it's asked for. If that fails, it isn't tried again, as
+    /// it may take long.
     pub fn fingerprint(&self) -> Result<u64, SourceFailed> {
-        if let Some(&fingerprint) = self.fingerprint.get() {
-            return Ok(fingerprint);
-        }
+        let work_out = || {
+            let voxels = (1..).map(Voxel::from_number);
+            let voxels: Vec<Voxel> = voxels.take(self.materials.len()).collect();
+            let source = (self.build)(SAMPLE_SEED, SAMPLE_RELIEF, &voxels);
+            let hash = hash_samples(&*source);
 
-        let voxels = (1..).map(Voxel::from_number);
-        let voxels: Vec<Voxel> = voxels.take(self.materials.len()).collect();
-        let source = (self.build)(SAMPLE_SEED, SAMPLE_RELIEF, &voxels);
-        let hash = hash_samples(&*source);
-
-        match source.failure() {
-            Some(failure) => Err(failure),
-            None => Ok(*self.fingerprint.get_or_init(|| hash)),
-        }
+            match source.failure() {
+                Some(failure) => Err(failure),
+                None => Ok(hash),
+            }
+        };
+        self.fingerprint.get_or_init(work_out).clone()
     }
 }
 
@@ -216,6 +216,8 @@ impl fmt::Debug for Registry {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
     use glam::ivec3;
 
     use super::*;
@@ -296,6 +298,43 @@ mod tests {
             OtherPalettes(Bumps::with_materials(seed, relief, materials))
         });
         assert_eq!(other.fingerprint(), original);
+    }
+
+    /// Terrain that a mod no longer makes.
+    struct Failed(Bumps);
+
+    impl ChunkSource for Failed {
+        fn chunk(&self, level: u32, pos: ChunkPos) -> Chunk {
+            self.0.chunk(level, pos)
+        }
+
+        fn voxel(&self, level: u32, p: VoxelPos) -> Voxel {
+            self.0.voxel(level, p)
+        }
+
+        fn surface_range(&self) -> std::ops::Range<i32> {
+            self.0.surface_range()
+        }
+
+        fn failure(&self) -> Option<SourceFailed> {
+            Some(SourceFailed {
+                generator: "test:failed".into(),
+                reason: "it took too long".into(),
+            })
+        }
+    }
+
+    #[test]
+    fn failed_fingerprints_arent_tried_again() {
+        let tries = Arc::new(AtomicU32::new(0));
+        let counted = tries.clone();
+        let failed = Generator::new("test:failed", IDS, move |seed, relief, materials| {
+            counted.fetch_add(1, Ordering::Relaxed);
+            Failed(Bumps::with_materials(seed, relief, materials))
+        });
+        assert!(failed.fingerprint().is_err());
+        assert!(failed.fingerprint().is_err());
+        assert_eq!(tries.load(Ordering::Relaxed), 1);
     }
 
     fn registry(generators: &[&str], default: &str) -> Result<Registry, RegisterError> {

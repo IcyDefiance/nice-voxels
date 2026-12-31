@@ -10,11 +10,7 @@
 //! - It's always optimised, as terrain would take far too long otherwise.
 //! - The first Cargo's flags and wrappers don't apply, such as Clippy, or warnings being errors in CI.
 
-use std::{
-    env,
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::{env, path::PathBuf, process::Command};
 
 const TARGET: &str = "wasm32-unknown-unknown";
 /// Everything the modules are made of, from the root of the workspace.
@@ -27,9 +23,9 @@ const SOURCES: [&str; 5] = [
 ];
 
 fn main() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = PathBuf::from(variable("CARGO_MANIFEST_DIR")).join("../..");
     for source in SOURCES {
-        println!("cargo::rerun-if-changed={}", root.join(source).display());
+        println!("cargo::rerun-if-changed=../../{source}");
     }
 
     let target_folder = PathBuf::from(variable("OUT_DIR")).join("wasm");
@@ -38,6 +34,8 @@ fn main() {
         .args(["build", "--locked", "--release", "--target", TARGET])
         .args(["--package", "nice-voxels-hills", "--target-dir"])
         .arg(&target_folder)
+        // Or both would wait for each other, if someone set this to a folder for everything.
+        .env("CARGO_BUILD_BUILD_DIR", &target_folder)
         .env("CARGO_ENCODED_RUSTFLAGS", "-Ctarget-feature=+simd128")
         .env_remove("RUSTC_WORKSPACE_WRAPPER")
         .status()
