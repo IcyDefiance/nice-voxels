@@ -2,17 +2,15 @@ mod damage;
 mod materials;
 mod restoring;
 
-use std::sync::Arc;
-
-use bevy::math::ivec3;
-use nice_voxels_world::{AIR, CHUNK_VOLUME, ChunkSource, EditOp, EditShape, Node, Voxel};
-use tempfile::TempDir;
-
 use super::*;
 use crate::save::{
     format::tests::{batch, pose, registry, terrain},
     worlds::Worlds,
 };
+use bevy::math::ivec3;
+use nice_voxels_world::{AIR, CHUNK_VOLUME, ChunkSource, EditOp, EditShape, Node, Voxel};
+use std::sync::Arc;
+use tempfile::TempDir;
 
 const SEED: u64 = 7;
 const RELIEF: f32 = 30.0;

@@ -1,13 +1,11 @@
 //! Worlds whose materials change, as mods come and go.
 
-use std::collections::HashSet;
-
+use super::*;
+use crate::save::{files, format::tests::base};
 use bevy::math::IVec3;
 use nice_voxels_modding::{Material, RegisterExt, registered_by};
 use nice_voxels_world::{MAX_MATERIALS, MISSING};
-
-use super::*;
-use crate::save::{files, format::tests::base};
+use std::collections::HashSet;
 
 /// The folders with originals of worlds whose materials changed.
 fn originals(folder: &Path) -> Vec<PathBuf> {

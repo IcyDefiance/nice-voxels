@@ -176,7 +176,7 @@ impl WorldFiles {
         }
 
         // Named after the save's own time, so that trying again doesn't make more of them.
-        backups::add(&self.folder, &self.folder.join(SAVE), self.saved_at())?;
+        backups::add(&self.folder, self.saved_at())?;
         self.backup_due = false;
         Ok(())
     }

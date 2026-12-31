@@ -337,7 +337,7 @@ mod tests {
         let folder = worlds.create("Mine", 5, 30.0).unwrap();
         assert!(worlds.backups(&folder).is_empty());
         let now = Timestamp::from_second(1_800_000_000).unwrap();
-        backups::add(&folder, &folder.join(SAVE), now).unwrap();
+        backups::add(&folder, now).unwrap();
         let older = now - jiff::SignedDuration::from_mins(30);
         fs::write(backups::path(&folder, older), "nonsense").unwrap();
 

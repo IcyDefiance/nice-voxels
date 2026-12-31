@@ -50,7 +50,6 @@ use super::{
 use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
 use nice_voxels_world::Registry;
 use std::{
-    cmp::Reverse,
     collections::HashSet,
     fs, io,
     path::{Path, PathBuf},
@@ -162,18 +161,19 @@ pub(super) fn local_time(time: Timestamp, format: &str) -> String {
     local.strftime(format).to_string()
 }
 
-/// Backs up the file `save`, which was made at `time`. Then deletes the backups that aren't worth
+/// Backs up a world's save, which was made at `time`. Then deletes the backups that aren't worth
 /// keeping.
-pub(super) fn add(world: &Path, save: &Path, time: Timestamp) -> Result<(), SaveError> {
+pub(super) fn add(world: &Path, time: Timestamp) -> Result<(), SaveError> {
     let folder = world.join(FOLDER);
     fs::create_dir_all(&folder).map_err(SaveError::io("Creating", &folder))?;
 
     // A real copy: a hard link would change as well when someone writes into the save, as
     // restoring a backup by hand does.
-    let bytes = fs::read(save).map_err(SaveError::io("Reading", save))?;
+    let save = world.join(SAVE);
+    let bytes = fs::read(&save).map_err(SaveError::io("Reading", &save))?;
     replace(&path(world, time), &bytes)?;
 
-    for backup in outdated(half_hours(world), &TimeZone::system()) {
+    for backup in outdated(half_hours(world)) {
         let path = &backup.path;
         fs::remove_file(path).map_err(SaveError::io("Deleting", path))?;
     }
@@ -339,10 +339,10 @@ fn parse_folder(name: &str) -> Option<(Timestamp, Reason)> {
     Some((parse(time, FOLDER_TIME)?, reason))
 }
 
-/// The backups to delete: all but the newest, and the last of each of the most recent days.
-fn outdated(mut backups: Vec<Backup>, zone: &TimeZone) -> Vec<Backup> {
-    backups.sort_unstable_by_key(|backup| Reverse(backup.time));
-
+/// Which of these backups, sorted from new to old, to delete: all but the newest, and the last of
+/// each of the most recent days.
+fn outdated(backups: Vec<Backup>) -> Vec<Backup> {
+    let zone = TimeZone::system();
     let mut days = HashSet::new();
     let mut outdated = Vec::new();
 
@@ -367,14 +367,20 @@ mod tests {
         text.parse().unwrap()
     }
 
-    /// When the outdated ones of backups from these times were made.
-    fn outdated_times(times: &[Timestamp], zone: &TimeZone) -> Vec<Timestamp> {
-        let backups = times.iter().map(|&time| Backup {
+    /// This time in the computer's time zone.
+    fn local(text: &str) -> Timestamp {
+        let time: DateTime = text.parse().unwrap();
+        TimeZone::system().to_timestamp(time).unwrap()
+    }
+
+    /// When the outdated ones of backups from these times were made, which go from old to new.
+    fn outdated_times(times: &[Timestamp]) -> Vec<Timestamp> {
+        let backups = times.iter().rev().map(|&time| Backup {
             time,
             reason: Reason::HalfHour,
             path: PathBuf::new(),
         });
-        let outdated = outdated(backups.collect(), zone).into_iter();
+        let outdated = outdated(backups.collect()).into_iter();
         outdated.map(|backup| backup.time).collect()
     }
 
@@ -409,15 +415,15 @@ mod tests {
         // Ten days of twelve hours each, with a week off in between.
         let mut backups = Vec::new();
         for day in [1, 2, 3, 4, 5, 13, 14, 15, 16, 17] {
-            let start = at(&format!("2026-03-{day:02}T08:00:00Z"));
+            let start = local(&format!("2026-03-{day:02}T08:00:00"));
             backups.extend((0..25).map(|i| start + (i * 30).minutes()));
         }
-        let deleted = outdated_times(&backups, &TimeZone::UTC);
+        let deleted = outdated_times(&backups);
         let mut kept = backups.clone();
         kept.retain(|time| !deleted.contains(time));
         let newest = &backups[backups.len() - 20..];
         assert!(newest.iter().all(|time| kept.contains(time)));
-        let last = |day| at(&format!("2026-03-{day:02}T20:00:00Z"));
+        let last = |day| local(&format!("2026-03-{day:02}T20:00:00"));
         let older: Vec<_> = kept
             .iter()
             .filter(|t| !newest.contains(t))
@@ -426,7 +432,7 @@ mod tests {
         // Seven days with backups, the newest of which is among the newest twenty.
         assert_eq!(older, [4, 5, 13, 14, 15, 16].map(last));
         // Nothing more to delete.
-        assert!(outdated_times(&kept, &TimeZone::UTC).is_empty());
+        assert!(outdated_times(&kept).is_empty());
     }
 
     #[test]
@@ -441,7 +447,7 @@ mod tests {
             keep_original(world, &[SAVE], Reason::Restoring).unwrap();
         }
         for i in 1..=KEEP_NEWEST as i64 + 1 {
-            add(world, &save, start - i.minutes()).unwrap();
+            add(world, start - i.minutes()).unwrap();
         }
 
         assert_eq!(half_hours(world).len(), KEEP_NEWEST);
@@ -462,7 +468,7 @@ mod tests {
 
         let start = at("2026-03-02T12:00:00Z");
         for day in 0..KEEP_NEWEST as i64 {
-            add(world, &save, start + (day * 24).hours()).unwrap();
+            add(world, start + (day * 24).hours()).unwrap();
         }
         assert!(!unusual.exists());
         assert_eq!(half_hours(world).len(), KEEP_NEWEST);
@@ -470,12 +476,10 @@ mod tests {
 
     #[test]
     fn days_are_local() {
-        let zone = TimeZone::fixed(jiff::tz::offset(-5));
-        // 22:00 and 01:00 in this zone, but the same day in UTC.
-        let mut backups = vec![at("2026-03-02T03:00:00Z"), at("2026-03-02T06:00:00Z")];
-        let newer = at("2026-03-10T12:00:00Z");
-        backups.extend((0..20).map(|i| newer + i.seconds()));
-        assert!(outdated_times(&backups, &zone).is_empty());
-        assert_eq!(outdated_times(&backups, &TimeZone::UTC).len(), 1);
+        // Two local days, but the same day in UTC, unless that's the local time.
+        let mut backups = vec![local("2026-03-02T23:45:00"), local("2026-03-03T00:15:00")];
+        let newer = local("2026-03-10T12:00:00");
+        backups.extend((0..KEEP_NEWEST as i64).map(|i| newer + i.seconds()));
+        assert!(outdated_times(&backups).is_empty());
     }
 }
