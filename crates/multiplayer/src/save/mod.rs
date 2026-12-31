@@ -7,7 +7,7 @@
 //!
 //! - [`mod@format`] turns worlds into bytes and back, and trusts nothing it reads.
 //! - [`files`] reads and writes a world's files.
-//! - [`backups`] decides which backups to keep.
+//! - [`backups`] decides which backups to keep, and restores them.
 //! - [`saver`] writes on a thread of its own, so the server never waits for the disk.
 //! - [`worlds`] lists, creates and deletes worlds.
 

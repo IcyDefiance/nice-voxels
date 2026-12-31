@@ -1,9 +1,9 @@
 //! The folder that holds all worlds.
 
 use std::{
-    fs::{self, File},
+    fs,
     hash::{BuildHasher, RandomState},
-    io::{self, Read},
+    io,
     path::{Path, PathBuf},
     sync::Arc,
     time::SystemTime,
@@ -15,7 +15,8 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use super::{
-    SaveError, backups,
+    SaveError,
+    backups::{self, Backup},
     files::{self, JOURNAL, SAVE},
     format::{self, Header, MAX_NAME, Save},
 };
@@ -48,10 +49,7 @@ impl Listed {
     /// When it was last played, in local time.
     pub fn last_played_text(&self) -> String {
         let time = self.last_played.and_then(|t| Timestamp::try_from(t).ok());
-        time.map_or("at an unknown time".into(), |time| {
-            let local = jiff::tz::TimeZone::system().to_datetime(time);
-            local.strftime("%Y-%m-%d %H:%M").to_string()
-        })
+        time.map_or("at an unknown time".into(), backups::local_time)
     }
 }
 
@@ -215,8 +213,24 @@ impl Worlds {
         fs::remove_dir_all(folder).map_err(SaveError::io("Deleting", folder))
     }
 
+    /// A world's backups, the newest first, each with its header or why it can't be used. Reads
+    /// only the start of each, so a backup may still turn out to be damaged.
+    pub fn backups(&self, folder: &Path) -> Vec<(Backup, Result<Header, SaveError>)> {
+        let with_header = |backup: Backup| {
+            let header = backup.read_header(&self.registry);
+            (backup, header)
+        };
+        backups::list(folder).into_iter().map(with_header).collect()
+    }
+
+    /// Goes back to a backup of a world. The world as it was becomes a backup too, so this can be
+    /// undone. Refuses if the world is open. If the backup is damaged, nothing changes.
+    pub fn restore(&self, folder: &Path, backup: &Backup) -> Result<(), SaveError> {
+        backups::restore(folder, backup, &self.registry, Timestamp::now())
+    }
+
     fn listed(&self, folder: PathBuf) -> Listed {
-        let header = read_header(&folder.join(SAVE), &self.registry);
+        let header = files::read_header(&folder.join(SAVE), &self.registry);
         let name = match &header {
             Ok(header) => header.name.clone(),
             Err(_) => folder
@@ -233,14 +247,6 @@ impl Worlds {
             folder,
         }
     }
-}
-
-fn read_header(path: &Path, registry: &Registry) -> Result<Header, SaveError> {
-    let mut bytes = Vec::new();
-    File::open(path)
-        .and_then(|file| file.take(format::HEADER_BYTES).read_to_end(&mut bytes))
-        .map_err(SaveError::io("Reading", path))?;
-    format::read_header(&bytes, registry)
 }
 
 /// A name that's safe for a folder on every system, close to the world's own.
@@ -265,7 +271,7 @@ fn folder_name(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::{fs::File, time::Duration};
 
     use super::*;
     use crate::save::format::tests::registry;
@@ -311,6 +317,35 @@ mod tests {
         worlds.delete(&a).unwrap();
         assert_eq!(names(&worlds), ["My world", "Other"]);
         assert!(b.exists());
+    }
+
+    #[test]
+    fn backups_are_listed_with_what_is_wrong_and_restored() {
+        let temp = tempfile::tempdir().unwrap();
+        let worlds = Worlds::new(temp.path(), registry());
+        let folder = worlds.create("Mine", 5, 30.0).unwrap();
+        assert!(worlds.backups(&folder).is_empty());
+        let now = Timestamp::from_second(1_800_000_000).unwrap();
+        backups::add(&folder, &folder.join(SAVE), now).unwrap();
+        let older = now - jiff::SignedDuration::from_mins(30);
+        fs::write(backups::path(&folder, older), "nonsense").unwrap();
+
+        let listed = worlds.backups(&folder);
+        let times: Vec<_> = listed.iter().map(|(backup, _)| backup.time).collect();
+        assert_eq!(times, [now, older]);
+        assert_eq!(listed[0].1.as_ref().unwrap().seed, 5);
+        assert!(matches!(listed[1].1, Err(SaveError::NotASave)));
+        assert!(worlds.restore(&folder, &listed[1].0).is_err());
+
+        // This one was never played, so it has no journal to keep.
+        worlds.restore(&folder, &listed[0].0).unwrap();
+        assert_eq!(worlds.backups(&folder).len(), 3);
+
+        // A world with nothing but backups is listed, so it can be restored.
+        fs::remove_file(folder.join(SAVE)).unwrap();
+        assert!(worlds.list().unwrap()[0].header.is_err());
+        worlds.restore(&folder, &listed[0].0).unwrap();
+        assert!(worlds.list().unwrap()[0].header.is_ok());
     }
 
     #[test]

@@ -2,26 +2,24 @@
 
 use std::path::PathBuf;
 
-use bevy::{
-    input_focus::AutoFocus,
-    prelude::*,
-    text::EditableText,
-    ui_widgets::{Activate, ScrollArea},
-};
+use bevy::{input_focus::AutoFocus, prelude::*, text::EditableText, ui_widgets::Activate};
 use nice_voxels_multiplayer::{
     protocol::DEFAULT_PORT,
-    save::worlds::{DEFAULT_RELIEF, Listed, random_seed},
+    save::{
+        backups,
+        worlds::{DEFAULT_RELIEF, Listed, random_seed},
+    },
 };
 
 use super::{enter_pressed, go_back_on_click, open};
 use crate::{
     menus::Menu,
     session::{self, Play, SavedWorlds, WorldChoice},
-    theme::{palette::FIELD_BACKGROUND, widget},
+    theme::widget,
 };
 
 pub(super) fn plugin(app: &mut App) {
-    app.init_resource::<ToDelete>();
+    app.init_resource::<ChosenWorld>();
     app.add_systems(OnEnter(Menu::Worlds), spawn_worlds_menu);
     app.add_systems(OnEnter(Menu::NewWorld), spawn_new_world_menu);
     app.add_systems(OnEnter(Menu::DeleteWorld), spawn_delete_menu);
@@ -31,11 +29,11 @@ pub(super) fn plugin(app: &mut App) {
     );
 }
 
-/// The world that the player is asked about, with its name.
+/// The world that the open menu is about.
 #[derive(Resource, Clone, Default)]
-struct ToDelete {
-    folder: PathBuf,
-    name: String,
+pub(super) struct ChosenWorld {
+    pub folder: PathBuf,
+    pub name: String,
 }
 
 /// Marks the text field with a new world's name.
@@ -69,14 +67,7 @@ fn spawn_worlds_menu(mut commands: Commands, saved: Res<SavedWorlds>) {
             --
             @widget::label(message)
             --
-            #WorldList
-            Node {
-                flex_direction: FlexDirection::Column,
-                row_gap: px(10),
-                max_height: percent(50),
-                overflow: Overflow::scroll_y(),
-            }
-            ScrollArea
+            @widget::list()
             Children [ {rows} ]
             --
             @widget::button("New world", open(Menu::NewWorld))
@@ -97,7 +88,6 @@ fn world_row(world: Listed) -> impl Scene {
                 ("Host", Play::Host(choice, DEFAULT_PORT)),
             ],
         ),
-        // Deleting is all that's left for it here, but its backups may still be good.
         Err(error) => (format!("Can't be played: {error}"), Vec::new()),
     };
     let play_buttons: Vec<_> = ways_to_play
@@ -105,28 +95,21 @@ fn world_row(world: Listed) -> impl Scene {
         .map(|(text, how)| widget::button_medium(text, play(how)))
         .collect();
     let name = world.name.clone();
-    let target = ToDelete {
+    let chosen = ChosenWorld {
         folder: world.folder,
         name: world.name,
     };
+    // Also for a world that can't be played, as its backups may still be good.
+    let backups_button = if backups::list(&chosen.folder).is_empty() {
+        Vec::new()
+    } else {
+        let action = open_about(chosen.clone(), Menu::Backups);
+        vec![widget::button_medium("Backups", action)]
+    };
     bsn! {
-        #World
-        Node {
-            width: px(900),
-            // The list scrolls instead of squeezing its rows.
-            flex_shrink: 0.0,
-            padding: {px(12).all()},
-            column_gap: px(12),
-            align_items: AlignItems::Center,
-        }
-        BackgroundColor(FIELD_BACKGROUND)
+        @widget::list_row()
         Children [
-            #WorldText
-            Node {
-                flex_direction: FlexDirection::Column,
-                flex_grow: 1.0,
-                flex_basis: px(0),
-            }
+            @widget::list_text()
             Children [
                 @widget::label(name)
                 --
@@ -135,7 +118,9 @@ fn world_row(world: Listed) -> impl Scene {
             --
             {play_buttons}
             --
-            @widget::button_medium("Delete", ask_to_delete(target))
+            {backups_button}
+            --
+            @widget::button_medium("Delete", open_about(chosen, Menu::DeleteWorld))
         ]
     }
 }
@@ -147,12 +132,14 @@ fn play(how: Play) -> impl Fn(On<Activate>, Commands) + Clone {
     }
 }
 
-fn ask_to_delete(
-    target: ToDelete,
-) -> impl Fn(On<Activate>, ResMut<ToDelete>, ResMut<NextState<Menu>>) + Clone {
-    move |_, mut to_delete, mut next_menu| {
-        to_delete.clone_from(&target);
-        next_menu.set(Menu::DeleteWorld);
+/// For buttons that open a menu about a world.
+fn open_about(
+    world: ChosenWorld,
+    menu: Menu,
+) -> impl Fn(On<Activate>, ResMut<ChosenWorld>, ResMut<NextState<Menu>>) + Clone {
+    move |_, mut chosen, mut next_menu| {
+        chosen.clone_from(&world);
+        next_menu.set(menu);
     }
 }
 
@@ -216,7 +203,7 @@ fn seed_from(text: &str) -> Result<u64, String> {
     }
 }
 
-fn spawn_delete_menu(mut commands: Commands, target: Res<ToDelete>) {
+fn spawn_delete_menu(mut commands: Commands, target: Res<ChosenWorld>) {
     let question = format!("Delete \"{}\" and its backups?", target.name);
     // Several worlds may have the same name.
     let folder = target.folder.display().to_string();
@@ -244,7 +231,7 @@ fn spawn_delete_menu(mut commands: Commands, target: Res<ToDelete>) {
 /// Deletes the world for good, and returns to the list.
 fn delete(
     _: On<Activate>,
-    target: Res<ToDelete>,
+    target: Res<ChosenWorld>,
     saved: Res<SavedWorlds>,
     mut error: Single<&mut Text, With<ErrorLabel>>,
     mut next_menu: ResMut<NextState<Menu>>,
@@ -259,7 +246,7 @@ fn delete(
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::fs;
 
     use nice_voxels_modding::Registered;
@@ -276,7 +263,7 @@ mod tests {
     };
 
     /// The game with an empty folder for worlds, showing their list.
-    fn app_with_worlds() -> (App, TempDir) {
+    pub fn app_with_worlds() -> (App, TempDir) {
         let mut app = app();
         let temp = tempfile::tempdir().unwrap();
         let registry = app.world().resource::<Registered>().0.clone();
@@ -286,16 +273,16 @@ mod tests {
         (app, temp)
     }
 
-    fn menu(app: &App) -> Menu {
+    pub fn menu(app: &App) -> Menu {
         state(app).1
     }
 
-    fn texts(app: &mut App) -> Vec<String> {
+    pub fn texts(app: &mut App) -> Vec<String> {
         let mut texts = app.world_mut().query::<&Text>();
         texts.iter(app.world()).map(|text| text.0.clone()).collect()
     }
 
-    fn shows(app: &mut App, text: &str) -> bool {
+    pub fn shows(app: &mut App, text: &str) -> bool {
         texts(app).iter().any(|found| found.contains(text))
     }
 
@@ -349,7 +336,7 @@ mod tests {
     }
 
     #[test]
-    fn broken_worlds_can_only_be_deleted() {
+    fn broken_worlds_can_only_be_restored_or_deleted() {
         let (mut app, temp) = app_with_worlds();
         let folder = temp.path().join("Broken");
         fs::create_dir(&folder).unwrap();
@@ -360,6 +347,7 @@ mod tests {
         let texts = texts(&mut app);
         let count = |button: &str| texts.iter().filter(|text| *text == button).count();
         assert_eq!([count("Play"), count("Host"), count("Delete")], [0, 0, 1]);
+        assert_eq!(count("Backups"), 0, "it has none");
 
         // It says so if that fails.
         click(&mut app, "Delete");

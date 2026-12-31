@@ -68,16 +68,16 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 
 ## Multiplayer crate: saving
 
-- [x] crates/multiplayer/src/save/mod.rs @ f41512060bd8
+- [x] crates/multiplayer/src/save/mod.rs @ 4cdc80879f32
 - [x] crates/multiplayer/src/save/format.rs @ 0120ee450698
-- [x] crates/multiplayer/src/save/backups.rs @ 55908781c883
-- [x] crates/multiplayer/src/save/files.rs @ a9ec70276423
+- [x] crates/multiplayer/src/save/backups.rs @ 14984c39fe1d
+- [x] crates/multiplayer/src/save/files.rs @ 777d2b0c74f8
 - [x] crates/multiplayer/src/save/files/tests.rs @ 01ffde4fbb85
 - [x] crates/multiplayer/src/save/files/tests/damage.rs @ 53c40689afac
 - [x] crates/multiplayer/src/save/files/tests/materials.rs @ 63a06a15abed
-- [x] crates/multiplayer/src/save/files/tests/restoring.rs @ 54d7c8fcad51
+- [x] crates/multiplayer/src/save/files/tests/restoring.rs @ 097d8aa39bd5
 - [x] crates/multiplayer/src/save/saver.rs @ ccf2541c7171
-- [x] crates/multiplayer/src/save/worlds.rs @ 51d55871d3e5
+- [x] crates/multiplayer/src/save/worlds.rs @ 117b595781bd
 
 ## Multiplayer crate: server and client
 
@@ -87,7 +87,7 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 - [x] crates/multiplayer/src/server/joining.rs @ 4e934ecf29c6
 - [x] crates/multiplayer/src/server/playing.rs @ dfdecf81fa96
 - [x] crates/multiplayer/src/server/thread.rs @ 65ab2b997abf
-- [x] crates/multiplayer/src/server/world.rs @ 5e600a5339cf
+- [x] crates/multiplayer/src/server/world.rs @ fb6e2b9a15fc
 - [x] crates/multiplayer/src/client.rs @ 56fdcfbfd0bd
 - [x] crates/multiplayer/src/client/joining.rs @ ecff4f3add40
 
@@ -117,7 +117,7 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 - [x] src/theme/mod.rs @ d46d64e57b04
 - [x] src/theme/palette.rs @ 6d8ae22ecd38
 - [x] src/theme/interaction.rs @ b2cdca69174c
-- [x] src/theme/widget.rs @ 6bcf1fd0e845
+- [x] src/theme/widget.rs @ cf690136ea74
 
 ## Game: world and players
 
@@ -140,9 +140,10 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 - [x] src/screens/title.rs @ b379aeaf3b95
 - [x] src/screens/loading.rs @ be441aed8dc0
 - [x] src/screens/gameplay.rs @ 4b9c737514f3
-- [x] src/menus/mod.rs @ 734361580a4e
+- [x] src/menus/mod.rs @ 9620b4484e06
 - [x] src/menus/main.rs @ 0258d10631fd
-- [x] src/menus/worlds.rs @ db961f696d71
+- [x] src/menus/worlds.rs @ 9c5e69d85768
+- [x] src/menus/backups.rs @ d15186125781
 - [x] src/menus/join.rs @ b6ac2f5fd46e
 - [x] src/menus/pause.rs @ 500f73fb9737
 - [x] src/menus/settings.rs @ 906097e9b239
@@ -159,6 +160,5 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 - Only load the edits in view, and on the server those in view of any player. Now every edited chunk is always in memory: in the server's world, again as differences for saving, and in each client's world, as joining sends all of them however far away. Far away, only the coarse levels are needed, but those are worked out from full detail and aren't saved. So this needs a save that can be read in parts, and sending chunks as players move. Saving every level of detail as well would let the server read from the disk only the levels that some player can see. Consider a database such as SQLite for finding and replacing single chunks in a file; each chunk in it can still be encoded with postcard. `knowledge/decisions/saving.md` has measurements of redb, which was hardly faster than rewriting the save and made a file five times as big.
 - Machines should keep running when no player is near. Ideally the server loads only the logical machine, without its mesh or its whole chunk.
 - Machines could belong to a player or a team, so that a server can pause them while nobody of the team is logged in. That needs accounts.
-- Restore a backup from the list of worlds, instead of copying files by hand as `knowledge/tech/saving.md` describes. It could show when each backup was made, set the current save and journal aside first so that it can be undone, and offer it when a world is damaged and won't open. `backups::list` already returns the times.
-- Consider other UI libraries for the menus, such as `bevy-react`, before building much more UI, like restoring backups (above).
+- Consider other UI libraries for the menus, such as `bevy-react`, before building much more UI.
 - `src/menus/settings.rs`: save the settings, as they're forgotten when the game closes. Best done once there are more of them, such as mouse speed and view distance. It needs a decision on where to keep the file.

@@ -3,6 +3,7 @@
 //! Each menu appears when [`Menu`] changes to it, and disappears when it changes again. Escape goes
 //! back from all of them; see [`Menu::back`].
 
+mod backups;
 mod credits;
 mod join;
 mod main;
@@ -18,6 +19,7 @@ pub(super) fn plugin(app: &mut App) {
     app.init_state::<Menu>();
 
     app.add_plugins((
+        backups::plugin,
         credits::plugin,
         join::plugin,
         main::plugin,
@@ -37,6 +39,7 @@ pub enum Menu {
     Worlds,
     NewWorld,
     DeleteWorld,
+    Backups,
     Join,
     Credits,
     Settings,
@@ -49,7 +52,7 @@ impl Menu {
         match self {
             Menu::None | Menu::Main => None,
             Menu::Worlds | Menu::Join | Menu::Credits => Some(Menu::Main),
-            Menu::NewWorld | Menu::DeleteWorld => Some(Menu::Worlds),
+            Menu::NewWorld | Menu::DeleteWorld | Menu::Backups => Some(Menu::Worlds),
             Menu::Settings if screen == Screen::Title => Some(Menu::Main),
             Menu::Settings => Some(Menu::Pause),
             // Closes it.

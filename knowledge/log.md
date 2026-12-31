@@ -1,5 +1,9 @@
 # Directory Update Log
 
+## 2026-12-30
+
+* **Saving**: Backups can be [restored from the list of worlds](/tech/saving.md#restoring-a-backup), also for a world that can't be played. The world as it was becomes a backup too. The steps for doing it by hand now move the journal away, as restoring the newest backup next to it changed nothing.
+
 ## 2026-12-29
 
 * **Networking**: A world can have at most [65,536 edited chunks](/tech/networking.md#untrusted-input). The server refuses edits in further chunks, instead of letting the world get too large to join.

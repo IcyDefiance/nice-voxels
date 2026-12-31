@@ -20,7 +20,10 @@ fn cant_load(folder: &Path, error: &SaveError) -> String {
     let backups = folder.join(backups::FOLDER);
     let hint = match error {
         SaveError::NotASave | SaveError::Damaged(_) if backups.exists() => {
-            format!(" There are backups in {}.", backups.display())
+            format!(
+                " The game's list of worlds can restore its backups, which are in {}.",
+                backups.display()
+            )
         }
         _ => String::new(),
     };

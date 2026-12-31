@@ -6,7 +6,7 @@ use bevy::{
     ecs::system::IntoObserverSystem,
     prelude::*,
     text::{EditableText, TextCursorStyle},
-    ui_widgets::{Activate, TextInput},
+    ui_widgets::{Activate, ScrollArea, TextInput},
 };
 
 use crate::theme::{interaction::InteractionPalette, palette::*};
@@ -60,12 +60,54 @@ pub fn small_label(text: impl Into<String>) -> impl Scene {
     }
 }
 
+/// A list of [`list_row`]s that scrolls when it's long.
+pub fn list() -> impl Scene {
+    bsn! {
+        #List
+        Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: px(10),
+            max_height: percent(50),
+            overflow: Overflow::scroll_y(),
+        }
+        ScrollArea
+    }
+}
+
+/// A row of a [`list`], for [`list_text`] and buttons.
+pub fn list_row() -> impl Scene {
+    bsn! {
+        #ListRow
+        Node {
+            width: px(1100),
+            // The list scrolls instead of squeezing its rows.
+            flex_shrink: 0.0,
+            padding: {px(12).all()},
+            column_gap: px(12),
+            align_items: AlignItems::Center,
+        }
+        BackgroundColor(FIELD_BACKGROUND)
+    }
+}
+
+/// The lines of text in a [`list_row`]. Takes the space that the buttons leave.
+pub fn list_text() -> impl Scene {
+    bsn! {
+        #ListText
+        Node {
+            flex_direction: FlexDirection::Column,
+            flex_grow: 1.0,
+            flex_basis: px(0),
+        }
+    }
+}
+
 /// A large rounded button with text, and what it does.
 pub fn button<M: 'static>(
     text: impl Into<String>,
     action: impl IntoObserverSystem<Activate, M, ()> + Clone + Sync,
 ) -> impl Scene {
-    sized_button(text, action, vec2(380.0, 80.0), BorderRadius::MAX)
+    sized_button(text, action, vec2(380.0, 80.0), 40.0, BorderRadius::MAX)
 }
 
 /// A button that fits next to others in a row.
@@ -73,7 +115,7 @@ pub fn button_medium<M: 'static>(
     text: impl Into<String>,
     action: impl IntoObserverSystem<Activate, M, ()> + Clone + Sync,
 ) -> impl Scene {
-    sized_button(text, action, vec2(180.0, 56.0), BorderRadius::MAX)
+    sized_button(text, action, vec2(180.0, 56.0), 32.0, BorderRadius::MAX)
 }
 
 /// A small square button for a single character.
@@ -81,13 +123,14 @@ pub fn button_small<M: 'static>(
     text: impl Into<String>,
     action: impl IntoObserverSystem<Activate, M, ()> + Clone + Sync,
 ) -> impl Scene {
-    sized_button(text, action, vec2(30.0, 30.0), BorderRadius::ZERO)
+    sized_button(text, action, vec2(30.0, 30.0), 40.0, BorderRadius::ZERO)
 }
 
 fn sized_button<M: 'static>(
     text: impl Into<String>,
     action: impl IntoObserverSystem<Activate, M, ()> + Clone + Sync,
     size: Vec2,
+    font_size: f32,
     border_radius: BorderRadius,
 ) -> impl Scene {
     let text = text.into();
@@ -112,7 +155,7 @@ fn sized_button<M: 'static>(
             Children [
                 #ButtonText
                 Text(text)
-                TextFont { font_size: px(40.0) }
+                TextFont { font_size: px(font_size) }
                 TextColor(BUTTON_TEXT)
                 // So that the mouse is over the button, not its text.
                 Pickable::IGNORE

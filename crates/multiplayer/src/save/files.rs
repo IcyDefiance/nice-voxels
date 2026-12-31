@@ -3,7 +3,7 @@
 use std::{
     ffi::OsString,
     fs::{self, File, OpenOptions, TryLockError},
-    io::{self, Seek, SeekFrom, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -15,8 +15,9 @@ use rayon::ThreadPoolBuilder;
 use uuid::Uuid;
 
 use super::{
-    SaveError, backups,
-    format::{self, Batch, Save},
+    SaveError,
+    backups::{self, Reason},
+    format::{self, Batch, Header, Save},
 };
 use crate::protocol::PlayerPose;
 
@@ -287,7 +288,7 @@ pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), 
     // Everything is fine, so files may change from here on.
     let mut notices = Vec::new();
     if renumbered {
-        let kept = backups::keep_original(folder, &[SAVE, JOURNAL], "materials", Timestamp::now())?;
+        let kept = backups::keep_original(folder, Reason::MaterialsChanged, Timestamp::now())?;
         info!(
             "The game's materials have changed since the world was saved. The original is in {}.",
             kept.display()
@@ -306,7 +307,9 @@ pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), 
         journal: None,
     };
     notices.extend(match journal {
-        FoundJournal::Current { contents, size } => files.continue_journal(&contents, size)?,
+        FoundJournal::Current { contents, bytes } => {
+            files.continue_journal(&contents, bytes.len())?
+        }
         FoundJournal::Foreign => Some(files.set_foreign_journal_aside()?),
         FoundJournal::Missing => None,
     });
@@ -333,10 +336,10 @@ pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), 
 
 /// The journal next to a save.
 enum FoundJournal {
-    /// It continues the save. `size` is that of the file, including any incomplete batch.
+    /// It continues the save. `bytes` is the whole file, including any incomplete batch.
     Current {
         contents: format::JournalContents,
-        size: usize,
+        bytes: Vec<u8>,
     },
     /// It continues another save. Either someone put a backup back, or the game stopped while
     /// merging and everything in it is in the save already.
@@ -360,8 +363,26 @@ fn read_journal(folder: &Path, save: Uuid) -> Result<FoundJournal, SaveError> {
 
     Ok(FoundJournal::Current {
         contents: format::read_journal(&bytes)?,
-        size: bytes.len(),
+        bytes,
     })
+}
+
+/// The bytes of the journal in this folder, if it continues the save with this id. Fails if it's
+/// damaged, but not if its last batch is incomplete.
+pub(super) fn current_journal(folder: &Path, save: Uuid) -> Result<Option<Vec<u8>>, SaveError> {
+    match read_journal(folder, save)? {
+        FoundJournal::Current { bytes, .. } => Ok(Some(bytes)),
+        FoundJournal::Foreign | FoundJournal::Missing => Ok(None),
+    }
+}
+
+/// Reads the header of the save at `path`, and nothing after it.
+pub(super) fn read_header(path: &Path, registry: &Registry) -> Result<Header, SaveError> {
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|file| file.take(format::HEADER_BYTES).read_to_end(&mut bytes))
+        .map_err(SaveError::io("Reading", path))?;
+    format::read_header(&bytes, registry)
 }
 
 /// Logs which materials were replaced in `save`, and returns what to tell the player, if there are

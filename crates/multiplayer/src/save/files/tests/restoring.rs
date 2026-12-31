@@ -1,6 +1,7 @@
 //! Making backups, and putting them back.
 
 use super::*;
+use crate::save::backups::Backup;
 
 #[test]
 fn merging_makes_a_backup_every_half_hour_of_play() {
@@ -22,7 +23,7 @@ fn merging_makes_a_backup_every_half_hour_of_play() {
         files.merge(time(30 * (i as i64 + 1))).unwrap();
         assert_eq!(files.time_to_merge(time(9999)), None);
     }
-    let backups = backups::list(&folder);
+    let backups = backups::half_hours(&folder);
     assert!((20..=22).contains(&backups.len()), "{}", backups.len());
     // A backup is a complete save.
     let newest = *backups.iter().max().unwrap();
@@ -48,7 +49,7 @@ fn a_failed_backup_is_tried_again() {
 
     assert_eq!(files.time_to_merge(later), Some(Duration::ZERO));
     files.merge(later).unwrap();
-    assert_eq!(backups::list(&folder), [start]);
+    assert_eq!(backups::half_hours(&folder), [start]);
     assert_eq!(files.time_to_merge(later), None);
 }
 
@@ -99,7 +100,7 @@ fn an_older_save_put_back_by_hand_is_used() {
     let (mut files, _) = open(&folder).unwrap();
     write(&mut files, &edits[..20]);
     files.merge(time(0)).unwrap();
-    let backup = backups::path(&folder, backups::list(&folder)[0]);
+    let backup = backups::path(&folder, backups::half_hours(&folder)[0]);
     write(&mut files, &edits[20..40]);
     files.merge(time(60)).unwrap();
     write(&mut files, &edits[40..]);
@@ -187,4 +188,127 @@ fn edits_after_going_back_are_kept_when_going_forward_again() {
         .unwrap()
         .map(|entry| entry.unwrap().path());
     assert!(files.any(|path| path.is_file() && fs::read(path).unwrap() == journal));
+}
+
+fn restore(folder: &Path, backup: &Backup, minutes: i64) -> Result<(), SaveError> {
+    backups::restore(folder, backup, &registry(), time(minutes))
+}
+
+/// The newest backup is the same as the save, whose journal would continue it.
+#[test]
+fn every_backup_can_be_restored_again_and_undone() {
+    let (_temp, folder) = create();
+    let edits = edits(20, 60, 50);
+    let (mut files, _) = open(&folder).unwrap();
+    write(&mut files, &edits[..20]);
+    files.merge(time(0)).unwrap();
+    write(&mut files, &edits[20..40]);
+    files.merge(time(30)).unwrap();
+    write(&mut files, &edits[40..]);
+    drop(files);
+    let before = contents(&folder);
+    let [newest, oldest] = backups::list(&folder).try_into().unwrap();
+
+    for (i, (backup, count)) in [(&newest, 40), (&oldest, 20), (&newest, 40)]
+        .into_iter()
+        .enumerate()
+    {
+        restore(&folder, backup, 60 + i as i64).unwrap();
+        let loaded = load(&folder);
+        assert_eq!(loaded.notice, None);
+        assert_same(&loaded.world, &played(&edits[..count]));
+        // Playing on changes the world, but not the backup.
+        let (mut files, _) = open(&folder).unwrap();
+        write(&mut files, &edits[50..]);
+    }
+
+    let undo: Vec<_> = backups::list(&folder)
+        .into_iter()
+        .filter(|backup| backup.reason == Reason::Restoring)
+        .collect();
+    assert_eq!(undo.len(), 3);
+    restore(&folder, &undo[2], 90).unwrap();
+    assert_eq!(contents(&folder), before);
+    let loaded = load(&folder);
+    assert_eq!(loaded.notice, None);
+    assert_same(&loaded.world, &played(&edits));
+    assert_eq!(backups::list(&folder).len(), 6);
+}
+
+#[test]
+fn restoring_a_damaged_backup_or_an_open_world_changes_nothing() {
+    let (_temp, folder) = create();
+    let (mut files, _) = open(&folder).unwrap();
+    write(&mut files, &edits(21, 5, 40));
+    files.merge(time(0)).unwrap();
+    write(&mut files, &edits(22, 5, 40));
+    let backup = backups::list(&folder).remove(0);
+    let before = contents(&folder);
+    assert!(matches!(
+        restore(&folder, &backup, 1),
+        Err(SaveError::InUse)
+    ));
+    drop(files);
+
+    // The start is fine, so only reading all of it shows the damage.
+    let path = backups::path(&folder, backup.time);
+    let mut bytes = fs::read(&path).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    fs::write(&path, bytes).unwrap();
+    assert!(restore(&folder, &backup, 1).is_err());
+    assert_eq!(contents(&folder), before);
+    assert_eq!(backups::list(&folder), [backup]);
+}
+
+/// A damaged save or journal is why someone would restore a backup.
+#[test]
+fn damaged_worlds_can_be_restored() {
+    let (_temp, folder) = create();
+    let edits = edits(23, 40, 40);
+    let (mut files, _) = open(&folder).unwrap();
+    write(&mut files, &edits[..20]);
+    files.merge(time(0)).unwrap();
+    write(&mut files, &edits[20..]);
+    drop(files);
+    let backup = backups::list(&folder).remove(0);
+    let journal = fs::read(folder.join(JOURNAL)).unwrap();
+
+    let break_it: [fn(&Path); 4] = [
+        |folder| fs::write(folder.join(SAVE), "nonsense").unwrap(),
+        |folder| fs::write(folder.join(JOURNAL), "nonsense").unwrap(),
+        |folder| fs::remove_file(folder.join(SAVE)).unwrap(),
+        |folder| {
+            fs::remove_file(folder.join(SAVE)).unwrap();
+            fs::remove_file(folder.join(JOURNAL)).unwrap();
+        },
+    ];
+    for (i, break_it) in break_it.into_iter().enumerate() {
+        fs::write(folder.join(JOURNAL), &journal).unwrap();
+        break_it(&folder);
+        assert!(open(&folder).is_err());
+        restore(&folder, &backup, i as i64).unwrap();
+        assert_same(&load(&folder).world, &played(&edits[..20]));
+
+        // What was left of it is kept, if there was anything.
+        assert_eq!(backups::list(&folder).len(), 1 + (i + 1).min(3));
+    }
+}
+
+/// A backup from before materials changed has a journal with their old numbers.
+#[test]
+fn a_backup_from_before_materials_changed_can_be_restored() {
+    let (_temp, folder) = create();
+    let edits = edits(24, 20, 40);
+    let (mut files, _) = open(&folder).unwrap();
+    write(&mut files, &edits);
+    drop(files);
+    let kept = backups::keep_original(&folder, Reason::MaterialsChanged, time(0)).unwrap();
+    let before = contents(&folder);
+    fs::write(folder.join(SAVE), "nonsense").unwrap();
+
+    let backup = backups::list(&folder).remove(0);
+    assert_eq!(backup.reason, Reason::MaterialsChanged);
+    restore(&folder, &backup, 1).unwrap();
+    assert_eq!(contents(&folder), before);
+    assert!(kept.join(SAVE).exists() && kept.join(JOURNAL).exists());
 }
