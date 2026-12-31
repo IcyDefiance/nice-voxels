@@ -1,10 +1,45 @@
 //! Earlier versions of a world, and going back to them.
 //!
-//! There's a copy of the save for each half hour of play, of which old ones are deleted. The game
-//! also copies the save and journal before it changes them in a way that could lose something, and
-//! never deletes those copies. Only files that can't be read are moved there instead.
+//! # Kinds of backups
 //!
-//! Restoring only reads a backup, so it can be done again.
+//! They're all in the folder `backups` of a world, and named after the time in UTC:
+//!
+//! - `<time>.save` is a copy of the save for each half hour of play. It's made right after the
+//!   journal was merged into the save, so it needs no journal. Old ones are deleted.
+//! - `materials-<time>-<n>/` has the save and journal from before the game's materials changed.
+//! - `replaced-<time>-<n>/` has the save and journal from before a backup was restored.
+//!
+//! The game never deletes the folders, so they add up.
+//!
+//! # Restoring
+//!
+//! 1. Lock the world, so that nobody has it open.
+//! 2. Read the backup and check it.
+//! 3. Copy the world's save and journal to a `replaced-` folder. It's called `.tmp` until it's
+//!    complete, and [`list`] leaves those out.
+//! 4. Move files that can't be read to that folder too. A failing disk may be why someone restores
+//!    a backup.
+//! 5. Replace the save, and then replace or remove the journal.
+//!
+//! This only reads the backup, so it can be restored again. Restoring the `replaced-` one undoes
+//! it.
+//!
+//! # If it fails
+//!
+//! Up to step 3, the world is as it was. After an error, the unfinished folder is deleted, but a
+//! crash leaves it behind.
+//!
+//! From step 4 on, the world may be partly restored, but everything it had is in the `replaced-`
+//! folder, and restoring again works. An error says so with [`SaveError::PartlyRestored`]. A crash
+//! can leave the world in two ways:
+//!
+//! - Without a save, if that had to be moved. The world can't be opened, but still be restored.
+//! - With the new save and the old journal. A journal names the save it continues, so opening the
+//!   world sets this one aside, unless it does continue the new save. Then nothing was restored
+//!   yet. If the backup has a journal of its own, its edits are missing.
+//!
+//! Checksums find damaged backups, but not files that someone made to look valid. Those may be
+//! restored and then refuse to open.
 
 use super::{
     SaveError, clock,
@@ -186,8 +221,8 @@ fn copy_files(from: &Path, files: &[&str], to: &Path) -> Result<(), SaveError> {
     Ok(())
 }
 
-/// Puts a backup in place of the world, which is kept as another backup first. Returns the header of
-/// the restored save.
+/// Puts a backup in place of the world, which is kept as another backup first. Returns the header
+/// of the restored save.
 ///
 /// Refuses if the world is open, or if checksums show that the backup is damaged. Doesn't check
 /// everything that opening a world does. Nothing has changed after an error, except after
