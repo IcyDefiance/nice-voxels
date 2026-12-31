@@ -1,11 +1,9 @@
 //! Which voxels on one side of a chunk are solid, and how such masks combine across LOD levels.
 
-use std::array;
-
-use glam::{BVec3, IVec3};
-
 use crate::chunk::{CHUNK_SIZE, FULL_ROW};
 use crate::positions::{Axis, Face, LocalPos, local_pos};
+use glam::{BVec3, IVec3};
+use std::array;
 
 /// Which voxels in one outer layer of a chunk are solid: one bit per voxel, in 62 rows.
 ///

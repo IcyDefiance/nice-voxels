@@ -11,9 +11,8 @@ mod pause;
 mod settings;
 mod worlds;
 
-use bevy::{input::common_conditions::input_just_pressed, prelude::*, ui_widgets::Activate};
-
 use crate::screens::Screen;
+use bevy::{input::common_conditions::input_just_pressed, prelude::*, ui_widgets::Activate};
 
 pub(super) fn plugin(app: &mut App) {
     app.init_state::<Menu>();

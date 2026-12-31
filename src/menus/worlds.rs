@@ -1,7 +1,5 @@
 //! The menus for choosing, creating and deleting saved worlds.
 
-use std::path::PathBuf;
-
 use bevy::{input_focus::AutoFocus, prelude::*, text::EditableText, ui_widgets::Activate};
 use nice_voxels_multiplayer::{
     protocol::DEFAULT_PORT,
@@ -10,6 +8,7 @@ use nice_voxels_multiplayer::{
         worlds::{DEFAULT_RELIEF, Listed, random_seed},
     },
 };
+use std::path::PathBuf;
 
 use super::{enter_pressed, go_back_on_click, open};
 use crate::{

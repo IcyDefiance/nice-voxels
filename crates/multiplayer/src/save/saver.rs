@@ -1,5 +1,13 @@
 //! Writes a world's files on a thread of its own.
 
+use super::{
+    SaveError,
+    files::{self, Loaded, WorldFiles},
+    format::Batch,
+};
+use crate::protocol::PlayerPose;
+use bevy::log::error;
+use nice_voxels_world::{EditCommand, Registry};
 use std::{
     path::Path,
     sync::{
@@ -9,16 +17,6 @@ use std::{
     thread::JoinHandle,
     time::{Duration, Instant},
 };
-
-use bevy::log::error;
-use nice_voxels_world::{EditCommand, Registry};
-
-use super::{
-    SaveError,
-    files::{self, Loaded, WorldFiles},
-    format::Batch,
-};
-use crate::protocol::PlayerPose;
 
 /// How long edits are gathered before they are written together: about what a crash can lose.
 const GATHER: Duration = Duration::from_secs(1);

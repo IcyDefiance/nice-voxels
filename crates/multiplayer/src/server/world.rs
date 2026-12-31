@@ -1,10 +1,5 @@
 //! The server's world, and saving it.
 
-use std::{path::Path, sync::Arc};
-
-use bevy::prelude::*;
-use nice_voxels_world::{EditCommand, EditedWorld, Registry};
-
 use super::ServerConfig;
 use crate::{
     protocol::PlayerPose,
@@ -14,6 +9,9 @@ use crate::{
         saver::{Problem, Saver},
     },
 };
+use bevy::prelude::*;
+use nice_voxels_world::{EditCommand, EditedWorld, Registry};
+use std::{path::Path, sync::Arc};
 
 /// Says why a world can't be loaded, and what the player could do about it.
 fn cant_load(folder: &Path, error: &SaveError) -> String {

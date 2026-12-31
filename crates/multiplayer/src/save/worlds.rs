@@ -1,19 +1,5 @@
 //! The folder that holds all worlds.
 
-use std::{
-    fs,
-    hash::{BuildHasher, RandomState},
-    io,
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::SystemTime,
-};
-
-use jiff::Timestamp;
-use nice_voxels_world::Registry;
-use thiserror::Error;
-use uuid::Uuid;
-
 use super::{
     SaveError,
     backups::{self, Backup},
@@ -22,6 +8,18 @@ use super::{
     format::{self, Header, MAX_NAME, Save},
 };
 use crate::protocol::MAX_RELIEF;
+use jiff::Timestamp;
+use nice_voxels_world::Registry;
+use std::{
+    fs,
+    hash::{BuildHasher, RandomState},
+    io,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::SystemTime,
+};
+use thiserror::Error;
+use uuid::Uuid;
 
 /// Windows gives these names a special meaning, in any case.
 const RESERVED: [&str; 6] = ["con", "prn", "aux", "nul", "com", "lpt"];

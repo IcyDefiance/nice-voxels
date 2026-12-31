@@ -1,15 +1,13 @@
 //! Helper functions for creating common widgets.
 
-use std::borrow::Cow;
-
+use crate::theme::{interaction::InteractionPalette, palette::*};
 use bevy::{
     ecs::system::IntoObserverSystem,
     prelude::*,
     text::{EditableText, TextCursorStyle},
     ui_widgets::{Activate, ScrollArea, TextInput},
 };
-
-use crate::theme::{interaction::InteractionPalette, palette::*};
+use std::borrow::Cow;
 
 /// A root UI node that fills the window and centers its content.
 pub fn ui_root(name: impl Into<Cow<'static, str>>) -> impl Scene {

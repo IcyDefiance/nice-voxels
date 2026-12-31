@@ -23,7 +23,6 @@ use std::{
     io,
     path::{Path, PathBuf},
 };
-
 use thiserror::Error;
 
 /// Why a world can't be loaded or saved. Its text is for the player.
