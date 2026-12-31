@@ -49,4 +49,4 @@ pub use positions::{
 };
 pub use raycast::{Hit, raycast};
 pub use replay::replay;
-pub use source::{ChunkSource, border_masks};
+pub use source::{ChunkSource, SourceFailed, border_masks, ground};

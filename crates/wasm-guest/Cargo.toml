@@ -1,0 +1,13 @@
+[package]
+name = "nice-voxels-wasm-guest"
+description = "What a Nice Voxels mod that's a wasm module depends on."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+nice-voxels-world = { path = "../world" }
+bytemuck = { version = "1.25", features = ["min_const_generics"] }
+
+[dev-dependencies]
+bytemuck = { version = "1.25", features = ["derive"] }

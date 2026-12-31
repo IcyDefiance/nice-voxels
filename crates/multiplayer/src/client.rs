@@ -20,7 +20,7 @@ use bevy::{
 use bevy_replicon::{prelude::*, shared::protocol::ProtocolHash};
 use nice_voxels_modding::{Game, Registered};
 use nice_voxels_world::{
-    EditCommand, EditResult, EditedWorld, Registry,
+    ChunkSource, EditCommand, EditResult, EditedWorld, Registry, SourceFailed,
     player::{PlayerInput, feel::TICK_RATE},
 };
 use thiserror::Error;
@@ -64,7 +64,13 @@ pub fn plugin(app: &mut App) {
         .add_systems(OnEnter(ClientState::Connected), say_hello)
         .add_systems(
             PreUpdate,
-            (finish_resolving, receive_world, finish_join, check_link)
+            (
+                finish_resolving,
+                receive_world,
+                finish_join,
+                check_terrain,
+                check_link,
+            )
                 .chain()
                 .after(ClientSystems::Receive)
                 // Checked before each system: any of them may end the session.
@@ -314,6 +320,9 @@ enum Problem {
     /// The server has other mods, though it said nothing.
     #[error("{}", Goodbye::DifferentVersion)]
     DifferentVersion,
+    /// This computer can't make the terrain.
+    #[error("The world can't be shown, as {0}.")]
+    Terrain(#[from] SourceFailed),
     /// The server did something wrong.
     #[error("Disconnected: {0}.")]
     Server(&'static str),
@@ -366,9 +375,11 @@ impl Session {
             ) => {
                 let generator = self.registry.generator(&generator);
                 let generator = generator
-                    .filter(|generator| generator.fingerprint() == fingerprint)
                     .filter(|_| self.registry.materials().fingerprint() == materials)
                     .ok_or(Problem::DifferentVersion)?;
+                if generator.fingerprint()? != fingerprint {
+                    return Err(Problem::DifferentVersion);
+                }
 
                 if !(0.0..=MAX_RELIEF).contains(&relief)
                     || chunks as usize > MAX_EDITED_CHUNKS
@@ -478,6 +489,13 @@ fn finish_join(mut commands: Commands, mut session: ResMut<Session>) {
             format!("The server's world isn't valid: {error}."),
         ),
         None => {}
+    }
+}
+
+/// Ends the session if the mod that makes the terrain failed. What's drawn is wrong from then on.
+fn check_terrain(mut commands: Commands, world: Option<Res<SimWorld>>) {
+    if let Some(failure) = world.and_then(|world| world.0.failure()) {
+        end_session(&mut commands, Problem::from(failure).to_string());
     }
 }
 

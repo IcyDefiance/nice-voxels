@@ -189,8 +189,6 @@ fn clear_target(mut target: ResMut<Target>) {
 #[cfg(test)]
 mod tests {
     use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
-    use nice_voxels_base::terrain::Hills;
-    use nice_voxels_multiplayer::client::WorldSettings;
 
     use super::*;
     use crate::session::{self, Play, WorldChoice};
@@ -233,13 +231,8 @@ mod tests {
 
     /// The height of the untouched ground.
     fn ground(app: &App, x: i32, z: i32) -> i32 {
-        let settings = app.world().resource::<WorldSettings>();
-        Hills::new(
-            settings.seed,
-            settings.relief,
-            [2, 3, 4, 5].map(Voxel::from_number),
-        )
-        .height(x, z)
+        let world = &app.world().resource::<SimWorld>().0;
+        nice_voxels_world::ground(world.generated(), x, z)
     }
 
     /// Presses a key or button for one update.

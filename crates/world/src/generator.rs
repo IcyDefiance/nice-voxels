@@ -4,12 +4,10 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
-use glam::ivec3;
-
 use crate::chunk::{AIR, CHUNK_SIZE, CHUNK_VOLUME, Voxel};
 use crate::material::{MaterialRegistry, RegisterError, is_valid_id};
 use crate::positions::ChunkPos;
-use crate::source::ChunkSource;
+use crate::source::{ChunkSource, SourceFailed, ground};
 
 /// The terrain that fingerprints are made from.
 const SAMPLE_SEED: u64 = 42;
@@ -86,15 +84,21 @@ impl Generator {
     /// differently. It can miss a change to something rare.
     ///
     /// Materials count by their place in the generator's list, so neither their ids nor their
-    /// numbers matter. Worked out the first time it's asked for.
-    pub fn fingerprint(&self) -> u64 {
-        *self.fingerprint.get_or_init(|| {
-            let voxels = (1..).map(Voxel::from_number);
-            let voxels: Vec<Voxel> = voxels.take(self.materials.len()).collect();
-            let source = (self.build)(SAMPLE_SEED, SAMPLE_RELIEF, &voxels);
+    /// numbers matter. Worked out the first time it's asked for, and then again if that fails.
+    pub fn fingerprint(&self) -> Result<u64, SourceFailed> {
+        if let Some(&fingerprint) = self.fingerprint.get() {
+            return Ok(fingerprint);
+        }
 
-            hash_samples(&*source)
-        })
+        let voxels = (1..).map(Voxel::from_number);
+        let voxels: Vec<Voxel> = voxels.take(self.materials.len()).collect();
+        let source = (self.build)(SAMPLE_SEED, SAMPLE_RELIEF, &voxels);
+        let hash = hash_samples(&*source);
+
+        match source.failure() {
+            Some(failure) => Err(failure),
+            None => Ok(*self.fingerprint.get_or_init(|| hash)),
+        }
     }
 }
 
@@ -136,18 +140,6 @@ fn hash_samples(source: &dyn ChunkSource) -> u64 {
         }
     }
     hash.0
-}
-
-/// The height above the highest solid voxel in a column.
-fn ground(source: &dyn ChunkSource, x: i32, z: i32) -> i32 {
-    let range = source.surface_range();
-    let solid = |&y: &i32| source.voxel(0, ivec3(x, y, z)) != AIR;
-
-    range
-        .clone()
-        .rev()
-        .find(solid)
-        .map_or(range.start, |y| y + 1)
 }
 
 /// Everything the game's plugins registered. It no longer changes.
@@ -224,6 +216,8 @@ impl fmt::Debug for Registry {
 
 #[cfg(test)]
 mod tests {
+    use glam::ivec3;
+
     use super::*;
     use crate::bumps::Bumps;
     use crate::chunk::Chunk;
@@ -260,6 +254,7 @@ mod tests {
     #[test]
     fn fingerprints_show_changes_but_not_names() {
         let original = bumps("test:bumps").fingerprint();
+        assert!(original.is_ok());
         let renamed = Generator::new("a:b", ["a:c", "a:d", "a:e"], Bumps::with_materials);
         assert_eq!(renamed.fingerprint(), original);
         let steeper = Generator::new("test:bumps", IDS, |seed, relief, materials| {

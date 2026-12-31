@@ -95,6 +95,8 @@ pub enum Goodbye {
     Full,
     #[error("The server was closed.")]
     Closing,
+    #[error("The server had to stop, as one of its mods failed.")]
+    ModFailed,
 }
 
 /// Identifies a player for as long as the server runs.

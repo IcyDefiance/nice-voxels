@@ -21,7 +21,7 @@ use crate::lod_tree::Node;
 use crate::positions::{
     ChunkPos, Face, LocalPos, VoxelPos, chunks_in, local_pos, split, voxels_in,
 };
-use crate::source::ChunkSource;
+use crate::source::{ChunkSource, SourceFailed};
 
 /// The coarsest LOD level edits are carried up to.
 pub const MAX_LEVEL: u32 = 12;
@@ -465,6 +465,10 @@ impl ChunkSource for EditedWorld {
 
     fn surface_range(&self) -> std::ops::Range<i32> {
         self.base.surface_range()
+    }
+
+    fn failure(&self) -> Option<SourceFailed> {
+        self.base.failure()
     }
 }
 

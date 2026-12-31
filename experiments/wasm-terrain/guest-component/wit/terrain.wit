@@ -1,8 +1,0 @@
-package nice:terrain;
-
-world terrain {
-    export start: func(seed: u64, relief: f32);
-    export nothing: func();
-    /// The voxels, or just one if they're all the same.
-    export chunk-dense: func(level: u32, x: s32, y: s32, z: s32) -> list<u16>;
-}

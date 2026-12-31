@@ -99,6 +99,10 @@ jobs:
           cache: true
           save-cache-if: ${{ github.ref == 'refs/heads/main' }}
 
+      # The step above doesn't read the targets in rust-toolchain.toml.
+      - name: Install the target for mods
+        run: rustup target add wasm32-unknown-unknown
+
       - name: Restore Rust cache
         id: cache
         uses: Swatinem/rust-cache@v2

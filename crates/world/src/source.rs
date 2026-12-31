@@ -6,10 +6,21 @@
 use std::ops::Range;
 
 use glam::ivec3;
+use thiserror::Error;
 
 use crate::chunk::{AIR, Chunk, Voxel};
 use crate::face_mask::FaceMask;
 use crate::positions::{ChunkPos, Face, VoxelPos};
+
+/// Why a [`ChunkSource`] can no longer make its voxels. Its text is for the player, as part of a
+/// sentence.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error("the terrain \"{generator}\" stopped working: {reason}")]
+pub struct SourceFailed {
+    /// The id of the generator that made the source.
+    pub generator: String,
+    pub reason: String,
+}
 
 /// Provides voxels at any LOD level.
 ///
@@ -41,6 +52,16 @@ pub trait ChunkSource: Send + Sync {
     /// The heights, in full-detail voxels, that can hold any surface. Everything below is solid
     /// and everything from the end up is air.
     fn surface_range(&self) -> Range<i32>;
+
+    /// Why the voxels can't be trusted, if the source stopped working. That's for good.
+    ///
+    /// A source that comes from a mod can fail at any time, but the methods above always answer:
+    /// with solid ground up to the end of [`surface_range`](Self::surface_range), once it has. So
+    /// whoever keeps something made from the voxels has to ask this afterwards, and throw it away.
+    /// It's already known here when a wrong answer is returned.
+    fn failure(&self) -> Option<SourceFailed> {
+        None
+    }
 }
 
 /// So that generators, which are chosen while running, fit where any other source does. Passes on
@@ -65,6 +86,23 @@ impl ChunkSource for Box<dyn ChunkSource> {
     fn surface_range(&self) -> Range<i32> {
         (**self).surface_range()
     }
+
+    fn failure(&self) -> Option<SourceFailed> {
+        (**self).failure()
+    }
+}
+
+/// The height above the highest solid full-detail voxel in a column. Tries every voxel from the top
+/// of the [`surface_range`](ChunkSource::surface_range), so it isn't fast.
+pub fn ground(source: &dyn ChunkSource, x: i32, z: i32) -> i32 {
+    let range = source.surface_range();
+    let solid = |&y: &i32| source.voxel(0, ivec3(x, y, z)) != AIR;
+
+    range
+        .clone()
+        .rev()
+        .find(solid)
+        .map_or(range.start, |y| y + 1)
 }
 
 /// What a chunk should cull its border faces against, one mask for each of [`Face::ALL`].

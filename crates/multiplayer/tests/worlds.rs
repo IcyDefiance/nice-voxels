@@ -46,8 +46,8 @@ fn clients_that_join_early_late_and_during_edits_get_the_same_world() {
     let (terrain, mut random) = (terrain(), Random(1));
     // Both edit the same places at the same time.
     for _ in 0..150 {
-        edit(&mut a, random.command(&terrain, 24));
-        edit(&mut b, random.command(&terrain, 24));
+        edit(&mut a, random.command(&*terrain, 24));
+        edit(&mut b, random.command(&*terrain, 24));
         update_all(&mut [&mut server, &mut a, &mut b]);
     }
 
@@ -55,8 +55,8 @@ fn clients_that_join_early_late_and_during_edits_get_the_same_world() {
     let mut during = join(&to);
     let mut edits = 0;
     while !is_playing(&during) || edits < 150 {
-        edit(&mut a, random.command(&terrain, 300));
-        edit(&mut b, random.command(&terrain, 24));
+        edit(&mut a, random.command(&*terrain, 300));
+        edit(&mut b, random.command(&*terrain, 24));
         edits += 1;
         update_all(&mut [&mut server, &mut a, &mut b, &mut during]);
         assert!(edits < 20_000, "never joined");
@@ -84,7 +84,7 @@ fn edits_during_a_long_join_arent_lost() {
     let mut during = 0;
     run_until("joining", &mut [&mut server, &mut a, &mut b], |apps| {
         for _ in 0..5 {
-            edit(apps[1], random.command(&terrain, 1500));
+            edit(apps[1], random.command(&*terrain, 1500));
         }
         during += 1;
         is_playing(apps[2])
@@ -125,8 +125,8 @@ fn predictions_end_up_right_despite_delays() {
 
         for step in 0..400 {
             if step < 300 {
-                edit(&mut a, random.command(&terrain, 6));
-                edit(&mut b, random.command(&terrain, 6));
+                edit(&mut a, random.command(&*terrain, 6));
+                edit(&mut b, random.command(&*terrain, 6));
             }
             update_all(&mut [&mut server, &mut a, &mut b]);
             link_a.step();
@@ -146,7 +146,7 @@ fn predictions_end_up_right_despite_delays() {
 #[test]
 fn own_edits_show_at_once() {
     let (mut server, mut app) = server_and_client(&closed_config());
-    let at = ivec3(1, terrain().height(1, 1) + 5, 1);
+    let at = ivec3(1, ground(1, 1) + 5, 1);
     edit(&mut app, wood_at(at));
 
     // The server doesn't get to run.
@@ -169,8 +169,8 @@ fn a_server_thread_runs_until_dropped() {
     });
     let (terrain, mut random) = (terrain(), Random(9));
     for _ in 0..100 {
-        edit(&mut host, random.command(&terrain, 20));
-        edit(&mut guest, random.command(&terrain, 20));
+        edit(&mut host, random.command(&*terrain, 20));
+        edit(&mut guest, random.command(&*terrain, 20));
         host.update();
         guest.update();
     }

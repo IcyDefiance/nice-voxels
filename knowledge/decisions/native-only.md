@@ -10,7 +10,7 @@ generated:
 
 # Decision
 
-The game is built for native desktop only: Linux, Windows and macOS. There is no web (wasm32) build.
+The game is built for native desktop only: Linux, Windows and macOS. There is no web (wasm32) build. Mods are a separate matter: they [become wasm modules](/decisions/wasm-mods.md) that the native game runs.
 
 # Why
 

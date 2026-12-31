@@ -200,13 +200,13 @@ fn start_of_save<'a>(
         return Err(damaged("impossible settings"));
     }
 
-    match registry.generator(&header.generator) {
-        None => Err(SaveError::UnknownGenerator(header.generator)),
-        Some(generator) if generator.fingerprint() != header.fingerprint => {
-            Err(SaveError::ChangedGenerator(header.generator))
-        }
-        Some(_) => Ok((header, rest)),
+    let Some(generator) = registry.generator(&header.generator) else {
+        return Err(SaveError::UnknownGenerator(header.generator));
+    };
+    if generator.fingerprint()? != header.fingerprint {
+        return Err(SaveError::ChangedGenerator(header.generator));
     }
+    Ok((header, rest))
 }
 
 /// Reads a save. Doesn't check the list of materials, which `MaterialRegistry::renumber` does, or
@@ -334,16 +334,17 @@ pub fn read_journal(bytes: &[u8]) -> Result<JournalContents, SaveError> {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use std::sync::{Arc, LazyLock};
 
     use bevy::{
         app::App,
         math::{IVec3, dvec3, ivec3},
     };
-    use nice_voxels_base::terrain::Hills;
     use nice_voxels_modding::{Game, ModdingPlugin, registered_by};
-    use nice_voxels_world::{EditOp, EditShape, MAX_ID_BYTES, MaterialRegistry, Voxel, replay};
+    use nice_voxels_world::{
+        ChunkSource, EditOp, EditShape, MAX_ID_BYTES, MaterialRegistry, Voxel, replay,
+    };
 
     use super::*;
 
@@ -368,8 +369,10 @@ pub(super) mod tests {
         REGISTRY.clone()
     }
 
-    pub fn terrain(seed: u64, relief: f32) -> Hills {
-        Hills::new(seed, relief, [2, 3, 4, 5].map(Voxel::from_number))
+    pub fn terrain(seed: u64, relief: f32) -> Box<dyn ChunkSource> {
+        let registry = registry();
+        let generator = registry.default_generator();
+        generator.build(seed, relief, registry.materials())
     }
 
     pub fn pose(x: f64) -> PlayerPose {
@@ -406,7 +409,7 @@ pub(super) mod tests {
                 seed: 3,
                 relief: 30.0,
                 generator: "base:hills".into(),
-                fingerprint: registry().default_generator().fingerprint(),
+                fingerprint: registry().default_generator().fingerprint().unwrap(),
                 id: Uuid::from_u128(4),
                 saved_at: 1_766_500_000,
             },

@@ -125,13 +125,13 @@ fn overlap(a: &EditCommand, b: &EditCommand) -> bool {
 #[cfg(test)]
 mod tests {
     use bevy::math::{IVec3, ivec3};
-    use nice_voxels_base::terrain::Hills;
     use nice_voxels_world::{AIR, CHUNK_VOLUME, ChunkSource, EditOp, EditShape, Voxel};
 
     use super::*;
+    use crate::save::format::tests::terrain;
 
     fn new_world() -> EditedWorld {
-        EditedWorld::new(Hills::new(3, 30.0, [2, 3, 4, 5].map(Voxel::from_number)))
+        EditedWorld::new(terrain(3, 30.0))
     }
 
     fn place(at: IVec3, material: u16) -> EditCommand {

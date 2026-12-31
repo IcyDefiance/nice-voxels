@@ -10,7 +10,7 @@ use crate::{
     },
 };
 use bevy::prelude::*;
-use nice_voxels_world::{EditCommand, EditedWorld, Registry};
+use nice_voxels_world::{ChunkSource, EditCommand, EditedWorld, Registry};
 use std::{path::Path, sync::Arc};
 
 /// Says why a world can't be loaded, and what the player could do about it.
@@ -67,12 +67,13 @@ impl ServerWorld {
             None => {
                 let (seed, relief) = (config.seed, config.relief);
                 let generator = registry.default_generator();
+                let fingerprint = generator.fingerprint().map_err(|e| e.to_string())?;
                 let loaded = Loaded {
                     world: EditedWorld::new(generator.build(seed, relief, registry.materials())),
                     seed,
                     relief,
                     generator: generator.id().into(),
-                    fingerprint: generator.fingerprint(),
+                    fingerprint,
                     owner: None,
                     notice: None,
                 };
@@ -95,9 +96,14 @@ impl ServerWorld {
         })
     }
 
-    /// Applies an edit and saves it. Returns its number, or `None` if it changed nothing.
+    /// Applies an edit and saves it. Returns its number, or `None` if it changed nothing or the terrain
+    /// failed.
     pub fn apply(&mut self, command: &EditCommand) -> Option<u64> {
         if self.world.apply(command).is_empty() {
+            return None;
+        }
+        // Not before, as this edit may be what it failed at.
+        if self.world.failure().is_some() {
             return None;
         }
 
@@ -120,8 +126,18 @@ impl ServerWorld {
         self.notice.as_deref()
     }
 
-    /// Saves where the owner is, if they moved.
+    /// Whether what happens in the world is saved.
+    pub(super) fn is_saved(&self) -> bool {
+        self.saver.is_some()
+    }
+
+    /// Saves where the owner is, if they moved. After the terrain failed they may have been moved out of
+    /// ground that isn't there, so this no longer does anything.
     pub(super) fn save_owner(&mut self) {
+        if self.world.failure().is_some() {
+            return;
+        }
+
         if let Some(owner) = self.owner
             && let Some(saver) = &self.saver
             && self.saved_owner != self.owner

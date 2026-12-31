@@ -163,17 +163,20 @@ impl Worlds {
             return Err(CreateError::Relief);
         }
 
+        let generator = self.registry.default_generator();
+        // Before anything is written, as it can fail.
+        let fingerprint = generator.fingerprint().map_err(SaveError::from)?;
+
         fs::create_dir_all(&self.root).map_err(SaveError::io("Creating", &self.root))?;
         let folder = self.create_folder(&folder_name(name))?;
 
-        let generator = self.registry.default_generator();
         let save = Save {
             header: Header {
                 name: name.into(),
                 seed,
                 relief,
                 generator: generator.id().into(),
-                fingerprint: generator.fingerprint(),
+                fingerprint,
                 id: Uuid::new_v4(),
                 saved_at: clock::now().as_second(),
             },

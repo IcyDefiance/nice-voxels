@@ -1,0 +1,17 @@
+[package]
+name = "nice-voxels-hills"
+description = "The base game's terrain, as a wasm module."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+# It has no tests of its own; see `crates/base/src/terrain.rs`.
+test = false
+doctest = false
+
+[dependencies]
+nice-voxels-wasm-guest = { path = "../../crates/wasm-guest" }
+bytemuck = { version = "1.25", features = ["derive", "min_const_generics"] }
+fastnoise-lite = "1.1.1"

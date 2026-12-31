@@ -29,13 +29,14 @@ use bevy::{
     },
 };
 use clap::Parser;
-use nice_voxels_base::terrain::Hills;
 use nice_voxels_modding::Registered;
 use nice_voxels_multiplayer::{
-    client::{EditRequest, WorldSettings},
+    client::{EditRequest, SimWorld},
     server::{EditLimits, ServerConfig},
 };
-use nice_voxels_world::{CHUNK_SIZE, EditCommand, EditOp, EditShape, VOXEL_SIZE_F32, Voxel};
+use nice_voxels_world::{
+    CHUNK_SIZE, ChunkSource, EditCommand, EditOp, EditShape, VOXEL_SIZE_F32, ground,
+};
 
 use super::{
     VoxelViewSettings,
@@ -147,7 +148,7 @@ pub fn plugin(app: &mut App) {
         Update,
         (
             run.before(AppSystems::Simulate)
-                .run_if(resource_exists::<ChunkStreamer>),
+                .run_if(resource_exists::<ChunkStreamer>.and_then(resource_exists::<SimWorld>)),
             give_up.run_if(resource_changed::<Notice>),
         ),
     );
@@ -171,15 +172,15 @@ impl EditCase {
     }
 
     /// Where to edit, just above the ground near the starting point.
-    fn shape(self, terrain: &Hills) -> EditShape {
+    fn shape(self, terrain: &dyn ChunkSource) -> EditShape {
         let size = CHUNK_SIZE as i32;
-        let above = |x, z| ivec3(x, terrain.height(x, z) + 1, z);
+        let above = |x, z| ivec3(x, ground(terrain, x, z) + 1, z);
         match self {
             Self::Inside => EditShape::Voxel(above(size / 2, size / 2)),
             Self::Face => EditShape::Voxel(above(size - 1, size / 2)),
             Self::Corner => {
                 // Only odd multiples of 62 fall inside a 1 m cell; even ones are on the 1 m grid.
-                let ground = terrain.height(size, size);
+                let ground = ground(terrain, size, size);
                 let mut k = (ground as f32 / size as f32).round() as i32;
                 if k % 2 == 0 {
                     k += if ground > k * size { 1 } else { -1 };
@@ -281,10 +282,6 @@ impl Benchmark {
     }
 }
 
-/// The untouched ground, only to know how high it is.
-#[derive(Resource)]
-struct Ground(Hills);
-
 /// Points the camera at an image and skips the menus.
 fn start(
     mut commands: Commands,
@@ -317,17 +314,10 @@ fn give_up(notice: Res<Notice>, mut exit: MessageWriter<AppExit>) {
 }
 
 /// Puts the camera above the ground.
-fn find_ground(
-    mut commands: Commands,
-    mut camera: Single<&mut Transform, With<Camera3d>>,
-    world: Res<WorldSettings>,
-) {
-    const ANY: Voxel = Voxel::from_number(1);
-    let ground = Hills::new(world.seed, world.relief, [ANY; 4]);
-    let height = ground.height(0, 0) as f32 * VOXEL_SIZE_F32;
+fn find_ground(mut camera: Single<&mut Transform, With<Camera3d>>, world: Res<SimWorld>) {
+    let height = ground(world.0.generated(), 0, 0) as f32 * VOXEL_SIZE_F32;
     **camera = Transform::from_xyz(0.0, height + START_HEIGHT, 0.0)
         .looking_to(vec3(1.0, -0.15, 1.0), Vec3::Y);
-    commands.insert_resource(Ground(ground));
 }
 
 fn start_clock(mut benchmark: ResMut<Benchmark>) {
@@ -338,7 +328,7 @@ fn run(
     mut commands: Commands,
     mut benchmark: ResMut<Benchmark>,
     streamer: Res<ChunkStreamer>,
-    ground: Res<Ground>,
+    world: Res<SimWorld>,
     registered: Res<Registered>,
     mut camera: Single<&mut Transform, With<Camera3d>>,
     screenshots: Query<(), With<Screenshot>>,
@@ -384,7 +374,12 @@ fn run(
             benchmark.frames.push(frame.as_secs_f64() * 1e3);
             benchmark.backlog += streamer.backlog();
             if let Phase::Fly(speed) = benchmark.phase {
-                fly(&mut camera, &ground.0, speed as f32, frame.as_secs_f32());
+                fly(
+                    &mut camera,
+                    world.0.generated(),
+                    speed as f32,
+                    frame.as_secs_f32(),
+                );
             }
             if elapsed < PHASE {
                 return;
@@ -399,7 +394,7 @@ fn run(
                 } else {
                     EditOp::Remove
                 };
-                let shape = case.shape(&ground.0);
+                let shape = case.shape(world.0.generated());
                 edits.write(EditRequest(EditCommand { shape, op }));
             }
 
@@ -433,10 +428,10 @@ fn run(
 }
 
 /// Moves the camera for a frame, following the ground from a steady height.
-fn fly(camera: &mut Transform, ground: &Hills, speed: f32, seconds: f32) {
+fn fly(camera: &mut Transform, terrain: &dyn ChunkSource, speed: f32, seconds: f32) {
     camera.translation += vec3(1.0, 0.0, 0.3).normalize() * speed * seconds;
     let voxel = (camera.translation / VOXEL_SIZE_F32).as_ivec3();
-    let target = ground.height(voxel.x, voxel.z) as f32 * VOXEL_SIZE_F32 + FLY_HEIGHT;
+    let target = ground(terrain, voxel.x, voxel.z) as f32 * VOXEL_SIZE_F32 + FLY_HEIGHT;
     let blend = (seconds * 2.0).min(1.0);
     camera.translation.y += (target - camera.translation.y) * blend;
 }

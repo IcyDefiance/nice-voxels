@@ -47,8 +47,8 @@ fn players_rejoin_a_restarted_server() {
         let world = server_world(&server);
         assert!(same_worlds(&world, &client_world(&a)));
         for _ in 0..200 {
-            edit(&mut a, random.command(&terrain, 200));
-            edit(&mut b, random.command(&terrain, 200));
+            edit(&mut a, random.command(&*terrain, 200));
+            edit(&mut b, random.command(&*terrain, 200));
             update_all(&mut [&mut server, &mut a, &mut b]);
         }
         run_until("matching", &mut [&mut server, &mut a, &mut b], |apps| {
@@ -259,7 +259,7 @@ fn owners_saved_inside_the_ground_or_in_the_air_can_walk() {
     for height in [-40.0, -1.0, 60.0] {
         let temp = tempfile::tempdir().unwrap();
         let config = saved_config(temp.path());
-        let ground = terrain().height(20, 20) as f32 * VOXEL_SIZE_F32;
+        let ground = ground(20, 20) as f32 * VOXEL_SIZE_F32;
         let eye = vec3(5.0, ground + height, 5.0);
         for returning in [false, true] {
             let (mut server, mut app) = server_and_client(&config);

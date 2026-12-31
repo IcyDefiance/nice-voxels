@@ -14,6 +14,7 @@ use std::{
 use bevy::{platform::time::Instant, prelude::*, state::app::StatesPlugin};
 use bevy_replicon::prelude::*;
 use nice_voxels_modding::Registered;
+use nice_voxels_world::{ChunkSource, SourceFailed};
 
 use crate::{
     link::{self, LocalEnd},
@@ -147,16 +148,31 @@ pub fn build(
     Ok(app)
 }
 
-/// Tells everyone the server is closing, saves the world and disconnects them. Fails if the last
-/// edits couldn't be saved.
-pub fn shut_down(mut app: App) -> Result<(), String> {
+/// Tells everyone the server is closing, saves the world and disconnects them. If the last edits
+/// couldn't be saved, says so in whole sentences.
+pub fn shut_down(app: App) -> Result<(), String> {
+    say_goodbye(app, Goodbye::Closing)
+}
+
+/// [`shut_down`] after the terrain failed. Returns what the player should know, in whole sentences.
+fn shut_down_failed(app: App, failure: &SourceFailed) -> String {
+    let is_saved = app.world().resource::<ServerWorld>().is_saved();
+    let saved = match say_goodbye(app, Goodbye::ModFailed) {
+        Ok(()) if is_saved => " Everything before that was saved.".into(),
+        Ok(()) => String::new(),
+        Err(error) => format!(" {error}"),
+    };
+    format!("The server had to stop, as {failure}.{saved}")
+}
+
+fn say_goodbye(mut app: App, goodbye: Goodbye) -> Result<(), String> {
     let world = app.world_mut();
     let clients: Vec<Entity> = world
         .query_filtered::<Entity, With<ConnectedClient>>()
         .iter(world)
         .collect();
     for client in &clients {
-        world.write_message(to_client(*client, Goodbye::Closing));
+        world.write_message(to_client(*client, goodbye));
     }
     app.update();
 
@@ -173,17 +189,23 @@ pub fn shut_down(mut app: App) -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(50));
     }
 
-    saved
+    saved.map_err(|error| format!("The last changes to the world weren't saved: {error}"))
 }
 
-/// Updates the server at a steady rate until `stop` returns true or the app is told to exit.
+/// Updates the server at a steady rate until `stop` returns true or the app is told to exit. Then it
+/// [shuts it down](shut_down).
 ///
-/// `stop` gets the time left until the next update, and has to wait that long. The result is that of
-/// [`shut_down`].
+/// `stop` gets the time left until the next update, and has to wait that long. If the terrain fails,
+/// the server stops too, without saving what happened since. That's an error as well, in whole
+/// sentences.
 pub fn run(mut app: App, mut stop: impl FnMut(Duration) -> bool) -> Result<(), String> {
     let mut next = Instant::now();
     loop {
         app.update();
+
+        if let Some(failure) = app.world().resource::<ServerWorld>().world.failure() {
+            return Err(shut_down_failed(app, &failure));
+        }
 
         next += TICK;
         let now = Instant::now();

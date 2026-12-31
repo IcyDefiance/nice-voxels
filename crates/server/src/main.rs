@@ -92,13 +92,13 @@ fn main() -> ExitCode {
     TerminalCtrlCHandlerPlugin.build(&mut app);
     signals::plugin(&mut app);
     info!("Ctrl+C stops the server and saves the world.");
-    let saved = server::run(app, |wait: Duration| {
+    let result = server::run(app, |wait: Duration| {
         std::thread::sleep(wait);
         false
     });
 
-    if let Err(error) = saved {
-        eprintln!("The last changes to the world weren't saved: {error}");
+    if let Err(error) = result {
+        eprintln!("{error}");
         return ExitCode::FAILURE;
     }
     info!("Stopped");

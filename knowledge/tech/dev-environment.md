@@ -6,7 +6,7 @@ tags: [nix, tooling, setup]
 resource: https://github.com/IcyDefiance/nice-voxels/blob/main/flake.nix
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-25T02:56:00Z"
+  at: "2026-12-31T19:47:11Z"
 ---
 
 # Overview
@@ -16,6 +16,7 @@ generated:
 The shell provides:
 
 * **Rust**: the exact toolchain pinned in `rust-toolchain.toml`, built with `rust-overlay`, including rustfmt, clippy, rust-analyzer, rust-src and the cranelift backend. See [Pinned Rust toolchain](/decisions/pinned-toolchain.md).
+* **The `wasm32-unknown-unknown` target**, also from `rust-toolchain.toml`, for [mods that are wasm modules](/tech/wasm-terrain.md#in-the-game). `cargo build` builds those by itself. The game doesn't run on the web.
 * **Bevy's runtime libraries**: ALSA, udev, Vulkan, Wayland and X11 libraries, on `LD_LIBRARY_PATH` too, because Bevy loads them by name at run time.
 * **pkg-config**, for building crates that link system libraries.
 * **gh**, the GitHub CLI, for issues, pull requests and releases. The repository is [IcyDefiance/nice-voxels](https://github.com/IcyDefiance/nice-voxels).

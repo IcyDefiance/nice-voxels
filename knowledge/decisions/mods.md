@@ -5,12 +5,12 @@ description: "Bevy plugins register materials and terrain generators under perma
 tags: [modding, materials, terrain, saving, multiplayer]
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-27T22:43:02Z"
+  at: "2026-12-31T19:47:11Z"
 ---
 
 # Status
 
-**To be replaced:** mods will become [wasm modules](/decisions/wasm-mods.md), decided on 2026-12-31. This page describes how they work until then.
+**To be replaced:** mods will become [wasm modules](/decisions/wasm-mods.md), decided on 2026-12-31. The hills [are one already](/tech/wasm-terrain.md#in-the-game), which a plugin registers. This page describes how everything else works until then.
 
 All of this is built: first in the seven pull requests under [the order of the work](#order-of-the-work), then changed as described in [the first design](#the-first-design). [Writing a mod](/tech/writing-a-mod.md) explains how to use it. Decided by the maintainer on 2026-12-24:
 
@@ -68,7 +68,7 @@ The risk is opening a world by mistake with a build that lacks a mod. The copy h
 | --- | --- |
 | `crates/world` | Voxels, plus the registry. No Bevy, no built-in terrain, and no materials but Missing. |
 | `crates/modding` | The two `register` functions and the freezing: what a mod depends on. |
-| `crates/base` | Two plugins: base blocks (today's eight materials) and base terrain (today's hills). |
+| `crates/base` | Two plugins: base blocks (today's eight materials) and base terrain, which includes the hills from `mods/hills`. |
 | `crates/mods` | What the game is made of: its name, version, list of plugins and default generator. Adding a mod means adding a line here. |
 | `crates/server` | The server program, moved out of `crates/multiplayer`. |
 

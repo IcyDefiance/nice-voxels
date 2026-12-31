@@ -9,4 +9,4 @@
 * [Player movement](player-movement.md) - How walking, collision, prediction and corrections work, what the server refuses, measurements and known limits.
 * [Saving](saving.md) - How worlds are saved and loaded: files, crash safety, backups, versions, damaged files, measurements and known limits.
 * [Writing a mod](writing-a-mod.md) - How to add materials and terrain with a Bevy plugin, and what must stay the same once players have worlds with it.
-* [Terrain as a wasm module](wasm-terrain.md) - How fast the hills are as a wasm module, how to get chunks out of it, what limits cost, and what that means for the interface between the game and mods.
+* [Terrain as a wasm module](wasm-terrain.md) - How the game builds and runs the hills as a wasm module, what happens when it fails, and the measurements behind the design.

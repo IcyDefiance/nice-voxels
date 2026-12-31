@@ -8,8 +8,11 @@ use crate::save::{
     worlds::Worlds,
 };
 use bevy::math::ivec3;
-use nice_voxels_world::{AIR, CHUNK_VOLUME, ChunkSource, EditOp, EditShape, Node, Voxel};
-use std::sync::Arc;
+use nice_voxels_world::{
+    AIR, CHUNK_VOLUME, Chunk, ChunkPos, ChunkSource, EditOp, EditShape, Node, SourceFailed, Voxel,
+    VoxelPos, ground,
+};
+use std::{ops::Range, sync::Arc};
 use tempfile::TempDir;
 
 const SEED: u64 = 7;
@@ -61,7 +64,7 @@ fn edits(seed: u64, count: usize, spread: i32) -> Vec<EditCommand> {
     let mut next = |n: i32| random(n as usize) as i32;
     let one = |_| {
         let (x, z) = (next(spread), next(spread));
-        let at = ivec3(x, terrain.height(x, z) + next(12) - 6, z);
+        let at = ivec3(x, ground(&*terrain, x, z) + next(12) - 6, z);
         EditCommand {
             shape: match next(2) {
                 0 => EditShape::Voxel(at),
@@ -344,4 +347,49 @@ fn a_failed_write_is_repaired_by_the_next() {
     let loaded = load(&folder);
     assert_eq!(loaded.notice, None);
     assert_same(&loaded.world, &played(&edits));
+}
+
+/// Terrain that a mod no longer makes.
+struct Failed;
+
+impl ChunkSource for Failed {
+    fn chunk(&self, _: u32, _: ChunkPos) -> Chunk {
+        Chunk::Uniform(MISSING)
+    }
+
+    fn voxel(&self, _: u32, _: VoxelPos) -> Voxel {
+        MISSING
+    }
+
+    fn surface_range(&self) -> Range<i32> {
+        0..1
+    }
+
+    fn failure(&self) -> Option<SourceFailed> {
+        Some(SourceFailed {
+            generator: "test:failed".into(),
+            reason: "it took too long".into(),
+        })
+    }
+}
+
+#[test]
+fn failed_terrain_never_gets_into_a_save() {
+    let (_temp, folder) = create();
+    let edits = edits(1, 200, 100);
+    let before = fs::read(folder.join(SAVE)).unwrap();
+
+    let (mut files, _) = open(&folder).unwrap();
+    write(&mut files, &edits[..100]);
+    files.terrain = Box::new(Failed);
+    for minutes in [40, 80] {
+        let error = merge_at(&mut files, minutes).unwrap_err();
+        assert!(matches!(error, SaveError::Terrain(_)), "{error}");
+    }
+    assert!(fs::read(folder.join(SAVE)).unwrap() == before);
+
+    // The journal goes on.
+    write(&mut files, &edits[100..]);
+    drop(files);
+    assert_same(&load(&folder).world, &played(&edits));
 }

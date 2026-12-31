@@ -1,13 +1,12 @@
 ---
 type: Technology
 title: "Terrain as a wasm module"
-description: "An experiment that ran today's hills as a wasm module: the voxels are identical, and loading and flying take the same time as native code if the game, not the module, keeps the height maps."
+description: "The hills are a wasm module: how the game builds and runs it, what happens when it fails, and the measurements behind the design, which is as fast as native code."
 tags: [modding, wasm, terrain, performance]
-status: draft
-resource: https://github.com/IcyDefiance/nice-voxels/tree/main/experiments/wasm-terrain
+resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/wasm-host
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-31T19:11:43Z"
+  at: "2026-12-31T19:47:11Z"
 ---
 
 # Summary
@@ -17,11 +16,41 @@ generated:
 1. The game keeps what is worth keeping between calls, such as height maps, and shares it between threads. If each module instance keeps its own, flying costs about 2.7 times the work and the instances take 1 GB together.
 2. The module can answer for a chunk's outer layer without making the chunk. If the game can only ask for whole chunks, loading takes about four times as long.
 
-This informs [issue 49](https://github.com/IcyDefiance/nice-voxels/issues/49). The maintainer has since [decided on wasm mods](/decisions/wasm-mods.md). The page is a draft because most of the interface below is a recommendation. Today's mods are described in [Mods, materials and generators](/decisions/mods.md).
+This was an experiment first, for [issue 49](https://github.com/IcyDefiance/nice-voxels/issues/49). Since then the maintainer [decided on wasm mods](/decisions/wasm-mods.md), and the game's hills are a wasm module.
+
+# In the game
+
+| Where | What |
+| --- | --- |
+| `mods/hills` | The hills. Only built for wasm. |
+| `crates/wasm-guest` | What a wasm mod depends on: the `Terrain` trait, the `terrain!` macro that exports it, and the shared `Cache`. |
+| `crates/wasm-host` | Runs modules without trusting them. Its rustdoc explains the limits, the cache and failures. |
+| `crates/base` | Its build script builds the hills, and `terrain.rs` includes them as `base:hills`. |
+
+* **Building:** `crates/base/build.rs` starts a second Cargo in the same workspace, always in release mode, with a target folder of its own in `OUT_DIR`. It replaces the outer Cargo's flags and removes Clippy's wrapper. Cargo's own artifact dependencies would need the unstable `bindeps` setting on every computer, and `.cargo/config.toml` isn't in the repository. It takes about 6 s, and only happens again when the hills or what they depend on change.
+* **Limits:** 5 s for each call, 64 MiB for each instance, and 64 MiB for the cache of each world.
+* **Failing:** a `ChunkSource` always answers, so a failed module answers with solid ground, and `ChunkSource::failure` says why. Whoever keeps something made from voxels asks it afterwards. The client then ends the session. The server stops, and saves no edits or positions from after the failure. A save isn't replaced, but its journal goes on. A generator's fingerprint is an error, so no world is made with a wrong one.
+* **Always true, whatever the module says:** it's solid below `surface_range` and air above it. Looking for the ground would never end otherwise.
+* **The library keeps the last 16 cached values in the module.** Reading one from the game copies it, 15 KB for a height map.
+
+Measured 2026-12-31 as [below](#playing), old native code against the game as it is now:
+
+| | Native | Game |
+| --- | ---: | ---: |
+| First view | 299–311 ms | 293–299 ms |
+| Terrain work per second of flying | 1.00–1.03 s | 1.06–1.08 s |
+| Ground chunk, new column | 420 µs | 362 µs |
+| Ground chunk, height map known | 247 µs | 175 µs |
+| Chunk of only stone, among 400 columns | 18 ns | 320 ns |
+| `face_mask`, among 400 columns | 840 ns | 1,720 ns |
+| `voxel`, same column / among 400 columns | 18 / 18 ns | 18 / 310 ns |
+| `any_solid`, for a player | 23 ns | 30 ns |
+
+The 300 ns are for copying a height map that the instance didn't have. Everything from here on is the experiment as it was.
 
 # Setup
 
-`experiments/wasm-terrain` is a Cargo workspace of its own. It includes the unchanged source of `crates/base/src/terrain.rs`, builds it for `wasm32-unknown-unknown`, and runs it with `wasmtime` 52.0.1. `crates/world`, `crates/modding` and `crates/base` compile to wasm as they are, Bevy included. The module is 65 KB and imports nothing. The wasm target was added to `rust-toolchain.toml`.
+The experiment is no longer in the repository, but [still in its history](https://github.com/IcyDefiance/nice-voxels/tree/c4d4b4c2acfed3255b40a7e62d40c37cb04bf294/experiments/wasm-terrain). It was a Cargo workspace of its own, with the unchanged source of the native hills, built for `wasm32-unknown-unknown` and run with `wasmtime` 52.0.1. `crates/world`, `crates/modding` and `crates/base` compiled to wasm as they were, Bevy included. The module was 65 KB and imported nothing.
 
 Measured 2026-12-31 on a Ryzen 9 9950X3D, release build, 30 m relief, seed 1. Repeated runs mostly differed by a few percent, and by up to 10% on all threads. Only the hills were measured, on one computer. Other terrain, ARM and Windows were not.
 
@@ -96,9 +125,9 @@ Exactly the same as native in 9,600 chunks, on 8 LOD levels, with 4 seeds and re
 
 # What it means for the interface
 
-Decided by the maintainer on 2026-12-31, at least for now: **what mods share between threads never changes once it's stored.** The rest is recommended, not decided.
+Decided by the maintainer on 2026-12-31, at least for now: **what mods share between threads never changes once it's stored.** The rest was recommended here, and then built.
 
-* **A cache that the game provides,** for any mod: the module asks for the bytes under a key, and if there are none, it calculates them and hands them over for every thread to use. This replaces the first idea, a separate function that makes data for a column of chunks, as mods can cache whatever they like in as many steps as they like. The experiment measured the first idea; the cache isn't built or measured.
+* **A cache that the game provides,** for any mod: the module asks for the bytes under a key, and if there are none, it calculates them and hands them over for every thread to use. This replaces the first idea, a separate function that makes data for a column of chunks, as mods can cache whatever they like in as many steps as they like. The experiment measured the first idea; the numbers for the cache are [above](#in-the-game).
   * The game may drop anything at any time, so instances can still be replaced freely. Each mod has its own cache, with a limit.
   * A value may depend only on its key and the world's settings, or clients could get other terrain than the server. The game can't fully enforce this. A test mode could calculate values again and compare them.
   * Reading only a part of a value would keep copies small for large ones.
@@ -109,7 +138,7 @@ Decided by the maintainer on 2026-12-31, at least for now: **what mods share bet
 * **SIMD on, relaxed SIMD off,** as its results depend on the processor.
 * **NaNs:** their bits can differ between processors, which only matters to a mod that looks at them. The fingerprint may notice; forcing them to be the same costs too much for all terrain.
 * **Plain wasm for chunks.** The component model is hardly slower for them, so choose it for how nice it is to use, but not for thousands of tiny calls per frame.
-* **Numbers from a module are untrusted:** check materials, lengths and addresses, as the host here does.
+* **Numbers from a module are untrusted:** check materials, lengths and addresses, as `crates/wasm-host` does.
 
 # Also learned
 

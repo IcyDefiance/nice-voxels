@@ -164,29 +164,29 @@ fn edits_are_limited() {
     };
     let mut server = server::build(&config, [server_end]).unwrap();
     let world = server_world(&server);
-    let ground = ivec3(4, terrain().height(0, 0) + 12, 0);
+    let above = ivec3(4, ground(0, 0) + 12, 0);
     let edit = |id, at| ActionMessage::Edit {
         id,
         command: wood_at(at),
     };
 
     // Before joining, nothing works.
-    send(&end, ACTION, &edit(0, ground));
+    send(&end, ACTION, &edit(0, above));
     update(&mut server, 3);
     assert_eq!(world.edited_count(), 0);
 
     send(&end, HELLO, &hello(&server));
     update(&mut server, 3);
     // Too far away, inside the player, and outside the world.
-    let inside = ivec3(0, terrain().height(0, 0) + 4, 0);
-    for (id, at) in [(1, ground + IVec3::Y * 24), (2, inside), (3, IVec3::MAX)] {
+    let inside = ivec3(0, ground(0, 0) + 4, 0);
+    for (id, at) in [(1, above + IVec3::Y * 24), (2, inside), (3, IVec3::MAX)] {
         send(&end, ACTION, &edit(id, at));
     }
     update(&mut server, 3);
     assert_eq!(world.edited_count(), 0);
     // Two of the five allowed are left.
     for id in 4..10 {
-        send(&end, ACTION, &edit(id, ground + IVec3::X * (id as i32 - 4)));
+        send(&end, ACTION, &edit(id, above + IVec3::X * (id as i32 - 4)));
     }
     update(&mut server, 3);
     let answers: Vec<(u32, bool)> = receive::<WorldMessage>(&mut end, WORLD)
@@ -260,7 +260,7 @@ fn some_materials_cant_be_placed() {
     let mut server = server::build(&config, [server_end]).unwrap();
     let registry = server.world().resource::<ServerWorld>().registry.clone();
     let bedrock = registry.materials().number("test:bedrock").unwrap();
-    let at = ivec3(4, terrain().height(0, 0) + 12, 0);
+    let at = ivec3(4, ground(0, 0) + 12, 0);
     let wood = wood_at(at);
     let unplaceable = EditCommand {
         op: EditOp::Place(bedrock),
@@ -292,7 +292,7 @@ fn a_refused_edit_is_taken_back() {
         ..closed_config()
     };
     let (mut server, mut app) = server_and_client(&config);
-    let at = ivec3(0, terrain().height(0, 0) + 100, 0);
+    let at = ivec3(0, ground(0, 0) + 100, 0);
     edit(&mut app, wood_at(at));
     app.update();
     let world = client_world(&app);
@@ -341,7 +341,7 @@ fn nonsense_from_clients_does_no_harm() {
         postcard::to_stdvec(&moving(3, Vec3::X)).unwrap(),
     ];
     // Within reach, but not inside anyone.
-    let ground = ivec3(4, terrain().height(0, 0) + 12, 0);
+    let ground = ivec3(4, ground(0, 0) + 12, 0);
     for id in 0..9 {
         let command = wood_at(ground + ivec3(0, id / 3, id % 3));
         let action = ActionMessage::Edit {
@@ -430,7 +430,7 @@ fn an_unknown_channel_over_the_network_only_disconnects_the_sender() {
     );
 
     // The other client doesn't notice.
-    let at = ivec3(0, terrain().height(0, 0) + 10, 0);
+    let at = ivec3(0, ground(0, 0) + 10, 0);
     edit(&mut good, wood_at(at));
     run_until("editing", &mut [&mut server, &mut good], |apps| {
         server_world(apps[0]).voxel(0, at) == WOOD
@@ -533,7 +533,7 @@ impl Default for Start {
         Self {
             relief: RELIEF,
             generator: generator.id().into(),
-            fingerprint: generator.fingerprint(),
+            fingerprint: generator.fingerprint().unwrap(),
             materials: registry.materials().fingerprint(),
             chunks: 0,
             next_edit: 0,

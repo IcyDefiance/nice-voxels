@@ -43,8 +43,16 @@ impl FaceMask {
         Self(rows)
     }
 
+    /// The same for rows from outside, or `None` if they have bits past the last voxel.
+    pub fn from_untrusted_rows(rows: [u64; CHUNK_SIZE]) -> Option<Self> {
+        rows.iter()
+            .all(|&row| row <= FULL_ROW)
+            .then_some(Self(rows))
+    }
+
+    /// One bit per voxel, as in the table above.
     #[inline]
-    pub(crate) fn rows(&self) -> &[u64; CHUNK_SIZE] {
+    pub fn rows(&self) -> &[u64; CHUNK_SIZE] {
         &self.0
     }
 

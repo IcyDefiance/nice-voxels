@@ -1,0 +1,17 @@
+[package]
+name = "nice-voxels-wasm-host"
+description = "Runs mods that are wasm modules, without trusting them."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+nice-voxels-world = { path = "../world" }
+bytemuck = "1.25"
+thiserror = "2"
+thread_local = "1"
+wasmtime = { version = "52.0.1", default-features = false, features = ["cranelift", "runtime", "std", "parallel-compilation"] }
+
+[dev-dependencies]
+# Tests write their modules as text.
+wat = "1"

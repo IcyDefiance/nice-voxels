@@ -19,6 +19,7 @@ pub mod format;
 pub mod saver;
 pub mod worlds;
 
+use nice_voxels_world::SourceFailed;
 use std::{
     io,
     path::{Path, PathBuf},
@@ -47,6 +48,9 @@ pub enum SaveError {
     /// The generator with this id makes other terrain than when the world was made.
     #[error("it was made with a version of the game whose \"{0}\" generates different terrain")]
     ChangedGenerator(String),
+    /// The mod that makes the terrain failed, so what's made of it can't be used. Nothing was written.
+    #[error("{0}")]
+    Terrain(#[from] SourceFailed),
     /// The contents make no sense.
     #[error("it's damaged: {0}")]
     Damaged(String),

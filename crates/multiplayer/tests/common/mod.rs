@@ -11,7 +11,6 @@ use std::{
 
 use bevy::{math::DVec3, prelude::*, state::app::StatesPlugin, time::TimeUpdateStrategy};
 use bytes::Bytes;
-use nice_voxels_base::terrain::Hills;
 use nice_voxels_modding::{Game, ModdingPlugin, registered_by};
 use nice_voxels_multiplayer::{
     client::{
@@ -247,16 +246,20 @@ pub fn fixed_time(app: &mut App, step: Duration) {
 }
 
 /// The terrain of the servers here.
-pub fn terrain() -> Hills {
+pub fn terrain() -> Box<dyn ChunkSource> {
     hills(RELIEF)
 }
 
+/// The height of the untouched ground there.
+pub fn ground(x: i32, z: i32) -> i32 {
+    nice_voxels_world::ground(&*terrain(), x, z)
+}
+
 /// Terrain like that of the servers here, but with another relief.
-pub fn hills(relief: f32) -> Hills {
+pub fn hills(relief: f32) -> Box<dyn ChunkSource> {
     let registry = registry();
-    let materials = ["base:stone", "base:dirt", "base:grass", "base:snow"];
-    let numbers = materials.map(|id| registry.materials().number(id).unwrap());
-    Hills::new(SEED, relief, numbers)
+    let generator = registry.default_generator();
+    generator.build(SEED, relief, registry.materials())
 }
 
 /// The voxels of every chunk either world stores are the same in both, at every level of detail.
@@ -281,9 +284,10 @@ impl Random {
     }
 
     /// A random edit near the ground, within `spread` voxels of the origin.
-    pub fn command(&mut self, terrain: &Hills, spread: i32) -> EditCommand {
+    pub fn command(&mut self, terrain: &dyn ChunkSource, spread: i32) -> EditCommand {
         let (x, z) = (self.next(spread), self.next(spread));
-        let at = ivec3(x, terrain.height(x, z) + self.next(12) - 6, z);
+        let ground = nice_voxels_world::ground(terrain, x, z);
+        let at = ivec3(x, ground + self.next(12) - 6, z);
         let shape = match self.next(2) {
             0 => EditShape::Voxel(at),
             _ => EditShape::block_at(at),
@@ -302,7 +306,7 @@ pub fn prepare(server: &mut App, seed: u64, count: usize, spread: i32) {
     let mut world = server.world_mut().resource_mut::<ServerWorld>();
     let mut random = Random(seed);
     for _ in 0..count {
-        world.apply(&random.command(&terrain, spread));
+        world.apply(&random.command(&*terrain, spread));
     }
 }
 
@@ -391,7 +395,7 @@ pub fn place(i: i32) -> EditCommand {
 
 /// The lowest corner of the pillar by [`place`].
 pub fn pillar() -> IVec3 {
-    ivec3(4, terrain().height(4, 4) + 12, 4)
+    ivec3(4, ground(4, 4) + 12, 4)
 }
 
 /// How many of the edits by [`place`] a world has. None may be missing before the last.

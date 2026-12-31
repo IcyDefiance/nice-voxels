@@ -147,20 +147,17 @@ fn linear([r, g, b]: [u8; 3]) -> [u8; 4] {
 #[cfg(test)]
 mod tests {
     use bevy::mesh::VertexAttributeValues;
-    use nice_voxels_base::terrain::Hills;
     use nice_voxels_modding::registered_by;
-    use nice_voxels_world::{
-        CHUNK_SIZE, Chunk, ChunkMesher, ChunkPos, ChunkSource, FaceMask, border_masks,
-    };
+    use nice_voxels_world::{CHUNK_SIZE, Chunk, ChunkMesher, ChunkPos, FaceMask, border_masks};
 
     use super::*;
 
     /// A chunk on the ground, and what's around it.
     fn ground() -> (Chunk, [FaceMask; 6]) {
-        let terrain = Hills::new(1, 30.0, [2, 3, 4, 5].map(Voxel::from_number));
-        let y = terrain.height(0, 0).div_euclid(CHUNK_SIZE as i32);
+        let terrain = crate::session::test_terrain(1, 30.0);
+        let y = nice_voxels_world::ground(&*terrain, 0, 0).div_euclid(CHUNK_SIZE as i32);
         let pos = ChunkPos::new(0, y, 0);
-        (terrain.chunk(0, pos), border_masks(&terrain, 0, pos, 2))
+        (terrain.chunk(0, pos), border_masks(&*terrain, 0, pos, 2))
     }
 
     fn materials() -> MaterialRegistry {

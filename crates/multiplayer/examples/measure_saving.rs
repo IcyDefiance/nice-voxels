@@ -42,7 +42,7 @@ fn main() {
 fn random_edits(count: usize, spread: i32) -> Vec<EditCommand> {
     let (terrain, mut random) = (terrain(), Random(1));
     (0..count)
-        .map(|_| random.command(&terrain, spread))
+        .map(|_| random.command(&*terrain, spread))
         .collect()
 }
 

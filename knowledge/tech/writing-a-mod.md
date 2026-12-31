@@ -6,12 +6,14 @@ tags: [modding, materials, terrain]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/modding
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-25T22:30:17Z"
+  at: "2026-12-31T19:47:11Z"
 ---
 
 # Overview
 
-A mod is a crate with a Bevy plugin, compiled into the game and the server program. It can register materials and terrain generators so far. [The decision](/decisions/mods.md) says why it works this way. `crates/base`, with the game's own materials and hills, is a complete example.
+A mod is a crate with a Bevy plugin, compiled into the game and the server program. It can register materials and terrain generators so far. [The decision](/decisions/mods.md) says why it works this way. `crates/base` has the game's own materials and hills.
+
+**This will change:** all mods will become [wasm modules](/decisions/wasm-mods.md). Terrain can be one already, as the hills in `mods/hills` are; see [below](#terrain-as-a-wasm-module).
 
 # A small mod
 
@@ -81,7 +83,7 @@ impl ChunkSource for Plains {
 
 #[test]
 fn the_terrain_stays_the_same() {
-    let fingerprint = plains().fingerprint();
+    let fingerprint = plains().fingerprint().unwrap();
     assert_eq!(fingerprint, 0x973E_5F66_AEF6_2489, "{fingerprint:#x}");
 }
 ```
@@ -94,6 +96,15 @@ To put it in the game:
 4. To use its terrain for new worlds, set `default_generator` to `"plains:flat"` there. Worlds that exist keep theirs.
 
 The new material goes into worlds that exist too. There's no way yet to pick any but the first eight materials in the game.
+
+# Terrain as a wasm module
+
+`mods/hills` is the example, and the docs of `crates/wasm-guest` explain the rest. In short:
+
+* The crate is a `cdylib` that depends on `nice-voxels-wasm-guest`, not on Bevy. It implements `Terrain` and says `terrain!(MyTerrain);`.
+* `crates/base/build.rs` shows how to build it with the game, and `crates/base/src/terrain.rs` how to register it: `Program::new(module)`, then `program.generator(id, materials)`.
+* Each thread has a copy of the terrain. Put what takes long to work out in a `Cache`, which all of them share.
+* If it panics or takes more than 5 s to answer, the game closes the world and says why.
 
 # What must stay the same
 

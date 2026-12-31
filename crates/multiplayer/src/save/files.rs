@@ -182,6 +182,9 @@ impl WorldFiles {
     }
 
     /// Writes a new save with everything in the journal, which is no longer used after that.
+    ///
+    /// If the terrain fails, `save` has nonsense in it from then on. So this never writes again, and the
+    /// journal goes on.
     fn write_save(&mut self) -> Result<(), SaveError> {
         // The game is running, so leave most threads to it.
         let threads = (rayon::current_num_threads() / 4).max(1);
@@ -193,6 +196,9 @@ impl WorldFiles {
 
         pool.install(|| replay(&*self.terrain, &mut self.save.chunks, &self.journaled))
             .map_err(|e| SaveError::Damaged(e.to_string()))?;
+        if let Some(failure) = self.terrain.failure() {
+            return Err(failure.into());
+        }
         self.journaled.clear();
 
         let old_header = self.save.header.clone();
@@ -283,6 +289,9 @@ pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), 
     let damaged = |error| SaveError::Damaged(format!("{error}"));
     replay(&*terrain, &mut save.chunks, edits).map_err(damaged)?;
     let world = EditedWorld::from_diffs(generate(), save.chunks.clone()).map_err(damaged)?;
+    if let Some(failure) = terrain.failure().or_else(|| world.failure()) {
+        return Err(failure.into());
+    }
 
     // Everything is fine, so files may change from here on.
     let mut notices = Vec::new();

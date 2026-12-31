@@ -4,16 +4,21 @@
 
 use bevy::math::ivec3;
 use divan::Bencher;
-use nice_voxels_base::terrain::Hills;
-use nice_voxels_world::{CHUNK_SIZE, ChunkMesher, ChunkPos, ChunkSource, Voxel};
+use nice_voxels_base::{blocks, terrain::hills};
+use nice_voxels_modding::MaterialRegistry;
+use nice_voxels_world::{CHUNK_SIZE, ChunkMesher, ChunkPos, ChunkSource, Voxel, ground};
 
 fn main() {
     divan::main();
 }
 
 /// Terrain with 30 m of relief.
-fn hills() -> Hills {
-    Hills::new(1, 30.0, [1, 2, 3, 4].map(Voxel::from_number))
+fn new_terrain() -> Box<dyn ChunkSource> {
+    let mut materials = MaterialRegistry::default();
+    for material in blocks::materials() {
+        materials.register(material).expect("each has its own id");
+    }
+    hills().build(1, 30.0, &materials)
 }
 
 /// Edits as the game makes them: through [`EditCommand`]s on terrain plus edits, remeshing the
@@ -27,7 +32,7 @@ mod command {
 
     use super::*;
 
-    const STONE: Voxel = Voxel::from_number(1);
+    const STONE: Voxel = Voxel::from_number(2);
     /// The coarsest level of a 16.4 km view.
     const TOP_LEVEL: u32 = 7;
 
@@ -42,15 +47,15 @@ mod command {
 
     /// Terrain without edits, and where each case edits: just above the ground.
     fn setup(case: Case) -> (EditedWorld, EditShape) {
-        let terrain = hills();
+        let terrain = new_terrain();
         let size = CHUNK_SIZE as i32;
-        let above = |x, z| ivec3(x, terrain.height(x, z) + 1, z);
+        let above = |x, z| ivec3(x, ground(&*terrain, x, z) + 1, z);
         let shape = match case {
             Case::VoxelInside => EditShape::Voxel(above(31, 31)),
             Case::VoxelOnFace => EditShape::Voxel(above(size - 1, 31)),
             Case::BlockAtCorner => {
                 // The 1 m cell around the corner of chunks (0..2)³ in the layer at the ground.
-                let ground = terrain.height(size, size);
+                let ground = ground(&*terrain, size, size);
                 let k = ground.div_euclid(2 * size) * 2 + 1;
                 EditShape::block_at(ivec3(size, k * size, size))
             }
@@ -140,14 +145,14 @@ mod terrain {
     /// no edits of its own starts with this.
     #[divan::bench]
     fn generate_surface_chunk(bencher: Bencher) {
-        let terrain = hills();
-        let y = terrain.height(31, 31).div_euclid(CHUNK_SIZE as i32);
+        let terrain = new_terrain();
+        let y = ground(&*terrain, 31, 31).div_euclid(CHUNK_SIZE as i32);
         bencher.bench_local(|| terrain.chunk(0, ChunkPos::new(0, y, 0)));
     }
 
     /// Happens once when the game or a server starts using worlds.
     #[divan::bench]
     fn fingerprint() -> u64 {
-        nice_voxels_base::terrain::hills().fingerprint()
+        hills().fingerprint().expect("the hills work")
     }
 }

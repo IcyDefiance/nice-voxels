@@ -449,15 +449,19 @@ fn transform(node: Node) -> Transform {
 #[cfg(test)]
 mod tests {
     use bevy::{platform::collections::HashSet, state::app::StatesPlugin};
-    use nice_voxels_base::terrain::Hills;
     use nice_voxels_world::{EditCommand, EditOp, EditShape, EditedWorld, Voxel, VoxelPos};
 
     use super::*;
+    use crate::session::test_terrain;
 
     const STONE: Voxel = Voxel::from_number(2);
 
-    fn terrain() -> Hills {
-        Hills::new(1, 30.0, [2, 3, 4, 5].map(Voxel::from_number))
+    fn terrain() -> Box<dyn ChunkSource> {
+        test_terrain(1, 30.0)
+    }
+
+    fn ground(x: i32, z: i32) -> i32 {
+        nice_voxels_world::ground(&*terrain(), x, z)
     }
 
     /// Gameplay in a small world, with the camera on the ground and nothing loaded yet.
@@ -477,7 +481,7 @@ mod tests {
             .add_plugins(plugin);
         app.finish();
         app.cleanup();
-        let ground = terrain().height(0, 0) as f32 * VOXEL_SIZE_F32;
+        let ground = ground(0, 0) as f32 * VOXEL_SIZE_F32;
         app.world_mut()
             .spawn((Camera3d::default(), Transform::from_xyz(0.0, ground, 0.0)));
         app
@@ -621,7 +625,7 @@ mod tests {
         let mut app = app();
         settle(&mut app);
         let before = chunk_entities(&mut app);
-        let top = ivec3(0, terrain().height(0, 0) - 1, 0);
+        let top = ivec3(0, ground(0, 0) - 1, 0);
         // Digging down from the corner, one voxel each frame.
         for depth in 0..3 {
             edit(&mut app, top - IVec3::Y * depth, EditOp::Remove);
@@ -643,7 +647,7 @@ mod tests {
     fn edits_high_above_the_ground_show() {
         let mut app = app();
         settle(&mut app);
-        let sky = ivec3(5, terrain().height(0, 0) + 200, 5);
+        let sky = ivec3(5, ground(0, 0) + 200, 5);
         let node = Node {
             level: 0,
             pos: nice_voxels_world::split(sky).0,
@@ -693,7 +697,7 @@ mod tests {
         let mut count = 0;
         for node in nodes.iter().filter(|node| node.level == 0) {
             let middle = node.origin() + 31;
-            let ground = terrain().height(middle.x, middle.z) - depth;
+            let ground = ground(middle.x, middle.z) - depth;
             if (ground - middle.y).abs() < 30 {
                 edit(app, middle.with_y(ground), EditOp::Remove);
                 count += 1;

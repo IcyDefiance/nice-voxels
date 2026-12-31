@@ -101,7 +101,7 @@ impl ServerThread {
     }
 
     /// Stops the server and waits for it to save. If the last edits couldn't be saved, or the server
-    /// had crashed, says so in whole sentences.
+    /// had crashed or stopped by itself, says so in whole sentences.
     pub fn stop(mut self) -> Result<(), String> {
         self.join()
     }
@@ -109,9 +109,7 @@ impl ServerThread {
     fn join(&mut self) -> Result<(), String> {
         self.stop = None;
         match self.thread.take().map(JoinHandle::join) {
-            Some(Ok(Err(error))) => Err(format!(
-                "The last changes to the world weren't saved: {error}"
-            )),
+            Some(Ok(result)) => result,
             Some(Err(_)) => {
                 let mut error = "The server crashed.".to_string();
                 // Its thread still saved the world when dropping it.
@@ -122,7 +120,7 @@ impl ServerThread {
                 }
                 Err(error)
             }
-            Some(Ok(Ok(()))) | None => Ok(()),
+            None => Ok(()),
         }
     }
 }

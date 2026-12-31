@@ -224,6 +224,14 @@ fn return_to_title(
     }
 }
 
+/// The game's terrain, for tests that don't need a server.
+#[cfg(test)]
+pub fn test_terrain(seed: u64, relief: f32) -> Box<dyn nice_voxels_world::ChunkSource> {
+    let registry = nice_voxels_modding::registered_by(nice_voxels_mods::plugin);
+    let generator = registry.default_generator();
+    generator.build(seed, relief, registry.materials())
+}
+
 /// Runs a real server and connects to it, for tests of anything that needs a world.
 #[cfg(test)]
 pub fn test_app() -> App {

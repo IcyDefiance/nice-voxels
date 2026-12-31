@@ -6,12 +6,12 @@ tags: [modding, wasm, bevy, ecs]
 status: draft
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-31T19:19:27Z"
+  at: "2026-12-31T19:47:11Z"
 ---
 
 # Status
 
-Decided by the maintainer on 2026-12-31: **a native engine, with all mods as wasm.** Nothing is built yet. Until it is, mods work as in [Mods, materials and generators](/decisions/mods.md). The goal is [issue 49](https://github.com/IcyDefiance/nice-voxels/issues/49): players can safely join any server and get its mods.
+Decided by the maintainer on 2026-12-31: **a native engine, with all mods as wasm.** [The terrain is](/tech/wasm-terrain.md#in-the-game); it was the first step. Everything else still works as in [Mods, materials and generators](/decisions/mods.md). The goal is [issue 49](https://github.com/IcyDefiance/nice-voxels/issues/49): players can safely join any server and get its mods.
 
 Also decided, at least for now: what a mod shares between threads never changes once stored. See [Terrain as a wasm module](/tech/wasm-terrain.md), which has the measurements.
 

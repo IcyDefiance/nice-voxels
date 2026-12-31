@@ -82,7 +82,7 @@ fn measure_delay() {
         apps.iter().all(|c| is_playing(c))
     });
 
-    let at = ivec3(0, terrain().height(0, 0) + 10, 0);
+    let at = ivec3(0, ground(0, 0) + 10, 0);
     let mut random = Random(3);
     let mut times = Vec::new();
     for i in 0..300 {

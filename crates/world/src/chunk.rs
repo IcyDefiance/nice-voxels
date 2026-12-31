@@ -10,6 +10,7 @@
 use std::array;
 use std::iter::repeat_n;
 
+use bytemuck::TransparentWrapper;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 
@@ -188,6 +189,11 @@ impl Chunk {
         }))
     }
 
+    /// [`from_dense`](Self::from_dense) with the numbers of the voxels.
+    pub fn from_numbers(numbers: &[u16]) -> Self {
+        Self::from_dense(TransparentWrapper::wrap_slice(numbers))
+    }
+
     /// The voxel at `pos`.
     #[inline]
     pub fn get(&self, pos: LocalPos) -> Voxel {
@@ -315,6 +321,17 @@ impl Chunk {
         match self {
             Chunk::Uniform(_) => 1,
             Chunk::Paletted(paletted) => paletted.counts.iter().filter(|&&c| c > 0).count(),
+        }
+    }
+
+    /// Whether every voxel's material passes `is_known`, which is asked once for each material.
+    pub fn has_only(&self, is_known: impl Fn(Voxel) -> bool) -> bool {
+        match self {
+            Chunk::Uniform(voxel) => is_known(*voxel),
+            Chunk::Paletted(paletted) => {
+                let mut used = paletted.palette.iter().zip(&paletted.counts);
+                used.all(|(&voxel, &count)| count == 0 || is_known(voxel))
+            }
         }
     }
 
