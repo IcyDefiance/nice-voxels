@@ -102,6 +102,21 @@ impl EditedWorld {
         self.read_edits().len()
     }
 
+    /// Whether at most `max` full-detail chunks are edited after `command`. Always true if it only
+    /// touches chunks that are edited already.
+    pub fn has_room_for(&self, command: &EditCommand, max: usize) -> bool {
+        let edits = self.read_edits();
+        let (first, end) = command.shape.bounds();
+        let is_new = |&pos: &ChunkPos| !edits.contains_key(&Node { level: 0, pos });
+        let new = chunks_in(first, end).filter(is_new).count();
+
+        // Counting takes a while, so only do it once that many are edited over all levels.
+        if new == 0 || edits.len() + new <= max {
+            return true;
+        }
+        edits.keys().filter(|node| node.level == 0).count() + new <= max
+    }
+
     /// Every edited chunk, at every level, in no particular order.
     pub fn edited_nodes(&self) -> Vec<Node> {
         self.read_edits().keys().copied().collect()
@@ -1064,5 +1079,23 @@ pub(crate) mod tests {
         }
         let counts = check_affected(&EditedWorld::new(terrain), &commands);
         assert!(counts[1] > 0, "{counts:?}");
+    }
+
+    #[test]
+    fn room_is_counted_in_full_detail_chunks() {
+        let world = EditedWorld::new(Flat(0));
+        let block = |x| place(EditShape::Block(ivec3(x, 100, 0)), STONE);
+        assert!(!world.has_room_for(&block(0), 0));
+        assert!(world.has_room_for(&block(0), 1));
+        world.apply(&block(0));
+        assert!(world.edited_count() > 2, "coarser ones too");
+
+        // The same chunk, another one, and two at once.
+        let voxel = |x| place(EditShape::Voxel(ivec3(x, 400, 0)), STONE);
+        assert!(world.has_room_for(&voxel(5), 1));
+        assert!(!world.has_room_for(&voxel(62), 1));
+        assert!(world.has_room_for(&voxel(62), 2));
+        assert!(!world.has_room_for(&block(46), 2), "from 184 to 187");
+        assert!(world.has_room_for(&block(46), 3));
     }
 }

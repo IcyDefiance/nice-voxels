@@ -17,8 +17,8 @@ use nice_voxels_modding::{Material, RegisterExt};
 use nice_voxels_multiplayer::{
     link::{LocalEnd, local_link},
     protocol::{
-        ActionMessage, Goodbye, Hello, JoinProgress, MAX_SERVER_MESSAGE, MoveMessage, PlayerId,
-        PlayerPose, WorldMessage,
+        ActionMessage, Goodbye, Hello, JoinProgress, MAX_EDITED_CHUNKS, MAX_SERVER_MESSAGE,
+        MoveMessage, PlayerId, PlayerPose, WorldMessage,
     },
     server::{self, EditLimits, ServerConfig, ServerWorld},
 };
@@ -158,6 +158,7 @@ fn edits_are_limited() {
             burst: 5.0,
             reach: true,
             keep_clear: true,
+            ..default()
         },
         ..closed_config()
     };
@@ -198,6 +199,47 @@ fn edits_are_limited() {
         .collect();
     let expected: Vec<_> = (1..10).map(|id| (id, id == 4 || id == 5)).collect();
     assert_eq!(answers, expected);
+}
+
+/// Otherwise it would get so large that nobody could join it any more.
+#[test]
+fn a_full_world_only_changes_where_it_was_edited() {
+    let config = ServerConfig {
+        edit_limits: EditLimits {
+            chunks: 2,
+            ..EditLimits::NONE
+        },
+        ..closed_config()
+    };
+    let (mut end, server_end) = local_link();
+    let mut server = server::build(&config, [server_end]).unwrap();
+    send(&end, HELLO, &hello(&server));
+    let sky = |chunk: i32, x: i32| wood_at(ivec3(chunk * 62 + x, 1000, 0));
+    let remove = EditCommand {
+        op: EditOp::Remove,
+        ..sky(0, 1)
+    };
+    let edits = [
+        sky(0, 1),
+        sky(1, 1),
+        sky(2, 1),
+        sky(1, 2),
+        remove,
+        sky(3, 1),
+    ];
+    for (id, command) in (0..).zip(edits) {
+        send(&end, ACTION, &ActionMessage::Edit { id, command });
+    }
+    update(&mut server, 5);
+    let refused: Vec<u32> = receive::<WorldMessage>(&mut end, WORLD)
+        .into_iter()
+        .filter_map(|message| match message {
+            WorldMessage::EditRefused { id } => Some(id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(refused, [2, 5]);
+    assert_eq!(server_world(&server).edited_full_detail().len(), 2);
 }
 
 /// Has a material that only generators can use.
@@ -615,6 +657,54 @@ fn impossible_messages_end_the_session() {
 }
 
 /// The server's game and version are right, but its terrain or materials aren't.
+#[test]
+fn a_server_cant_fill_the_memory_of_a_playing_client() {
+    let (client, end) = local_link();
+    let mut app = join_local(client);
+    let start = Start::default().message();
+    send(&end, WORLD, &start);
+    run_until("playing", &mut [&mut app], |apps| is_playing(apps[0]));
+    let world = client_world(&app);
+    // Above each other, as working out the ground below takes a while.
+    let sky = |chunk: usize| ivec3(0, 1000 + chunk as i32 * 62, 0);
+
+    let mut number = 0;
+    let mut fill = |app: &mut App, chunks: std::ops::Range<usize>| {
+        for chunk in chunks {
+            // Without its voxel again, the chunk hardly takes memory.
+            for op in [EditOp::Place(WOOD), EditOp::Remove] {
+                let mut message = edit_by_other(number, sky(chunk));
+                if let WorldMessage::Edit { command, .. } = &mut message {
+                    command.op = op;
+                }
+                send(&end, WORLD, &message);
+                number += 1;
+            }
+            if chunk % 1000 == 0 {
+                app.update();
+            }
+        }
+        update(app, 5);
+    };
+    fill(&mut app, 0..MAX_EDITED_CHUNKS);
+    assert_eq!(world.edited_count(), MAX_EDITED_CHUNKS);
+
+    // The player can still edit those chunks, but no others.
+    let (old, new) = (sky(5), sky(MAX_EDITED_CHUNKS));
+    edit(&mut app, wood_at(old));
+    edit(&mut app, wood_at(new));
+    app.update();
+    assert_eq!(world.voxel(0, old), WOOD);
+    assert_ne!(world.voxel(0, new), WOOD);
+
+    // A little more is fine, as clients may keep chunks that the server doesn't.
+    fill(&mut app, MAX_EDITED_CHUNKS..MAX_EDITED_CHUNKS + 1024);
+    assert_eq!(ended(&app), None);
+    fill(&mut app, MAX_EDITED_CHUNKS + 1024..MAX_EDITED_CHUNKS + 1025);
+    let reason = run_until_ended(&mut [&mut app]);
+    assert_eq!(reason, "Disconnected: the server's world is too large.");
+}
+
 #[test]
 fn other_terrain_or_materials_end_the_session() {
     let Start {

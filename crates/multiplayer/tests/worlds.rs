@@ -105,8 +105,7 @@ fn predictions_end_up_right_despite_delays() {
         let edit_limits = EditLimits {
             rate: 0.0,
             burst: if seed % 2 == 0 { f32::INFINITY } else { 60.0 },
-            reach: false,
-            keep_clear: false,
+            ..EditLimits::NONE
         };
         let config = ServerConfig {
             edit_limits,

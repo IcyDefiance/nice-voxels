@@ -63,6 +63,16 @@ fn insert_loaded_resources(world: &mut World) {
     world.resource_mut::<LoadingResources>().0 = still_loading;
 }
 
+/// Loads assets in tests. Doesn't watch for changes, as Bevy would watch every folder in the
+/// repository for each test, and the system only allows so many.
+#[cfg(test)]
+pub fn test_assets() -> AssetPlugin {
+    AssetPlugin {
+        watch_for_changes_override: Some(false),
+        ..default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use bevy::audio::AudioLoader;
@@ -87,7 +97,7 @@ mod tests {
     fn missing_files_dont_keep_anyone_waiting() {
         for (file, exists) in [("button_click.ogg", true), ("missing.ogg", false)] {
             let mut app = App::new();
-            app.add_plugins((MinimalPlugins, AssetPlugin::default(), plugin))
+            app.add_plugins((MinimalPlugins, test_assets(), plugin))
                 .init_asset::<AudioSource>()
                 .init_asset_loader::<AudioLoader>()
                 .insert_resource(File(file))

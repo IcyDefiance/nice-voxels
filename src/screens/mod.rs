@@ -37,14 +37,18 @@ pub mod tests {
     /// The game's screens and menus, without a window.
     pub fn app() -> App {
         test_app_with(|app: &mut App| {
-            app.add_plugins((AssetPlugin::default(), ScenePlugin, asset_tracking::plugin))
-                .init_asset::<Font>()
-                .init_asset::<Image>()
-                .init_asset::<AudioSource>()
-                .init_resource::<ButtonInput<KeyCode>>()
-                .init_resource::<GlobalVolume>()
-                .init_state::<Pause>()
-                .add_plugins((super::plugin, menus::plugin));
+            app.add_plugins((
+                asset_tracking::test_assets(),
+                ScenePlugin,
+                asset_tracking::plugin,
+            ))
+            .init_asset::<Font>()
+            .init_asset::<Image>()
+            .init_asset::<AudioSource>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<GlobalVolume>()
+            .init_state::<Pause>()
+            .add_plugins((super::plugin, menus::plugin));
         })
     }
 

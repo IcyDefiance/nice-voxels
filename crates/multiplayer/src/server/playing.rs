@@ -10,7 +10,7 @@ use super::{ServerWorld, to_client};
 use crate::{
     link::server::LocalClient,
     movement::SimulatedPlayer,
-    protocol::{ActionMessage, PlayerId, PlayerPose, WorldMessage},
+    protocol::{ActionMessage, MAX_EDITED_CHUNKS, PlayerId, PlayerPose, WorldMessage},
 };
 
 /// Time between saving where the world's owner is, if they moved.
@@ -27,6 +27,8 @@ pub struct EditLimits {
     pub reach: bool,
     /// Whether players can't place anything where someone stands.
     pub keep_clear: bool,
+    /// Full-detail chunks that can be edited in the world, by everyone together.
+    pub chunks: usize,
 }
 
 impl Default for EditLimits {
@@ -36,6 +38,7 @@ impl Default for EditLimits {
             burst: 40.0,
             reach: true,
             keep_clear: true,
+            chunks: MAX_EDITED_CHUNKS,
         }
     }
 }
@@ -47,6 +50,7 @@ impl EditLimits {
         burst: f32::INFINITY,
         reach: false,
         keep_clear: false,
+        chunks: usize::MAX,
     };
 }
 
@@ -176,7 +180,11 @@ pub(super) fn play(
             everyone[i].1 = joined.body.pose();
 
             let allowed = joined.may_edit(&command, &limits, registry.materials(), &everyone);
-            let number = if allowed {
+            let has_room = allowed && world.has_room_for(&command, limits.chunks);
+            if allowed && !has_room {
+                warn_once!("The world is full: no more chunks can be edited");
+            }
+            let number = if has_room {
                 server.apply(&command)
             } else {
                 None
