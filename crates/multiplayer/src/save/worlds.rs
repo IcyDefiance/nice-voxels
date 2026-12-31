@@ -49,7 +49,9 @@ impl Listed {
     /// When it was last played, in local time.
     pub fn last_played_text(&self) -> String {
         let time = self.last_played.and_then(|t| Timestamp::try_from(t).ok());
-        time.map_or("at an unknown time".into(), backups::local_time)
+        time.map_or("at an unknown time".into(), |time| {
+            backups::local_time(time, "%Y-%m-%d %H:%M")
+        })
     }
 }
 
@@ -224,8 +226,11 @@ impl Worlds {
     }
 
     /// Goes back to a backup of a world. The world as it was becomes a backup too, so this can be
-    /// undone. Refuses if the world is open. If the backup is damaged, nothing changes.
-    pub fn restore(&self, folder: &Path, backup: &Backup) -> Result<(), SaveError> {
+    /// undone. Returns the header of the restored save.
+    ///
+    /// Refuses if the world is open, or if checksums show that the backup is damaged. Nothing has
+    /// changed after an error, except after [`SaveError::PartlyRestored`].
+    pub fn restore(&self, folder: &Path, backup: &Backup) -> Result<Header, SaveError> {
         backups::restore(folder, backup, &self.registry, Timestamp::now())
     }
 

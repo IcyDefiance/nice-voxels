@@ -10,7 +10,7 @@ use crate::{
     protocol::PlayerPose,
     save::{
         SaveError, backups,
-        files::Loaded,
+        files::{JOURNAL, Loaded, SAVE},
         saver::{Problem, Saver},
     },
 };
@@ -19,9 +19,10 @@ use crate::{
 fn cant_load(folder: &Path, error: &SaveError) -> String {
     let backups = folder.join(backups::FOLDER);
     let hint = match error {
-        SaveError::NotASave | SaveError::Damaged(_) if backups.exists() => {
+        SaveError::NotASave | SaveError::Damaged(_) if !backups::list(folder).is_empty() => {
             format!(
-                " The game's list of worlds can restore its backups, which are in {}.",
+                " Its backups are in {}. To go back to one, use the game's list of worlds. Or move \
+                 {SAVE} and {JOURNAL} away, and copy the backup to {SAVE}.",
                 backups.display()
             )
         }
@@ -136,5 +137,24 @@ impl ServerWorld {
     pub(super) fn finish_saving(&mut self) -> Result<(), String> {
         self.save_owner();
         self.saver.take().map_or(Ok(()), Saver::finish)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    #[test]
+    fn a_damaged_worlds_backups_are_only_mentioned_if_there_are_any() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join(backups::FOLDER);
+        fs::create_dir(&folder).unwrap();
+        let mentioned =
+            || cant_load(temp.path(), &SaveError::NotASave).contains(folder.to_str().unwrap());
+        assert!(!mentioned());
+        fs::write(folder.join("2026-03-02T12-00-00Z.save"), "").unwrap();
+        assert!(mentioned());
     }
 }

@@ -6,7 +6,7 @@ tags: [saving, architecture, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/multiplayer/src/save
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-31T01:48:24Z"
+  at: "2026-12-31T04:12:43Z"
 ---
 
 # Overview
@@ -54,7 +54,7 @@ Coarse chunks aren't saved; `EditedWorld::from_diffs` rebuilds them.
 # Damaged files and versions
 
 * Every part has a checksum, and every value is checked before use, as files may come from someone else.
-* Damage anywhere but in an unfinished last batch is an error. Nothing on the disk is changed, and the message says where the backups are.
+* Damage anywhere but in an unfinished last batch is an error. Nothing on the disk is changed, and the message says where the backups are and how to go back to one.
 * The format version is `format::VERSION`. Other versions and unknown sections are refused, so an older game can't drop data it doesn't know.
 * A world is also refused, with a message naming the cause, if the game doesn't have its generator, or if the generator makes different terrain now.
 * **Raise the version when the layout changes, or when `EditedWorld::apply` does something else with the same edit,** as journals are replayed with it. The test `the_layout_stays_the_same` compares the written bytes with a stored checksum, and says what to do when it fails. It doesn't notice a change in `EditedWorld::apply`.
@@ -80,11 +80,12 @@ Edits in a journal are only renumbered and checked if it continues the save. Oth
 
 # Restoring a backup
 
-The **Backups** button in the list of worlds opens a menu with a world's backups, newest first, and a Restore button for each. Worlds that can't be played have it too, if they have backups. `Worlds::restore` does the work:
+The **Backups** button in the list of worlds opens a menu with a world's backups, newest first, and a Restore button for each, which asks before it does anything. Worlds that can't be played have it too, if they have backups. `Worlds::restore` does the work:
 
-1. It locks the world, so a world that's open is refused, and checks the backup. If either fails, nothing changes.
-2. It copies the save and journal to a `replaced-` folder, which is a backup like any other. Restoring that one undoes it.
-3. It replaces the save, and then replaces or removes the journal. After a crash in between, the originals are in the `replaced-` folder.
+1. It locks the world, so a world that's open is refused, and checks the backup's checksums. If either fails, nothing changes. A file made to have the right checksums but impossible contents gets through, and is only refused when the world is opened.
+2. It copies the save and journal to a `replaced-` folder, which is a backup like any other. Restoring that one undoes it. If this fails, for example because the disk is full, nothing changes either.
+3. It moves files that can't be read to that folder too, so a failing disk doesn't prevent restoring.
+4. It replaces the save, and then replaces or removes the journal. If this stops halfway, the originals are in the `replaced-` folder, and restoring can be repeated. The menu says so after an error.
 
 The backup itself is only read, so it can be restored again. Those for each half hour of play can still be deleted later, as new ones are made.
 

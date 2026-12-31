@@ -40,6 +40,7 @@ pub enum Menu {
     NewWorld,
     DeleteWorld,
     Backups,
+    RestoreBackup,
     Join,
     Credits,
     Settings,
@@ -53,6 +54,7 @@ impl Menu {
             Menu::None | Menu::Main => None,
             Menu::Worlds | Menu::Join | Menu::Credits => Some(Menu::Main),
             Menu::NewWorld | Menu::DeleteWorld | Menu::Backups => Some(Menu::Worlds),
+            Menu::RestoreBackup => Some(Menu::Backups),
             Menu::Settings if screen == Screen::Title => Some(Menu::Main),
             Menu::Settings => Some(Menu::Pause),
             // Closes it.

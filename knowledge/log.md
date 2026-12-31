@@ -2,7 +2,8 @@
 
 ## 2026-12-30
 
-* **Saving**: Backups can be [restored from the list of worlds](/tech/saving.md#restoring-a-backup), also for a world that can't be played. The world as it was becomes a backup too. The steps for doing it by hand now move the journal away, as restoring the newest backup next to it changed nothing.
+* **Saving**: Backups can be [restored from the list of worlds](/tech/saving.md#restoring-a-backup), also for a world that can't be played. The world as it was becomes a backup too, and files that can't be read aren't in the way. The steps for doing it by hand now move the journal away, as restoring the newest backup next to it changed nothing.
+* **Saving**: A backup that someone named by hand, without the usual zeros in its time, no longer makes every later backup report a failure.
 
 ## 2026-12-29
 

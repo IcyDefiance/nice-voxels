@@ -1,4 +1,4 @@
-//! The menu for going back to an earlier version of a world.
+//! The menus for going back to an earlier version of a world.
 
 use std::mem;
 
@@ -12,11 +12,17 @@ use super::{go_back_on_click, worlds::ChosenWorld};
 use crate::{menus::Menu, session::SavedWorlds, theme::widget};
 
 pub(super) fn plugin(app: &mut App) {
+    app.init_resource::<ChosenBackup>();
     app.init_resource::<Outcome>();
     app.add_systems(OnEnter(Menu::Backups), spawn_backups_menu);
+    app.add_systems(OnEnter(Menu::RestoreBackup), spawn_restore_menu);
 }
 
-/// What the menu says about the last restore the next time it's drawn.
+/// The backup that the player is asked about.
+#[derive(Resource, Default)]
+struct ChosenBackup(Option<Backup>);
+
+/// What the list says about the last restore the next time it's drawn.
 #[derive(Resource, Default)]
 struct Outcome(String);
 
@@ -42,8 +48,6 @@ fn spawn_backups_menu(
         Children [
             @widget::header(title)
             --
-            @widget::label("Restoring one also backs up the world as it is now, so you can undo it.")
-            --
             @widget::label(message)
             --
             @widget::list()
@@ -63,7 +67,7 @@ fn backup_row(backup: Backup, problem: Option<SaveError>) -> impl Scene {
         .collect();
     let button = problem
         .is_none()
-        .then(|| widget::button_medium("Restore", restore(backup)));
+        .then(|| widget::button_medium("Restore", ask_to_restore(backup)));
     let button: Vec<_> = button.into_iter().collect();
     bsn! {
         @widget::list_row()
@@ -89,22 +93,62 @@ fn describe(backup: &Backup) -> String {
     }
 }
 
-/// Restores the backup, and shows the menu again with what's there now.
-fn restore(
+fn ask_to_restore(
     backup: Backup,
-) -> impl Fn(On<Activate>, Res<ChosenWorld>, Res<SavedWorlds>, ResMut<Outcome>, ResMut<NextState<Menu>>)
-+ Clone {
-    move |_, chosen, saved, mut outcome, mut next_menu| {
-        let restored = saved.get().and_then(|worlds| {
-            let restored = worlds.restore(&chosen.folder, &backup);
-            restored.map_err(|e| e.to_string())
-        });
-        outcome.0 = match restored {
-            Ok(()) => format!("Restored the backup from {}.", backup.time_text()),
-            Err(reason) => format!("It wasn't restored: {reason}"),
-        };
-        next_menu.set(Menu::Backups);
+) -> impl Fn(On<Activate>, ResMut<ChosenBackup>, ResMut<NextState<Menu>>) + Clone {
+    move |_, mut chosen, mut next_menu| {
+        chosen.0 = Some(backup.clone());
+        next_menu.set(Menu::RestoreBackup);
     }
+}
+
+fn spawn_restore_menu(mut commands: Commands, world: Res<ChosenWorld>, backup: Res<ChosenBackup>) {
+    let question = format!("Restore this backup of \"{}\"?", world.name);
+    let backup = backup.0.as_ref().map(describe).unwrap_or_default();
+    commands.spawn_scene(bsn! {
+        @widget::ui_root("Restore Backup Menu")
+        GlobalZIndex(2)
+        DespawnOnExit<Menu>(Menu::RestoreBackup)
+        Children [
+            @widget::header(question)
+            --
+            @widget::label(backup)
+            --
+            @widget::label("The world as it is now is kept as another backup.")
+            --
+            @widget::button("Restore", restore)
+            --
+            @widget::button("Back", go_back_on_click)
+        ]
+    });
+}
+
+/// Restores the backup, and returns to the list with what's there now.
+fn restore(
+    _: On<Activate>,
+    mut world: ResMut<ChosenWorld>,
+    backup: Res<ChosenBackup>,
+    saved: Res<SavedWorlds>,
+    mut outcome: ResMut<Outcome>,
+    mut next_menu: ResMut<NextState<Menu>>,
+) {
+    let Some(backup) = &backup.0 else {
+        return;
+    };
+
+    let restored = saved.get().and_then(|worlds| {
+        let restored = worlds.restore(&world.folder, backup);
+        restored.map_err(|e| e.to_string())
+    });
+    outcome.0 = match restored {
+        Ok(header) => {
+            // Until now, it may have been the folder's, as a damaged world's name can't be read.
+            world.name = header.name;
+            format!("Restored the backup from {}.", backup.time_text())
+        }
+        Err(reason) => format!("Restoring failed: {reason}"),
+    };
+    next_menu.set(Menu::Backups);
 }
 
 #[cfg(test)]
@@ -125,7 +169,7 @@ mod tests {
     fn a_broken_world_is_restored_from_a_backup() {
         let (mut app, _temp) = app_with_worlds();
         let worlds = app.world().resource::<SavedWorlds>().get().unwrap().clone();
-        let folder = worlds.create("Island", 42, 30.0).unwrap();
+        let folder = worlds.create("Island?", 42, 30.0).unwrap();
         worlds.create("No backups", 1, 30.0).unwrap();
         let save = folder.join("world.save");
         let good = fs::read(&save).unwrap();
@@ -142,18 +186,29 @@ mod tests {
 
         click(&mut app, "Backups");
         assert_eq!(menu(&app), Menu::Backups);
-        assert!(shows(&mut app, "Backups of \"Island\""));
+        assert!(shows(&mut app, "Backups of \"Island_\""), "its folder");
         assert!(shows(&mut app, "Can't be restored: "));
         assert_eq!(count(&mut app, "Restore"), 1);
+
+        // It asks first.
+        click(&mut app, "Restore");
+        assert_eq!(menu(&app), Menu::RestoreBackup);
+        assert!(shows(&mut app, "Restore this backup of \"Island_\"?"));
+        click(&mut app, "Back");
+        assert_eq!(menu(&app), Menu::Backups);
+        assert_eq!(fs::read(&save).unwrap(), b"nonsense");
+        click(&mut app, "Restore");
         click(&mut app, "Restore");
         assert_eq!(fs::read(&save).unwrap(), good);
 
-        // The menu stays, with the broken world as another backup.
+        // The broken world is in the list too now.
         assert_eq!(menu(&app), Menu::Backups);
+        assert!(shows(&mut app, "Backups of \"Island?\""));
         assert_eq!(count(&mut app, "Back"), 1);
         assert!(shows(&mut app, "Restored the backup from 2026-03-02 "));
         assert!(shows(&mut app, ", before restoring a backup"));
         assert_eq!(count(&mut app, "Restore"), 1);
+        click(&mut app, "Restore");
         click(&mut app, "Restore");
         assert_eq!(count(&mut app, "Restore"), 2);
 
@@ -164,11 +219,12 @@ mod tests {
             let _ = fs::remove_file(path.join("world.save"));
         }
         click(&mut app, "Restore");
-        assert!(shows(&mut app, "It wasn't restored: "));
+        click(&mut app, "Restore");
+        assert!(shows(&mut app, "Restoring failed: "));
         tap(&mut app, KeyCode::Escape);
         assert_eq!(menu(&app), Menu::Worlds);
         assert!(shows(&mut app, "Last played "));
         click(&mut app, "Backups");
-        assert!(!shows(&mut app, "It wasn't restored: "));
+        assert!(!shows(&mut app, "Restoring failed: "));
     }
 }

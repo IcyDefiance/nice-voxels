@@ -2,11 +2,12 @@
 //!
 //! There's a copy of the save for each half hour of play, of which old ones are deleted. The game
 //! also copies the save and journal before it changes them in a way that could lose something, and
-//! never deletes those copies.
+//! never deletes those copies. Only files that can't be read are moved there instead.
 //!
 //! Restoring only reads a backup, so it can be done again.
 
 use std::{
+    cmp::Reverse,
     collections::HashSet,
     fs, io,
     path::{Path, PathBuf},
@@ -75,9 +76,9 @@ impl Backup {
         Some(Self { time, reason, path })
     }
 
-    /// When it was made, in local time.
+    /// When it was made, in local time. Has seconds, as a world may be restored twice in a minute.
     pub fn time_text(&self) -> String {
-        local_time(self.time)
+        local_time(self.time, "%Y-%m-%d %H:%M:%S")
     }
 
     fn save(&self) -> PathBuf {
@@ -104,9 +105,9 @@ impl Backup {
 }
 
 /// A time for the player to read, in their time zone.
-pub(super) fn local_time(time: Timestamp) -> String {
+pub(super) fn local_time(time: Timestamp, format: &str) -> String {
     let local = TimeZone::system().to_datetime(time);
-    local.strftime("%Y-%m-%d %H:%M").to_string()
+    local.strftime(format).to_string()
 }
 
 /// Backs up the file `save`. Then deletes the backups that aren't worth keeping.
@@ -119,18 +120,19 @@ pub(super) fn add(world: &Path, save: &Path, now: Timestamp) -> Result<(), SaveE
     let bytes = fs::read(save).map_err(SaveError::io("Reading", save))?;
     replace(&path(world, now), &bytes)?;
 
-    for time in outdated(half_hours(world), &TimeZone::system()) {
-        let path = path(world, time);
-        fs::remove_file(&path).map_err(SaveError::io("Deleting", &path))?;
+    for backup in outdated(half_hours(world), &TimeZone::system()) {
+        let path = &backup.path;
+        fs::remove_file(path).map_err(SaveError::io("Deleting", path))?;
     }
 
     Ok(())
 }
 
-/// Copies the save and journal, or the one that exists, into a folder of their own. It's never
-/// deleted. Returns where it is.
+/// Copies those of `files` that exist into a folder of their own. It's never deleted. Returns where
+/// it is.
 pub(super) fn keep_original(
     world: &Path,
+    files: &[&str],
     reason: Reason,
     now: Timestamp,
 ) -> Result<PathBuf, SaveError> {
@@ -142,40 +144,85 @@ pub(super) fn keep_original(
 
     // Gets its name once it's complete.
     let unfinished = kept.with_extension("tmp");
-    fs::create_dir_all(&unfinished).map_err(SaveError::io("Creating", &unfinished))?;
-    for name in [SAVE, JOURNAL] {
-        let path = world.join(name);
-        if path.exists() {
-            let bytes = fs::read(&path).map_err(SaveError::io("Reading", &path))?;
-            replace(&unfinished.join(name), &bytes)?;
-        }
+    let copied = copy_files(world, files, &unfinished)
+        .and_then(|()| rename(&unfinished, &kept).map_err(SaveError::io("Writing", &kept)));
+    if let Err(error) = copied {
+        // It would only take up space, which may be what's missing.
+        let _ = fs::remove_dir_all(&unfinished);
+        return Err(error);
     }
 
-    rename(&unfinished, &kept).map_err(SaveError::io("Writing", &kept))?;
     Ok(kept)
 }
 
-/// Puts a backup in place of the world, which is kept as another backup first. Refuses if the world
-/// is open. If the backup is damaged, nothing changes.
+/// Copies those of `files` that exist from one folder to another, which is made if there is none.
+fn copy_files(from: &Path, files: &[&str], to: &Path) -> Result<(), SaveError> {
+    fs::create_dir_all(to).map_err(SaveError::io("Creating", to))?;
+
+    for name in files {
+        let path = from.join(name);
+        if path.exists() {
+            let bytes = fs::read(&path).map_err(SaveError::io("Reading", &path))?;
+            replace(&to.join(name), &bytes)?;
+        }
+    }
+
+    Ok(())
+}
+
+/// Puts a backup in place of the world, which is kept as another backup first. Returns the header of
+/// the restored save.
+///
+/// Refuses if the world is open, or if checksums show that the backup is damaged. Doesn't check
+/// everything that opening a world does. Nothing has changed after an error, except after
+/// [`SaveError::PartlyRestored`].
 pub(super) fn restore(
     world: &Path,
     backup: &Backup,
     registry: &Registry,
     now: Timestamp,
-) -> Result<(), SaveError> {
+) -> Result<Header, SaveError> {
     let _lock = files::lock(world)?;
     let path = backup.save();
     let save = fs::read(&path).map_err(SaveError::io("Reading", &path))?;
     let header = format::read_save(&save, registry)?.header;
     let journal = backup.read_journal(&header)?;
 
-    let [current_save, current_journal] = [SAVE, JOURNAL].map(|name| world.join(name));
-    if current_save.exists() || current_journal.exists() {
-        keep_original(world, Reason::Restoring, now)?;
+    // The disk may be why a backup is needed, so a file that can't be read mustn't be in the way.
+    let current = [SAVE, JOURNAL].into_iter();
+    let current = current.filter(|name| world.join(name).exists());
+    let (readable, unreadable): (Vec<_>, Vec<_>) =
+        current.partition(|name| fs::read(world.join(name)).is_ok());
+    let kept = match (&readable[..], &unreadable[..]) {
+        ([], []) => None,
+        _ => Some(keep_original(world, &readable, Reason::Restoring, now)?),
+    };
+
+    let replaced = replace_world(world, &unreadable, kept.as_deref(), &save, journal);
+    replaced.map_err(|error| SaveError::PartlyRestored {
+        kept,
+        error: error.into(),
+    })?;
+    Ok(header)
+}
+
+/// Moves the `unreadable` files to the folder `kept`, and then writes the save and journal.
+fn replace_world(
+    world: &Path,
+    unreadable: &[&str],
+    kept: Option<&Path>,
+    save: &[u8],
+    journal: Option<Vec<u8>>,
+) -> Result<(), SaveError> {
+    for name in unreadable {
+        let from = world.join(name);
+        let kept = kept.expect("there's a folder if there are files");
+        rename(&from, &kept.join(name)).map_err(SaveError::io("Moving", &from))?;
     }
 
-    replace(&current_save, &save)?;
+    replace(&world.join(SAVE), save)?;
     // The newest backup is often the same as the save, so the world's journal would continue it.
+    let current_journal = world.join(JOURNAL);
     match journal {
         Some(journal) => replace(&current_journal, &journal),
         None => remove(&current_journal),
@@ -208,11 +255,11 @@ pub fn list(world: &Path) -> Vec<Backup> {
     backups
 }
 
-/// When the backups for each half hour of play were made, newest first.
-pub(super) fn half_hours(world: &Path) -> Vec<Timestamp> {
+/// The backups for each half hour of play, newest first.
+pub(super) fn half_hours(world: &Path) -> Vec<Backup> {
     let mut backups = list(world);
     backups.retain(|backup| backup.reason == Reason::HalfHour);
-    backups.into_iter().map(|backup| backup.time).collect()
+    backups
 }
 
 /// The time in a name with this format.
@@ -234,17 +281,17 @@ fn parse_folder(name: &str) -> Option<(Timestamp, Reason)> {
 }
 
 /// The backups to delete: all but the newest, and the last of each of the most recent days.
-fn outdated(mut backups: Vec<Timestamp>, zone: &TimeZone) -> Vec<Timestamp> {
-    backups.sort_unstable_by(|a, b| b.cmp(a));
+fn outdated(mut backups: Vec<Backup>, zone: &TimeZone) -> Vec<Backup> {
+    backups.sort_unstable_by_key(|backup| Reverse(backup.time));
 
     let mut days = HashSet::new();
     let mut outdated = Vec::new();
 
-    for (index, time) in backups.into_iter().enumerate() {
-        let last_of_day = days.insert(zone.to_datetime(time).date());
+    for (index, backup) in backups.into_iter().enumerate() {
+        let last_of_day = days.insert(zone.to_datetime(backup.time).date());
 
         if index >= KEEP_NEWEST && !(last_of_day && days.len() <= KEEP_DAYS) {
-            outdated.push(time);
+            outdated.push(backup);
         }
     }
 
@@ -259,6 +306,17 @@ mod tests {
 
     fn at(text: &str) -> Timestamp {
         text.parse().unwrap()
+    }
+
+    /// When the outdated ones of backups from these times were made.
+    fn outdated_times(times: &[Timestamp], zone: &TimeZone) -> Vec<Timestamp> {
+        let backups = times.iter().map(|&time| Backup {
+            time,
+            reason: Reason::HalfHour,
+            path: PathBuf::new(),
+        });
+        let outdated = outdated(backups.collect(), zone).into_iter();
+        outdated.map(|backup| backup.time).collect()
     }
 
     #[test]
@@ -295,7 +353,7 @@ mod tests {
             let start = at(&format!("2026-03-{day:02}T08:00:00Z"));
             backups.extend((0..25).map(|i| start + (i * 30).minutes()));
         }
-        let deleted = outdated(backups.clone(), &TimeZone::UTC);
+        let deleted = outdated_times(&backups, &TimeZone::UTC);
         let mut kept = backups.clone();
         kept.retain(|time| !deleted.contains(time));
         let newest = &backups[backups.len() - 20..];
@@ -309,7 +367,7 @@ mod tests {
         // Seven days with backups, the newest of which is among the newest twenty.
         assert_eq!(older, [4, 5, 13, 14, 15, 16].map(last));
         // Nothing more to delete.
-        assert!(outdated(kept, &TimeZone::UTC).is_empty());
+        assert!(outdated_times(&kept, &TimeZone::UTC).is_empty());
     }
 
     #[test]
@@ -320,7 +378,7 @@ mod tests {
         fs::write(&save, "a save").unwrap();
         let start = at("2026-03-02T12:00:00Z");
         for i in 0..KEEP_NEWEST as i64 + 5 {
-            keep_original(world, Reason::Restoring, start + i.seconds()).unwrap();
+            keep_original(world, &[SAVE], Reason::Restoring, start + i.seconds()).unwrap();
         }
         for i in 1..=KEEP_NEWEST as i64 + 1 {
             add(world, &save, start - i.minutes()).unwrap();
@@ -330,6 +388,26 @@ mod tests {
         assert_eq!(list(world).len(), 2 * KEEP_NEWEST + 5);
     }
 
+    /// Someone may have named it by hand, without the zeros the game writes.
+    #[test]
+    fn an_outdated_backup_with_an_unusual_name_is_deleted() {
+        let temp = tempfile::tempdir().unwrap();
+        let world = temp.path();
+        let save = world.join(SAVE);
+        fs::write(&save, "a save").unwrap();
+        let unusual = world.join(FOLDER).join("2020-1-2T3-4-5Z.save");
+        fs::create_dir(world.join(FOLDER)).unwrap();
+        fs::copy(&save, &unusual).unwrap();
+        assert_eq!(half_hours(world).len(), 1);
+
+        let start = at("2026-03-02T12:00:00Z");
+        for day in 0..KEEP_NEWEST as i64 {
+            add(world, &save, start + (day * 24).hours()).unwrap();
+        }
+        assert!(!unusual.exists());
+        assert_eq!(half_hours(world).len(), KEEP_NEWEST);
+    }
+
     #[test]
     fn days_are_local() {
         let zone = TimeZone::fixed(jiff::tz::offset(-5));
@@ -337,7 +415,7 @@ mod tests {
         let mut backups = vec![at("2026-03-02T03:00:00Z"), at("2026-03-02T06:00:00Z")];
         let newer = at("2026-03-10T12:00:00Z");
         backups.extend((0..20).map(|i| newer + i.seconds()));
-        assert!(outdated(backups.clone(), &zone).is_empty());
-        assert_eq!(outdated(backups, &TimeZone::UTC).len(), 1);
+        assert!(outdated_times(&backups, &zone).is_empty());
+        assert_eq!(outdated_times(&backups, &TimeZone::UTC).len(), 1);
     }
 }

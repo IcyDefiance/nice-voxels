@@ -21,8 +21,8 @@ use super::{
 };
 use crate::protocol::PlayerPose;
 
-pub(super) const SAVE: &str = "world.save";
-pub(super) const JOURNAL: &str = "world.journal";
+pub(crate) const SAVE: &str = "world.save";
+pub(crate) const JOURNAL: &str = "world.journal";
 const LOCK: &str = "lock";
 
 /// Time between merging the journal into the save, which also makes a backup.
@@ -288,7 +288,12 @@ pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), 
     // Everything is fine, so files may change from here on.
     let mut notices = Vec::new();
     if renumbered {
-        let kept = backups::keep_original(folder, Reason::MaterialsChanged, Timestamp::now())?;
+        let kept = backups::keep_original(
+            folder,
+            &[SAVE, JOURNAL],
+            Reason::MaterialsChanged,
+            Timestamp::now(),
+        )?;
         info!(
             "The game's materials have changed since the world was saved. The original is in {}.",
             kept.display()
@@ -446,7 +451,7 @@ pub(super) fn replace(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     write().map_err(SaveError::io("Writing", path))
 }
 
-/// Renames a file or folder within its folder, and returns once that's on the disk.
+/// Renames a file or folder, and returns once the new name is on the disk.
 pub(super) fn rename(from: impl AsRef<Path>, to: &Path) -> io::Result<()> {
     fs::rename(from, to)?;
     to.parent().map_or(Ok(()), sync_folder)
