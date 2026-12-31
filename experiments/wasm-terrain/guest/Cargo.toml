@@ -1,0 +1,14 @@
+[package]
+name = "hills-guest"
+description = "The hills as a plain wasm module."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+glam = "0.33"
+hills = { path = "../hills" }
+nice-voxels-world = { path = "../../../crates/world" }

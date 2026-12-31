@@ -23,6 +23,7 @@ description: "Design intent, decisions and technical setup for Nice Voxels, a vo
 * [Saving](/decisions/saving.md) - The server saves each world as a full save plus a live journal of edits, with half-hourly backups; saves from another terrain generator are refused for now.
 * [Changing the terrain generator](/decisions/generator-changes.md) - Draft: old worlds keep the ground they were made with, while new ores can still be added to them wherever nobody has dug.
 * [Mods, materials and generators](/decisions/mods.md) - Bevy plugins register materials and terrain generators under permanent text ids, and worlds are adapted when the plugins change.
+* [Mods as wasm modules](/decisions/wasm-mods.md) - The engine stays native and all mods become wasm modules; also how they could use Bevy's entities and components, and which libraries exist.
 
 # Tech
 
@@ -35,3 +36,4 @@ description: "Design intent, decisions and technical setup for Nice Voxels, a vo
 * [Player movement](/tech/player-movement.md) - How walking, collision, prediction and corrections work, what the server refuses, measurements and known limits.
 * [Saving](/tech/saving.md) - How worlds are saved and loaded: files, crash safety, backups, versions, damaged files, measurements and known limits.
 * [Writing a mod](/tech/writing-a-mod.md) - How to add materials and terrain with a Bevy plugin, and what must stay the same once players have worlds with it.
+* [Terrain as a wasm module](/tech/wasm-terrain.md) - How fast the hills are as a wasm module, how to get chunks out of it, what limits cost, and what that means for the interface between the game and mods.

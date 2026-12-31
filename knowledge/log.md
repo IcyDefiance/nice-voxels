@@ -2,6 +2,8 @@
 
 ## 2026-12-31
 
+* **Modding**: The engine stays native and all mods [become wasm modules](/decisions/wasm-mods.md). The page also covers how they could use Bevy's ECS, and why Wasvy doesn't fit as it is.
+* **Modding**: An experiment ran the hills as a [wasm module](/tech/wasm-terrain.md). The voxels are the same, and it's as fast as native code if the game keeps the height maps. What they [share between threads](/tech/wasm-terrain.md#what-it-means-for-the-interface) would never change once stored.
 * **Code**: The rules for writing code, from the walkthrough of all existing code, are in [CODE_STANDARDS.md](https://github.com/IcyDefiance/nice-voxels/blob/main/CODE_STANDARDS.md).
 * **Vision**: Whether machines run with no player near, and whether they belong to players or teams, are [open questions](/vision/game-vision.md#open-questions).
 * **Saving**: Single backups can be [deleted from the menu](/tech/saving.md#restoring-a-backup), also damaged ones.

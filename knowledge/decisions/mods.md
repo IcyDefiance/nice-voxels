@@ -10,6 +10,8 @@ generated:
 
 # Status
 
+**To be replaced:** mods will become [wasm modules](/decisions/wasm-mods.md), decided on 2026-12-31. This page describes how they work until then.
+
 All of this is built: first in the seven pull requests under [the order of the work](#order-of-the-work), then changed as described in [the first design](#the-first-design). [Writing a mod](/tech/writing-a-mod.md) explains how to use it. Decided by the maintainer on 2026-12-24:
 
 * Mods are Bevy plugins compiled into the game, so there is no runtime loading or sandbox.

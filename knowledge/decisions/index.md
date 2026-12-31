@@ -13,3 +13,4 @@
 * [Saving](saving.md) - The server saves each world as a full save plus a live journal of edits, with half-hourly backups; saves from another terrain generator are refused for now.
 * [Changing the terrain generator](generator-changes.md) - Draft: old worlds keep the ground they were made with, while new ores can still be added to them wherever nobody has dug.
 * [Mods, materials and generators](mods.md) - Bevy plugins register materials and terrain generators under permanent text ids, and worlds are adapted when the plugins change.
+* [Mods as wasm modules](wasm-mods.md) - The engine stays native and all mods become wasm modules; also how they could use Bevy's entities and components, and which libraries exist.

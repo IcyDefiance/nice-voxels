@@ -1,0 +1,17 @@
+[package]
+name = "hills-host"
+description = "Runs the hills as wasm, and compares them with the native ones."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+hills = { path = "../hills" }
+nice-voxels-base = { path = "../../../crates/base" }
+nice-voxels-world = { path = "../../../crates/world" }
+bytemuck = "1.25"
+glam = "0.33"
+rayon = "1"
+rustc-hash = "2"
+wasmtime = "52.0.1"
+wit-component = "0.264"

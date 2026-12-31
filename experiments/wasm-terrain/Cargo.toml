@@ -1,0 +1,9 @@
+# Kept out of the game's workspace, so that nothing here becomes one of its dependencies.
+[workspace]
+members = ["guest", "guest-component", "hills", "host"]
+resolver = "3"
+
+# The same as the game's release profile, for a fair comparison.
+[profile.release]
+codegen-units = 1
+lto = "thin"

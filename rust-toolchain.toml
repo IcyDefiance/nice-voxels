@@ -12,4 +12,6 @@ components = [
     # For faster debug builds with `-Zcodegen-backend=cranelift`.
     "rustc-codegen-cranelift-preview",
 ]
+# For the experiment with wasm mods in `experiments/wasm-terrain`.
+targets = ["wasm32-unknown-unknown"]
 profile = "minimal"
