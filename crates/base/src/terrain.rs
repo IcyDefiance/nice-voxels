@@ -41,8 +41,9 @@ const HILL_RELIEF: f32 = 30.0;
 const HILL_WAVELENGTH: f32 = 250.0;
 /// Octaves in each of the hills and mountains, each half the size of the last.
 const OCTAVES: u32 = 4;
-/// Heightmaps kept in each half of the cache; each is 15 KiB.
-const CACHED_MAPS: usize = 2048;
+/// Heightmaps kept in each half of the cache; each is 15 KiB. The first view needs almost 10,000, and
+/// takes much longer if many of them are made twice.
+const CACHED_MAPS: usize = 4096;
 
 /// The terrain of one world.
 pub struct Hills {
