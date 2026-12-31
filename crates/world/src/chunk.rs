@@ -176,8 +176,9 @@ impl Chunk {
 
         let mut packed = PackedIndices::zeroed(palette.len());
 
-        for (row, values) in indices.chunks_exact(CHUNK_SIZE).enumerate() {
-            packed.pack_row(row, values.try_into().unwrap());
+        let (rows, _) = indices.as_chunks();
+        for (row, values) in rows.iter().enumerate() {
+            packed.pack_row(row, values);
         }
 
         Chunk::Paletted(Box::new(Paletted {
@@ -288,8 +289,9 @@ impl Chunk {
     pub fn unpack(&self, out: &mut [Voxel]) {
         assert_eq!(out.len(), CHUNK_VOLUME);
 
-        for (row, out) in out.chunks_mut(CHUNK_SIZE).enumerate() {
-            self.unpack_row(row % CHUNK_SIZE, row / CHUNK_SIZE, out.try_into().unwrap());
+        let (rows, _) = out.as_chunks_mut();
+        for (row, out) in rows.iter_mut().enumerate() {
+            self.unpack_row(row % CHUNK_SIZE, row / CHUNK_SIZE, out);
         }
     }
 

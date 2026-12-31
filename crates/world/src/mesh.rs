@@ -81,8 +81,9 @@ impl ChunkMesher {
                 // The border comes first, so everything is one further along.
                 let row = row_index(x + 1, y + 1);
                 let start = row * PADDED_SIZE + 1;
-                let voxels = &mut self.voxels[start..start + CHUNK_SIZE];
-                let inside = chunk.unpack_row(x, y, voxels.try_into().unwrap());
+                let voxels = self.voxels[start..].first_chunk_mut();
+                let voxels = voxels.expect("the buffer is larger than the chunk");
+                let inside = chunk.unpack_row(x, y, voxels);
                 let before = neg_z[y] >> x & 1;
                 let after = pos_z[y] >> x & 1;
 

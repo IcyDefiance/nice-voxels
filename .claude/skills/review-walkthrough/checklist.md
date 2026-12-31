@@ -11,7 +11,7 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 - [x] crates/world/src/lib.rs @ 201e4f135f11
 - [x] crates/world/src/material.rs @ 233c025fcbaf
 - [x] crates/world/src/packed.rs @ 495ed4400c2b
-- [x] crates/world/src/chunk.rs @ 94757e42c24f
+- [x] crates/world/src/chunk.rs @ 5c9e8f332170
 - [x] crates/world/src/positions.rs @ 88dec0bb99b2
 
 ## World crate: generators and meshing
@@ -20,7 +20,7 @@ Every Rust file, in review order: what a file builds on mostly comes before it. 
 - [x] crates/world/src/source.rs @ 987633d4957d
 - [x] crates/world/src/generator.rs @ 43653a1d1940
 - [x] crates/world/src/bumps.rs @ 14c40e18633c
-- [x] crates/world/src/mesh.rs @ ebd73577f3b3
+- [x] crates/world/src/mesh.rs @ 96e4a131b86f
 - [x] crates/world/src/lod.rs @ a3a0759264b7
 - [x] crates/world/src/lod_tree.rs @ a05f7eb1b7d2
 
@@ -126,10 +126,10 @@ The terrain will be replaced soon, so the review of `terrain.rs` is skipped.
 
 - [x] src/session.rs @ eb369ac129ce
 - [x] src/voxel_world/mod.rs @ a9d8f0a65652
-- [x] src/voxel_world/chunk_mesh.rs @ d4cbc7a8e01e
+- [x] src/voxel_world/chunk_mesh.rs @ 1bbbd2c9500c
 - [x] src/voxel_world/streaming.rs @ 805eaf556a11
 - [x] src/voxel_world/environment.rs @ 315ec05b405a
-- [x] src/voxel_world/benchmark.rs @ 98eae7e2a43d
+- [x] src/voxel_world/benchmark.rs @ c1e29568bb7b
 - [x] src/player/mod.rs @ ff6d0d9e4cdf
 - [x] src/player/controls.rs @ 9a3ea4dd2db1
 - [x] src/player/camera.rs @ c9498c7cb1af

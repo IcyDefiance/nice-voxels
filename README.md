@@ -18,6 +18,10 @@ The title screen lists your saved worlds, to play alone or host, and can join so
 cargo run --release -p nice-voxels-server
 ```
 
+## Contributing
+
+[`CODE_STANDARDS.md`](CODE_STANDARDS.md) says how we write code here.
+
 ## Knowledge
 
 Design intent, decisions and technical notes live in [`knowledge/`](knowledge/index.md), an

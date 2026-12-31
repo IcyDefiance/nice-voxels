@@ -111,7 +111,9 @@ fn face_normals() -> [[i16; 2]; 6] {
         mesh.compress_normals()
             .expect("the normals were just inserted in the expected format");
         match mesh.attribute(Mesh::ATTRIBUTE_NORMAL) {
-            Some(VertexAttributeValues::Snorm16x2(n)) => n[..].try_into().unwrap(),
+            Some(VertexAttributeValues::Snorm16x2(n)) => {
+                n[..].try_into().expect("there's a normal for each face")
+            }
             _ => panic!("compressed normals should be Snorm16x2"),
         }
     })
