@@ -143,8 +143,8 @@ struct Adapted {
 }
 
 impl Adapted {
-    /// Logs which materials were replaced in `save` and which components were deleted. Returns what to
-    /// tell the player, if there are any. The original world is in `kept`.
+    /// Logs which materials were replaced in `save` and which components were deleted. Returns what
+    /// to tell the player, if there are any. The original world is in `kept`.
     fn describe_lost(&self, save: &Save, kept: &Path) -> Option<String> {
         let (materials, components) = (&self.lost_materials, &self.lost_components);
         let mut lost = Vec::new();

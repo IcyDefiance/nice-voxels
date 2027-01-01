@@ -6,7 +6,7 @@ tags: [saving, architecture, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/multiplayer/src/save
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2027-01-01T21:07:41Z"
+  at: "2027-01-01T23:15:32Z"
 ---
 
 # Overview
@@ -18,6 +18,7 @@ The server saves its world; [the decision](/decisions/saving.md) says why it wor
 | `components` | What mods save: registering it, reading it, and bringing it up to date. |
 | `format` | Turns a save and a journal into bytes and back, and checks them. |
 | `files` | One world's folder: opening, adding to the journal, merging. |
+| `disk` | Replacing and renaming files safely, and locking a world. |
 | `backups` | Making backups, choosing which to delete, and restoring them. |
 | `saver` | The thread that does the writing while the server runs. |
 | `worlds` | The folder with all worlds: listing, creating and deleting. |
@@ -50,6 +51,8 @@ Coarse chunks aren't saved; `EditedWorld::from_diffs` rebuilds them.
 * If writing fails, for example because the disk is full, the edits stay queued and it tries again every 5 seconds. The pause menu and the log say so. If only a merge or a backup fails, they say that the changes are saved, and it tries again every minute.
 
 # Crash safety
+
+The docs at the top of [`files.rs`](https://github.com/IcyDefiance/nice-voxels/blob/main/crates/multiplayer/src/save/files.rs) explain in which order files are written, and what a crash or an error leaves at each step. In short:
 
 * A new save is written to a temporary file, flushed, and renamed over the old one. Then a new journal starts.
 * Each save has a random id (UUID v4), and each journal has the id of the save it continues. A journal of any other save is set aside, never used or deleted. If a crash comes between those two steps, that happens to the old journal too, although its contents are already in the new save. The two cases look the same, so the player is told about both.
@@ -153,6 +156,7 @@ cargo run --release -p nice-voxels-multiplayer --example measure_saving
 * What mods save is in memory three times: as components, as bytes for the saver, and for a moment as the batch that's written.
 * All edited chunks stay in memory, twice: once in the server's world and once as differences for the saver.
 * Leaving during a merge waits for it to finish.
+* On Windows, the game can't wait until a renamed file is on the disk under its new name. So a power cut during a merge might leave the old save with the new, empty journal.
 * A world hosted for others keeps only its owner's position.
 * An owner who was flying starts walking when the world opens again.
 

@@ -1,4 +1,58 @@
-//! Reading and writing the files of one world.
+//! The files of one world: its save, and the journal of what happened since.
+//!
+//! [`super::format`] describes what's in them. Each save has an id of its own, and a journal names
+//! the save that it continues. A journal of another save is never used, only set aside.
+//!
+//! # Adding to the journal
+//!
+//! [`WorldFiles::write`] adds a batch to the end, and returns once it's on the disk. A crash can
+//! only leave the last batch incomplete. Opening the world then drops that batch, and keeps a copy
+//! of the journal as it was.
+//!
+//! # Merging
+//!
+//! [`WorldFiles::merge`] writes each file under another name first, and then renames it over the
+//! old one. So a crash leaves either the old file or the new one, never half of it. These are the
+//! steps:
+//!
+//! 1. **Write a new save** with everything in the journal. A crash before it's there changes
+//!    nothing: the old save and its journal still belong together.
+//! 2. **Start an empty journal** that continues the new save. After a crash before that, the
+//!    journal is still the old one, which continues another save. Opening the world sets it aside,
+//!    and the player is told. Nothing is missing, as the new save has everything in it.
+//! 3. **Copy the new save to the backups,** and delete old ones. After a crash before that,
+//!    there's no backup of this save, but the world is complete.
+//!
+//! The other way around, a crash could leave the old save with an empty journal, and everything
+//! since that save would be gone. So each step is on the disk before the next one starts. On
+//! Windows, the game can't wait for the new name of a file to reach the disk, so a power cut may
+//! still do harm there.
+//!
+//! # Opening
+//!
+//! [`open()`] first reads and checks everything, and builds the world in memory. Until then, it
+//! changes no file except the lock. Then it takes these steps, where they're needed:
+//!
+//! 1. **Copy the save and journal to the backups,** if the game's mods have changed.
+//! 2. **Copy a journal whose last batch is incomplete,** or rename one that continues another
+//!    save.
+//! 3. **Write a new save and an empty journal,** if the mods have changed. This is like merging,
+//!    but makes no other backup.
+//!
+//! After a crash before the new save is there, opening the world again starts over, and may make
+//! another copy. After that, it's as in a merge.
+//!
+//! # If it fails
+//!
+//! After an error, the program still runs, and can try again:
+//!
+//! - **Adding a batch:** the next one overwrites what there is of it.
+//! - **Writing the new save:** the old save and journal are still used, also for new batches. If
+//!   the new save is there, but it's unknown whether it's on the disk, merging goes on.
+//! - **Starting the empty journal:** nothing more may go in the old one. Adding a batch tries
+//!   again to start the new one, and fails if that does.
+//! - **Making the backup:** new batches go in the new journal. Merging again only makes the
+//!   backup, unless it's time for another save.
 
 mod open;
 
@@ -133,10 +187,8 @@ impl WorldFiles {
 
     /// Merges the journal into a new save, and backs it up. If that's only because the journal got
     /// large, it makes no second backup within half an hour. After a failure, the next call goes on
-    /// where this one stopped.
-    ///
-    /// The order matters: once the new save is there, the old journal is set aside when loading,
-    /// as it continues another one.
+    /// where this one stopped. The [docs of this module](self#merging) explain the order of the
+    /// steps.
     pub fn merge(&mut self) -> Result<(), SaveError> {
         // If only the backup failed, the save can wait for its time.
         if !self.backup_due || self.time_to_save() == Some(Duration::ZERO) {
