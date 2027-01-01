@@ -41,7 +41,7 @@
 //! - **One type only goes one way.** A question and its answer need two types.
 //! - **Components:** give an entity on the server [`Replicated`], and it appears on every client,
 //!   with those of its components that are registered. When the server changes them, clients get the
-//!   new values. That needs no messages.
+//!   new values. What a client changes stays on that client.
 //!
 //! The game and the server both add every mod, so the systems of both sides are in both. Those of
 //! the server need `run_if(in_state(ServerState::Running))`, which is never true in the game's own
@@ -49,12 +49,25 @@
 //! playing. But don't read messages in such a system: they can arrive while the world is still
 //! loading, and Bevy drops what nobody reads within two updates.
 //!
+//! # Component or message?
+//!
+//! | What to send | Example | Use |
+//! | --- | --- | --- |
+//! | How something is now | The lamp is on | a component |
+//! | What a player wants | "Switch the lamp" | a message from the client |
+//! | What happens once | The lamp breaks, with a sound | a message from the server |
+//!
+//! Players who join later get the components as they are by then, but no earlier messages.
+//!
 //! # Order
 //!
 //! Messages of one type arrive in the order they were sent, and none get lost on the way. The server
-//! does drop those above the [limit](NetworkExt::register_client_message). There's no order between
-//! types, nor between those of mods and players' moves and edits. If the order matters, use
-//! one type with several variants.
+//! does drop those above the [limit](NetworkExt::register_client_message).
+//!
+//! Each type has a channel of its own, so a large message only holds up others of its type. But that
+//! also means there's no order between types, nor between those of mods and players' moves and edits.
+//! If the order matters, use one type with several variants. All mods together can have about 250
+//! types in each direction.
 //!
 //! A message from the server arrives after the entities it had spawned or removed by then, but maybe
 //! before the latest values of their components.
@@ -79,6 +92,9 @@
 //!   the client has confirmed the last large ones, also those of other entities. What changed adds up
 //!   until it's confirmed, so two components with 700 bytes each can become a large change.
 //! - If more than about 7 MiB of large changes are due in every update, some never arrive.
+//!
+//! A component is always sent whole, however little of it changed. So if something large changes
+//! often, split it up: each slot of a big chest could be an entity of its own, for example.
 //!
 //! # Untrusted input
 //!

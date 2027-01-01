@@ -6,7 +6,7 @@ tags: [modding, materials, terrain, networking]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/modding
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2027-01-01T00:11:59Z"
+  at: "2027-01-01T18:58:01Z"
 ---
 
 # Overview
@@ -125,7 +125,7 @@ The docs at the top of [`mods.rs`](https://github.com/IcyDefiance/nice-voxels/bl
 * **A message type only goes one way.** A question and its answer need two types.
 * **There's no order between types.** If it matters, use one type with several variants.
 * **Use replicated components for what things are like now,** as players who join later get them too. Messages only reach those who are there.
-* **There are size limits,** also when playing alone: 1 KiB for a message from a client, and 1 MiB for one from the server. Everything replicated together has to fit in 1 MiB, or [nobody can join](https://github.com/IcyDefiance/nice-voxels/issues/63). What changes often on one entity is best kept below 1 KiB, as it then fits in one packet.
+* **There are size limits,** also when playing alone: 1 KiB for a message from a client, and 1 MiB for one from the server. Everything replicated together has to fit in 1 MiB, or [nobody can join](https://github.com/IcyDefiance/nice-voxels/issues/63). What changes often on one entity is best kept below 1 KiB, as it then fits in one packet. A component is always sent whole, so split up large things that change often.
 * **The server drops messages above the limit,** so choose one well above what players need.
 * **Don't read messages in systems that wait for `SimWorld`.** They can arrive while the world loads, and are gone by then.
 * **Nothing of this is saved yet.** Entities of a mod are gone when the server stops; see [issue 58](https://github.com/IcyDefiance/nice-voxels/issues/58).

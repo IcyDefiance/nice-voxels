@@ -5,7 +5,7 @@ description: "Bevy plugins register materials and terrain generators under perma
 tags: [modding, materials, terrain, saving, multiplayer]
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-31T23:32:14Z"
+  at: "2027-01-01T18:58:01Z"
 ---
 
 # Status
@@ -114,6 +114,7 @@ Built on 2026-12-31, for [issue 56](https://github.com/IcyDefiance/nice-voxels/i
 * **Sizes are checked in memory too,** not only over QUIC, so that a mod can't work alone and fail with others.
 * **Several mods may replicate the same component,** such as one of Bevy's, as it means the same thing each time. A message belongs to one mod.
 * **Each type has a channel of its own,** so there's no order between types. One channel for everything would keep the order, but needs a format of our own, and a large message would hold up all others. There can be about 250 types in each direction.
+* **Mods' messages are always reliable.** Unreliable ones would suit voice chat, or where a player aims many times a second. But they get lost, arrive in the wrong order and must fit in a packet, and such mistakes don't show on one's own computer. An option for it can be added once a mod needs it, without breaking others.
 
 # Untrusted lists
 

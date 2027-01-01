@@ -44,8 +44,12 @@
 //! # Changes of components
 //!
 //! Replicon sends each change again in every update, until the client confirms that it arrived. So
-//! a lost one does no harm. What a client hasn't confirmed adds up, though, and can become too large
-//! for a packet. An unreliable channel would never deliver that.
+//! a lost one does no harm.
+//!
+//! But a change can be too large for a packet, and then an unreliable channel never delivers it.
+//! Replicon always sends whole components: if one item moves in a big chest, that's the contents of
+//! the whole chest. All components of an entity that the client hasn't confirmed yet go together, so
+//! several medium ones can be too large as well.
 //!
 //! So large changes go over a reliable channel of their own. There every copy arrives, even when
 //! it's outdated, and on a slow connection they'd pile up. That's why the server waits until the
@@ -64,12 +68,6 @@
 //!
 //! Through memory nothing gets lost or piles up, so all changes are sent right away. The limits on
 //! sizes are the same, so that a mod which works alone also works with others.
-//!
-//! # Why not `bevy_replicon_quinnet`
-//!
-//! That crate has no way to connect through memory, and (in 0.23) it hands channel numbers from the
-//! network to replicon unchecked. Replicon panics if there's no such channel, so any client could
-//! stop the server.
 
 use std::{
     sync::{

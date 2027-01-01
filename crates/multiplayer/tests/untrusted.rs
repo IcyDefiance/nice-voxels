@@ -421,7 +421,7 @@ fn send_over_network(client: &mut App, channel: usize, message: Vec<u8>) {
     connection.send_payload_on(channel as u8, message).unwrap();
 }
 
-/// The same over the network, where `bevy_replicon_quinnet` would panic.
+/// The same over the network. Replicon panics if it gets such a message.
 #[test]
 fn an_unknown_channel_over_the_network_only_disconnects_the_sender() {
     let mut server = server::build(&config(), []).unwrap();
