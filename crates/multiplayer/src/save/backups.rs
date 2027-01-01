@@ -156,10 +156,51 @@ impl Backup {
     }
 }
 
+/// The time in a name with this format.
+fn parse(name: &str, format: &str) -> Option<Timestamp> {
+    let time = DateTime::strptime(format, name).ok()?;
+    TimeZone::UTC.to_timestamp(time).ok()
+}
+
+/// When and why the backup in a folder with this name was made.
+fn parse_folder(name: &str) -> Option<(Timestamp, Reason)> {
+    let (label, rest) = name.split_once('-')?;
+    let reason = [Reason::ModsChanged, Reason::Restoring]
+        .into_iter()
+        .find(|reason| reason.label() == Some(label))?;
+    let (time, number) = rest.rsplit_once('-')?;
+    // An unfinished one ends with `.tmp` instead.
+    number.parse::<u32>().ok()?;
+    Some((parse(time, FOLDER_TIME)?, reason))
+}
+
+/// Where a world's backup from this time is.
+pub(super) fn path(world: &Path, time: Timestamp) -> PathBuf {
+    world.join(FOLDER).join(time.strftime(NAME).to_string())
+}
+
 /// A time for the player to read, in their time zone.
 pub(super) fn local_time(time: Timestamp, format: &str) -> String {
     let local = TimeZone::system().to_datetime(time);
     local.strftime(format).to_string()
+}
+
+/// A world's backups, newest first. Leaves out files that aren't named like one.
+pub fn list(world: &Path) -> Vec<Backup> {
+    let Ok(entries) = fs::read_dir(world.join(FOLDER)) else {
+        return Vec::new();
+    };
+    let paths = entries.filter_map(|entry| Some(entry.ok()?.path()));
+    let mut backups: Vec<_> = paths.filter_map(Backup::at).collect();
+    backups.sort_unstable_by(|a, b| (b.time, &b.path).cmp(&(a.time, &a.path)));
+    backups
+}
+
+/// The backups for each half hour of play, newest first.
+pub(super) fn half_hours(world: &Path) -> Vec<Backup> {
+    let mut backups = list(world);
+    backups.retain(|backup| backup.reason == Reason::HalfHour);
+    backups
 }
 
 /// Backs up a world's save, which was made at `time`. Then deletes the backups that aren't worth
@@ -180,6 +221,24 @@ pub(super) fn add(world: &Path, time: Timestamp) -> Result<(), SaveError> {
     }
 
     Ok(())
+}
+
+/// Which of these backups, sorted from new to old, to delete: all but the newest, and the last of
+/// each of the most recent days.
+fn outdated(backups: Vec<Backup>) -> Vec<Backup> {
+    let zone = TimeZone::system();
+    let mut days = HashSet::new();
+    let mut outdated = Vec::new();
+
+    for (index, backup) in backups.into_iter().enumerate() {
+        let last_of_day = days.insert(zone.to_datetime(backup.time).date());
+
+        if index >= KEEP_NEWEST && !(last_of_day && days.len() <= KEEP_DAYS) {
+            outdated.push(backup);
+        }
+    }
+
+    outdated
 }
 
 /// Copies those of `files` that exist into a folder of their own. It's never deleted. Returns where
@@ -278,17 +337,6 @@ fn replace_world(
     }
 }
 
-/// Deletes a backup for good. Refuses if the world is open.
-pub(super) fn delete(world: &Path, backup: &Backup) -> Result<(), SaveError> {
-    let _lock = lock(world)?;
-    let path = &backup.path;
-    let deleted = match backup.reason {
-        Reason::HalfHour => fs::remove_file(path),
-        Reason::ModsChanged | Reason::Restoring => fs::remove_dir_all(path),
-    };
-    deleted.map_err(SaveError::io("Deleting", path))
-}
-
 /// Deletes a file if it's there, and returns once that's on the disk.
 fn remove(path: &Path) -> Result<(), SaveError> {
     let removed = match fs::remove_file(path) {
@@ -299,63 +347,15 @@ fn remove(path: &Path) -> Result<(), SaveError> {
     removed.map_err(SaveError::io("Deleting", path))
 }
 
-/// Where a world's backup from this time is.
-pub(super) fn path(world: &Path, time: Timestamp) -> PathBuf {
-    world.join(FOLDER).join(time.strftime(NAME).to_string())
-}
-
-/// A world's backups, newest first. Leaves out files that aren't named like one.
-pub fn list(world: &Path) -> Vec<Backup> {
-    let Ok(entries) = fs::read_dir(world.join(FOLDER)) else {
-        return Vec::new();
+/// Deletes a backup for good. Refuses if the world is open.
+pub(super) fn delete(world: &Path, backup: &Backup) -> Result<(), SaveError> {
+    let _lock = lock(world)?;
+    let path = &backup.path;
+    let deleted = match backup.reason {
+        Reason::HalfHour => fs::remove_file(path),
+        Reason::ModsChanged | Reason::Restoring => fs::remove_dir_all(path),
     };
-    let paths = entries.filter_map(|entry| Some(entry.ok()?.path()));
-    let mut backups: Vec<_> = paths.filter_map(Backup::at).collect();
-    backups.sort_unstable_by(|a, b| (b.time, &b.path).cmp(&(a.time, &a.path)));
-    backups
-}
-
-/// The backups for each half hour of play, newest first.
-pub(super) fn half_hours(world: &Path) -> Vec<Backup> {
-    let mut backups = list(world);
-    backups.retain(|backup| backup.reason == Reason::HalfHour);
-    backups
-}
-
-/// The time in a name with this format.
-fn parse(name: &str, format: &str) -> Option<Timestamp> {
-    let time = DateTime::strptime(format, name).ok()?;
-    TimeZone::UTC.to_timestamp(time).ok()
-}
-
-/// When and why the backup in a folder with this name was made.
-fn parse_folder(name: &str) -> Option<(Timestamp, Reason)> {
-    let (label, rest) = name.split_once('-')?;
-    let reason = [Reason::ModsChanged, Reason::Restoring]
-        .into_iter()
-        .find(|reason| reason.label() == Some(label))?;
-    let (time, number) = rest.rsplit_once('-')?;
-    // An unfinished one ends with `.tmp` instead.
-    number.parse::<u32>().ok()?;
-    Some((parse(time, FOLDER_TIME)?, reason))
-}
-
-/// Which of these backups, sorted from new to old, to delete: all but the newest, and the last of
-/// each of the most recent days.
-fn outdated(backups: Vec<Backup>) -> Vec<Backup> {
-    let zone = TimeZone::system();
-    let mut days = HashSet::new();
-    let mut outdated = Vec::new();
-
-    for (index, backup) in backups.into_iter().enumerate() {
-        let last_of_day = days.insert(zone.to_datetime(backup.time).date());
-
-        if index >= KEEP_NEWEST && !(last_of_day && days.len() <= KEEP_DAYS) {
-            outdated.push(backup);
-        }
-    }
-
-    outdated
+    deleted.map_err(SaveError::io("Deleting", path))
 }
 
 #[cfg(test)]
