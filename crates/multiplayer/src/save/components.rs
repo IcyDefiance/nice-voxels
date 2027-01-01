@@ -439,7 +439,8 @@ impl LoadedComponents {
     }
 }
 
-/// Any [`SavedComponent`].
+/// Any [`SavedComponent`], so that different ones fit in one list. `SavedComponent` itself can't be
+/// used with `dyn`, as it has constants and creates values of its own type.
 pub(crate) trait AnyComponent: Send + Sync {
     fn id(&self) -> &'static str;
     fn version(&self) -> u32;
