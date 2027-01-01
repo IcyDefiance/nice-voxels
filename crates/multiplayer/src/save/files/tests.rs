@@ -6,6 +6,7 @@ mod restoring;
 use super::*;
 use crate::save::{
     components::tests::types,
+    disk::LOCK,
     format::tests::{batch, pose, registry, terrain},
     worlds::Worlds,
 };

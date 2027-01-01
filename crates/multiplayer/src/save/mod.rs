@@ -8,6 +8,7 @@
 pub mod backups;
 mod clock;
 pub mod components;
+mod disk;
 pub mod files;
 pub mod format;
 pub mod saver;

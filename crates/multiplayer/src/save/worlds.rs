@@ -4,6 +4,7 @@ use super::{
     SaveError,
     backups::{self, Backup},
     clock,
+    disk::{lock, replace, sync_folder},
     files::{self, JOURNAL, SAVE},
     format::{self, Header, MAX_NAME, Save},
 };
@@ -183,7 +184,7 @@ impl Worlds {
             components: Default::default(),
         };
 
-        files::replace(&folder.join(SAVE), &format::write_save(&save))?;
+        replace(&folder.join(SAVE), &format::write_save(&save))?;
         Ok(folder)
     }
 
@@ -200,7 +201,7 @@ impl Worlds {
             }
         }
 
-        files::sync_folder(&self.root).map_err(SaveError::io("Writing", &self.root))?;
+        sync_folder(&self.root).map_err(SaveError::io("Writing", &self.root))?;
         Ok(folder)
     }
 
@@ -211,7 +212,7 @@ impl Worlds {
             return Err(SaveError::NotASave);
         }
         // Windows doesn't delete open files, so let go of the lock just before.
-        drop(files::lock(folder)?);
+        drop(lock(folder)?);
         fs::remove_dir_all(folder).map_err(SaveError::io("Deleting", folder))
     }
 

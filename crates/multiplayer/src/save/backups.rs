@@ -44,7 +44,8 @@
 
 use super::{
     SaveError, clock,
-    files::{self, JOURNAL, SAVE, rename, replace},
+    disk::{lock, rename, replace, sync_folder},
+    files::{self, JOURNAL, SAVE},
     format::{self, Header},
 };
 use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
@@ -233,7 +234,7 @@ pub(super) fn restore(
     backup: &Backup,
     registry: &Registry,
 ) -> Result<Header, SaveError> {
-    let _lock = files::lock(world)?;
+    let _lock = lock(world)?;
     let contents = backup.read(registry)?;
 
     // The disk may be why a backup is needed, so a file that can't be read mustn't be in the way.
@@ -279,7 +280,7 @@ fn replace_world(
 
 /// Deletes a backup for good. Refuses if the world is open.
 pub(super) fn delete(world: &Path, backup: &Backup) -> Result<(), SaveError> {
-    let _lock = files::lock(world)?;
+    let _lock = lock(world)?;
     let path = &backup.path;
     let deleted = match backup.reason {
         Reason::HalfHour => fs::remove_file(path),
@@ -293,7 +294,7 @@ fn remove(path: &Path) -> Result<(), SaveError> {
     let removed = match fs::remove_file(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e),
-        Ok(()) => path.parent().map_or(Ok(()), files::sync_folder),
+        Ok(()) => path.parent().map_or(Ok(()), sync_folder),
     };
     removed.map_err(SaveError::io("Deleting", path))
 }
