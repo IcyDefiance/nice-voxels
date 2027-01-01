@@ -117,10 +117,19 @@
 //!
 //! # How it works
 //!
-//! Mods can be built before replicon is there, and `Hello` and `Goodbye` must have the first
-//! channels. So registering only puts things in a queue. `NetworkPlugin` comes before replicon in
-//! the list of plugins, and empties the queue in its `finish`. By then all plugins are built and the
-//! game's own messages are registered, but replicon hasn't closed registration yet.
+//! Registering only puts things in a queue, for three reasons:
+//!
+//! - **`Hello` and `Goodbye` need the first channels.** Replicon numbers channels in the order of
+//!   registration. If a mod came first, a server without that mod would find something else where it
+//!   looks for `Hello`, and couldn't tell the player that the versions differ.
+//! - **Replicon may not be there yet,** as the game adds its mods before the client.
+//! - **Replicon may never be there.** [`registered_by`](nice_voxels_modding::registered_by) runs the
+//!   mods in an app without any networking, to find out which materials and generators they add.
+//!   Nobody reads the queue there.
+//!
+//! `NetworkPlugin` comes before replicon in the list of plugins, and empties the queue in its
+//! `finish`. By then all plugins are built and the game's own messages are registered, but replicon
+//! hasn't closed registration yet.
 //!
 //! The order in the queue is that of the mods, which is the same in the game and the server. If
 //! what they registered differs, so does the hash in `Hello`, and the server refuses the client.

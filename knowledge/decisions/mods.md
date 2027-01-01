@@ -5,7 +5,7 @@ description: "Bevy plugins register materials and terrain generators under perma
 tags: [modding, materials, terrain, saving, multiplayer]
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2027-01-01T18:58:01Z"
+  at: "2027-01-01T20:29:22Z"
 ---
 
 # Status
@@ -108,7 +108,7 @@ A plugin says `app.rename_material("my_mod:old", NEW)`. When a world is opened, 
 
 Built on 2026-12-31, for [issue 56](https://github.com/IcyDefiance/nice-voxels/issues/56). [Writing a mod](/tech/writing-a-mod.md#messages-and-components) explains how to use it.
 
-* **Registering only fills a queue,** which is emptied when the app finishes. Replicon numbers channels in the order of registration, so this keeps the numbers of `Hello` and `Goodbye`, whatever the order of the plugins. It also lets mods register before replicon is there.
+* **Registering only fills a queue,** which is emptied when the app finishes. Replicon numbers channels in the order of registration, so this keeps the numbers of `Hello` and `Goodbye`, whatever the order of the plugins. It also lets mods register before replicon is there. Panicking if a mod is added too early was considered on 2027-01-01, but `registered_by` runs the mods without any networking, so they would panic there too.
 * **They're Bevy messages and components,** used with replicon's own types, which `mods.rs` exports again. A layer of our own would hide replicon, but every mod would have to learn it.
 * **The mod gives a limit per second for each message from clients,** so nobody forgets it. A client can send 5 seconds' worth at once, as a slow connection can deliver many together. The server drops the rest and logs it once, instead of disconnecting the client.
 * **Sizes are checked in memory too,** not only over QUIC, so that a mod can't work alone and fail with others.
