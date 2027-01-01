@@ -15,7 +15,7 @@ use bevy_quinnet::{
 use bevy_replicon::{client::ClientSystems, prelude::*};
 use bytes::Bytes;
 
-use super::{LocalEnd, Packet, channel_configs, transport};
+use super::{LocalEnd, Packet, channel_configs, large_changes_channel, transport};
 use crate::{
     mods::ModMessages,
     protocol::{MAX_CLIENT_MESSAGE, MAX_SERVER_MESSAGE},
@@ -132,12 +132,10 @@ fn receive_from_server(
         channel < channels.server_channels().len() && components.is_safe(channel, message.clone())
     };
 
-    // Comes after all others.
-    let large_changes = channels.server_channels().len();
     loop {
         let next = match &mut link.end {
             ClientEnd::Local(end) => end.receive().map_err(|_| "The server stopped.".into()),
-            ClientEnd::Quic => next_from_quic(quinnet.as_deref_mut(), &mut failures, large_changes),
+            ClientEnd::Quic => next_from_quic(quinnet.as_deref_mut(), &mut failures, &channels),
         };
         match next {
             Ok(Some((channel, message))) if is_safe(channel, &message) => {
@@ -175,16 +173,16 @@ fn receive_from_server(
 fn next_from_quic(
     quinnet: Option<&mut QuinnetClient>,
     failures: &mut MessageReader<ConnectionFailedEvent>,
-    large_changes: usize,
+    channels: &RepliconChannels,
 ) -> Result<Option<Packet>, String> {
     let Some(connection) = quinnet.and_then(|q| q.get_connection_mut()) else {
         return Ok(None);
     };
     if let Ok((channel, message)) = connection.dequeue_undispatched_bytes_from_peer() {
-        let channel = match usize::from(channel) {
-            channel if channel == large_changes => MUTATIONS,
-            channel => channel,
-        };
+        let mut channel = usize::from(channel);
+        if channel == large_changes_channel(channels) {
+            channel = MUTATIONS;
+        }
         return Ok(Some((channel, message)));
     }
     if connection.state() != ConnectionState::Disconnected {

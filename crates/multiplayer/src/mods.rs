@@ -40,7 +40,8 @@
 //! - **From the server:** write it in [`ToClients`]. Clients read the message itself.
 //! - **One type only goes one way.** A question and its answer need two types.
 //! - **Components:** give an entity on the server [`Replicated`], and it appears on every client,
-//!   with those of its components that are registered.
+//!   with those of its components that are registered. When the server changes them, clients get the
+//!   new values. That needs no messages.
 //!
 //! The game and the server both add every mod, so the systems of both sides are in both. Those of
 //! the server need `run_if(in_state(ServerState::Running))`, which is never true in the game's own

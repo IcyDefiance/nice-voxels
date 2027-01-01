@@ -21,7 +21,7 @@ use bevy_replicon::{
 
 use bytes::Bytes;
 
-use super::{Disconnected, LocalEnd, Packet, channel_configs, transport};
+use super::{Disconnected, LocalEnd, Packet, channel_configs, large_changes_channel, transport};
 use crate::{
     mods::{ModAllowances, ModMessages},
     protocol::{MAX_CLIENT_MESSAGE, MAX_SERVER_MESSAGE},
@@ -97,7 +97,7 @@ pub(crate) fn listen(
         world.resource::<RepliconChannels>().server_channels(),
         MAX_SERVER_MESSAGE,
     );
-    // For large changes of components, after all of replicon's channels.
+    // This one is the `large_changes_channel`.
     send_channels_cfg.add(ChannelConfig::OrderedReliable {
         max_frame_size: MAX_SERVER_MESSAGE,
     });
@@ -331,7 +331,7 @@ fn send_to_clients(
                 let mut quic_channel = channel;
                 if kind == Kind::LargeChange {
                     large_changes.last = MutationId::of(&message).map(|id| (id, now));
-                    quic_channel = channels.server_channels().len();
+                    quic_channel = large_changes_channel(&channels);
                 }
                 let result = send_over_quic(server.as_deref_mut(), id, quic_channel, message);
                 // Small changes may get lost anyway.

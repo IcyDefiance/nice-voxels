@@ -24,6 +24,23 @@
 //! - **Unreliable:** what's lost stays lost, and nothing waits. A message has to fit in one packet.
 //!   Only replicon's changes of components use it. It suits them, as a newer value soon follows.
 //!
+//! Each direction has its own channels, numbered from 0. These go from the server to a client:
+//!
+//! | Channel | Carries | Delivery |
+//! | --- | --- | --- |
+//! | 0 | Entities that appear or disappear, and components that are added or removed | reliable |
+//! | 1 | New values of components | unreliable |
+//! | 2 | [`Goodbye`](crate::protocol::Goodbye) | reliable |
+//! | 3 | [`WorldMessage`](crate::protocol::WorldMessage) | reliable |
+//! | 4 and up | One for each type of message that mods [register] | reliable |
+//! | The last | New values of components that are too large for channel 1 | reliable |
+//!
+//! All components share channels 0 and 1, also those of mods. Replicon doesn't know about the last
+//! channel, which only exists over QUIC: the client's side of this module hands what arrives there to
+//! replicon as if it came from channel 1. The next section says why it's needed.
+//!
+//! [register]: crate::mods::NetworkExt::register_server_message
+//!
 //! # Changes of components
 //!
 //! Replicon sends each change again in every update, until the client confirms that it arrived. So
@@ -129,6 +146,12 @@ fn channel_configs(channels: &[Channel], max_frame_size: usize) -> SendChannelsC
         });
     }
     configs
+}
+
+/// The number of the channel for large changes of components, which comes after all of replicon's.
+/// The same on both sides, as they have the same mods.
+fn large_changes_channel(channels: &RepliconChannels) -> usize {
+    channels.server_channels().len()
 }
 
 /// The settings of a connection, for both sides.
