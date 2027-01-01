@@ -1,9 +1,11 @@
+mod components;
 mod damage;
 mod materials;
 mod restoring;
 
 use super::*;
 use crate::save::{
+    components::tests::types,
     format::tests::{batch, pose, registry, terrain},
     worlds::Worlds,
 };
@@ -19,7 +21,7 @@ const WOOD: Voxel = Voxel::from_number(6);
 
 /// [`super::open`] with the base blocks.
 fn open(folder: &Path) -> Result<(WorldFiles, Loaded), SaveError> {
-    super::open(folder, &registry())
+    super::open(folder, &registry(), &types())
 }
 
 /// A new world in a temporary folder, made at [`time`] 0.
@@ -104,7 +106,7 @@ fn assert_same(a: &EditedWorld, b: &EditedWorld) {
 fn write(files: &mut WorldFiles, edits: &[EditCommand]) {
     let batch = Batch {
         edits: edits.to_vec(),
-        owner: None,
+        ..Batch::default()
     };
     files.write(&batch).unwrap();
 }
@@ -335,7 +337,7 @@ fn a_failed_write_is_repaired_by_the_next() {
     assert!(merge_at(&mut files, 1).is_err());
     let more = Batch {
         edits: edits[25..].to_vec(),
-        owner: None,
+        ..Batch::default()
     };
     assert!(files.write(&more).is_err());
     fs::remove_dir(folder.join("world.journal.tmp")).unwrap();

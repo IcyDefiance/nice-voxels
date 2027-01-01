@@ -1,17 +1,17 @@
 ---
 type: Guide
 title: "Writing a mod"
-description: "How to add materials, terrain and networked things to the game with a Bevy plugin, and what must stay the same once players have worlds with it."
-tags: [modding, materials, terrain, networking]
+description: "How to add materials, terrain, networked things and saved data to the game with a Bevy plugin, and what must stay the same once players have worlds with it."
+tags: [modding, materials, terrain, networking, saving]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/modding
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2027-01-01T18:58:01Z"
+  at: "2027-01-01T21:07:41Z"
 ---
 
 # Overview
 
-A mod is a crate with a Bevy plugin, compiled into the game and the server program. It can register materials, terrain generators, and [what it sends over the network](#messages-and-components). [The decision](/decisions/mods.md) says why it works this way. `crates/base`, with the game's own materials and hills, is a complete example.
+A mod is a crate with a Bevy plugin, compiled into the game and the server program. It can register materials, terrain generators, [what it sends over the network](#messages-and-components), and [what it saves](#saving). [The decision](/decisions/mods.md) says why it works this way. `crates/base`, with the game's own materials and hills, is a complete example.
 
 # A small mod
 
@@ -128,7 +128,38 @@ The docs at the top of [`mods.rs`](https://github.com/IcyDefiance/nice-voxels/bl
 * **There are size limits,** also when playing alone: 1 KiB for a message from a client, and 1 MiB for one from the server. Everything replicated together has to fit in 1 MiB, or [nobody can join](https://github.com/IcyDefiance/nice-voxels/issues/63). What changes often on one entity is best kept below 1 KiB, as it then fits in one packet. A component is always sent whole, so split up large things that change often.
 * **The server drops messages above the limit,** so choose one well above what players need.
 * **Don't read messages in systems that wait for `SimWorld`.** They can arrive while the world loads, and are gone by then.
-* **Nothing of this is saved yet.** Entities of a mod are gone when the server stops; see [issue 58](https://github.com/IcyDefiance/nice-voxels/issues/58).
+* **Replicating doesn't save anything.** That's [separate](#saving).
+
+# Saving
+
+A mod can save components with the world. They come back with their entities when the server starts again:
+
+```rust
+impl SavedComponent for Furnace {
+    const ID: &str = "my_mod:furnace";
+
+    fn material_numbers(&mut self) -> Vec<&mut Voxel> {
+        vec![&mut self.ore]
+    }
+}
+
+app.register_saved::<Furnace>();
+```
+
+The docs at the top of [`components.rs`](https://github.com/IcyDefiance/nice-voxels/blob/main/crates/multiplayer/src/save/components.rs) have complete examples. In short:
+
+* **All fields of the component are saved,** whatever they hold.
+* **List every material number in `material_numbers`.** They change when the game's mods do. One that's missing there may become another material.
+* **Change a machine's blocks and its components in the same update.** They're then saved together, and a crash can't separate them. A crash loses about a second.
+* **Only registered components come back.** `#[require(Replicated)]` on one makes its entity appear on clients again.
+* **Don't save an `Entity` or a resource.** An entity is another one after loading, and a resource is refused. Use a component on an entity instead.
+* **Wrap what you need from Bevy's components.** Rust doesn't let a mod implement `SavedComponent` for `Transform`, for example. Save a component of your own with the position.
+* **Don't put saved components on a player's entity.** Players aren't recognised when they come back, so the component would return on an entity without a player.
+* **Only spawn what wasn't loaded.** Otherwise, something that's spawned at every start and also saved is there once more after each restart.
+* **Read and change loaded components from `OnEnter(ServerState::Running)` on.** Before that, observers may see default values, and changes may not be saved.
+* **Try out every kind of value in a debug build.** The server then crashes with the component's id if a value couldn't be loaded again. In a release build, the world is saved and can't be opened afterwards. The check doesn't notice a value that is read as another one. The docs list the types that don't work.
+* **Save when something started, instead of how far it is,** if you can. What changes all the time is written every second, and fills the journal.
+* **Any value that the type can hold may be loaded,** as worlds can come from someone else. It must not cause a panic.
 
 # What must stay the same
 
@@ -145,6 +176,14 @@ Players' worlds refer to a mod's things by id, and hold only what differs from t
 
   Its name, its colour and whether players can place it can change at any time.
 * **Removing a material** turns it into a magenta one called "Missing" in worlds that have it, for good. Players can remove that. The original world is kept with its backups.
+* **The id of a saved component** can never change. If its fields or their types change, raise its `VERSION` and keep a conversion from the old type:
+
+  ```rust
+  app.convert_saved(1, |old: FurnaceV1| Furnace::from(old));
+  ```
+
+  Without that, saved ones are misread, and nothing may notice. Keep a test that compares the bytes of an example, such as `postcard::to_stdvec(&furnace)`, with a stored copy. If it fails, the format has changed.
+* **Removing a saved component** deletes it from worlds that have it, for good. The original world is kept with its backups.
 * **A generator must give the same voxels forever** for the same seed, relief and position, on every computer. To change it, register the new one under a new id and keep the old one. A world whose generator is gone or has changed can't be opened.
   * Use only basic arithmetic and `sqrt` on floats. Functions such as `sin` and `powf` may differ between computers.
   * `voxel` and `chunk` must agree, or players bump into things they can't see. The easiest way is to build the chunk from `voxel`, as above. If your `chunk` has a faster way, test that both give the same, like `single_voxels_match_chunks` in `crates/base`.
@@ -163,4 +202,4 @@ The game and its server are separate Bevy apps, even when playing alone. Both ad
 
 # If something is wrong
 
-The game and the server stop at startup with a message naming the id if one is badly formed, registered twice or registered too late, or if a generator or rename refers to a material that isn't there.
+The game and the server stop at startup with a message naming the id if one is badly formed, registered twice or registered too late, or if a generator or rename refers to a material that isn't there. It also stops if a saved component is a resource, or has two conversions for a version, or one for a version that isn't older.

@@ -4,8 +4,7 @@
 //! Every way of playing uses the same server and client from `nice-voxels-multiplayer`. Playing
 //! alone runs the server on its own thread, closed to others. That server also saves the world.
 
-use std::path::PathBuf;
-
+use crate::{AppSystems, screens::Screen};
 use bevy::prelude::*;
 use nice_voxels_modding::Registered;
 use nice_voxels_multiplayer::{
@@ -14,8 +13,7 @@ use nice_voxels_multiplayer::{
     save::worlds::Worlds,
     server::{ServerConfig, ServerThread, any_address},
 };
-
-use crate::{AppSystems, screens::Screen};
+use std::path::PathBuf;
 
 pub(super) fn plugin(app: &mut App) {
     app.add_plugins(client::plugin)
@@ -260,17 +258,15 @@ pub fn update_until(app: &mut App, mut done: impl FnMut(&mut App) -> bool) {
 
 #[cfg(test)]
 mod tests {
-    use std::{path::Path, time::Instant};
-
+    use super::*;
     use nice_voxels_modding::registered_by;
     use nice_voxels_multiplayer::{
         client::{PlayerControl, SimWorld, WorldSettings},
         protocol::Player,
-        save::files,
+        save::{components::SavedTypes, files},
     };
     use nice_voxels_world::player::PlayerInput;
-
-    use super::*;
+    use std::{path::Path, time::Instant};
 
     fn worlds_in(folder: &Path) -> Worlds {
         Worlds::new(folder, registered_by(nice_voxels_mods::plugin))
@@ -383,7 +379,7 @@ mod tests {
             if loaded {
                 update_until(&mut app, is_playing);
                 let registry = app.world().resource::<Registered>().0.clone();
-                assert!(files::open(&folder, &registry).is_err());
+                assert!(files::open(&folder, &registry, &SavedTypes::default()).is_err());
             }
             if close {
                 app.world_mut().write_message(AppExit::Success);
@@ -394,7 +390,7 @@ mod tests {
             }
             // Only once the server let go of it.
             let registry = app.world().resource::<Registered>().0.clone();
-            files::open(&folder, &registry).unwrap();
+            files::open(&folder, &registry, &SavedTypes::default()).unwrap();
             assert_eq!(notice(&app), None);
         }
     }

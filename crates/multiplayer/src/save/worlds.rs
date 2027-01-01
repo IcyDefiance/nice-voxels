@@ -180,6 +180,7 @@ impl Worlds {
             materials: self.registry.materials().ids(),
             chunks: Default::default(),
             owner: None,
+            components: Default::default(),
         };
 
         files::replace(&folder.join(SAVE), &format::write_save(&save))?;
@@ -280,10 +281,9 @@ fn folder_name(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs::File, time::Duration};
-
     use super::*;
-    use crate::save::format::tests::registry;
+    use crate::save::{components::SavedTypes, format::tests::registry};
+    use std::{fs::File, time::Duration};
 
     fn names(worlds: &Worlds) -> Vec<String> {
         let mut names: Vec<_> = worlds.list().unwrap().into_iter().map(|w| w.name).collect();
@@ -320,7 +320,7 @@ mod tests {
             assert!(matches!(result, Err(CreateError::Relief)));
         }
 
-        let open = files::open(&a, &registry()).unwrap();
+        let open = files::open(&a, &registry(), &SavedTypes::default()).unwrap();
         assert!(matches!(worlds.delete(&a), Err(SaveError::InUse)));
         drop(open);
         worlds.delete(&a).unwrap();

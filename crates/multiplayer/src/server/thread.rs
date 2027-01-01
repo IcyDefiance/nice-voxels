@@ -1,15 +1,13 @@
 //! Runs a server next to the game, on a thread of its own.
 
+use super::{ServerConfig, ServerWorld, address, build, run};
+use crate::{link::LocalEnd, save::saver::Problem};
+use bevy::{platform::cell::SyncCell, prelude::*};
 use std::{
     net::SocketAddr,
     sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError},
     thread::JoinHandle,
 };
-
-use bevy::{platform::cell::SyncCell, prelude::*};
-
-use super::{ServerConfig, ServerWorld, address, build, run};
-use crate::{link::LocalEnd, save::saver::Problem};
 
 /// What's known once a server is ready.
 struct Started {
@@ -114,11 +112,14 @@ impl ServerThread {
             )),
             Some(Err(_)) => {
                 let mut error = "The server crashed.".to_string();
-                // Its thread still saved the world when dropping it.
+                // Its thread still wrote what it had started to save. The rest may be half done.
                 let problem = self.started.as_ref().and_then(|s| s.problem.as_ref());
                 if let Some(problem) = problem {
                     error += " ";
-                    error += problem.get().as_deref().unwrap_or("The world was saved.");
+                    error += problem
+                        .get()
+                        .as_deref()
+                        .unwrap_or("The world was saved, except for about the last second.");
                 }
                 Err(error)
             }

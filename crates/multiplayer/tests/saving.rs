@@ -2,8 +2,6 @@
 
 mod common;
 
-use std::{sync::Arc, time::Instant};
-
 use bevy::prelude::*;
 use common::*;
 use nice_voxels_base::{blocks, terrain};
@@ -22,6 +20,7 @@ use nice_voxels_world::{
     AIR, Chunk, ChunkPos, ChunkSource, EditCommand, EditOp, EditShape, EditedWorld, VOXEL_SIZE_F32,
     Voxel, VoxelPos,
 };
+use std::{sync::Arc, time::Instant};
 
 /// Where a client started.
 fn start(client: &App) -> PlayerPose {
@@ -304,16 +303,17 @@ fn a_server_that_cant_listen_lets_go_of_its_world() {
     server::shut_down(server::build(&config, []).unwrap()).unwrap();
 }
 
-/// Changes the world, and then crashes.
+/// Changes the world in the first update, which is saved at its end. Crashes in the third.
 fn crash_after_an_edit(app: &mut App) {
     mods(app);
     app.add_systems(
         Update,
         |mut updates: Local<u32>, mut server: ResMut<ServerWorld>| {
             *updates += 1;
-            if *updates == 3 {
-                server.apply(&place(0)).unwrap();
-                panic!("crashing on purpose");
+            match *updates {
+                1 => _ = server.apply(&place(0)).unwrap(),
+                3 => panic!("crashing on purpose"),
+                _ => {}
             }
         },
     );
@@ -334,7 +334,7 @@ fn run_until_crash(config: ServerConfig) -> String {
 }
 
 #[test]
-fn a_crash_loses_no_edits() {
+fn a_crash_keeps_what_was_saved_before() {
     let temp = tempfile::tempdir().unwrap();
     let config = saved_config(temp.path());
     let crashing = ServerConfig {
@@ -343,7 +343,7 @@ fn a_crash_loses_no_edits() {
     };
     assert_eq!(
         run_until_crash(crashing),
-        "The server crashed. The world was saved."
+        "The server crashed. The world was saved, except for about the last second."
     );
     assert_eq!(placed(&load(&config.saved_world.unwrap())), 1);
 }

@@ -261,8 +261,8 @@ impl MaterialRegistry {
         hash.0
     }
 
-    /// Changes the numbers in a saved world, and in the edits made to it since, to those of this
-    /// registry. `ids` is the list saved with the world: the first is what 1 meant.
+    /// Changes the numbers in a saved world, in the edits made to it since, and in `others`, to those
+    /// of this registry. `ids` is the list saved with the world: the first is what 1 meant.
     ///
     /// Renamed materials are found under their new ids. Those that aren't registered become
     /// [`MISSING`], for good. Returns the ids of those that were in use.
@@ -274,6 +274,7 @@ impl MaterialRegistry {
         ids: &[String],
         diffs: &mut ChunkDiffs,
         edits: &mut [EditCommand],
+        others: Vec<&mut Voxel>,
     ) -> Option<Vec<String>> {
         let mut seen = FxHashSet::default();
 
@@ -296,7 +297,9 @@ impl MaterialRegistry {
 
         let in_chunks = diffs.values_mut().flat_map(ChunkDiff::voxels_mut);
 
-        for voxel in in_chunks.chain(placed).filter(|voxel| **voxel != AIR) {
+        let voxels = in_chunks.chain(placed).chain(others);
+
+        for voxel in voxels.filter(|voxel| **voxel != AIR) {
             let old = usize::from(voxel.number()) - 1;
             *voxel = *numbers.get(old)?;
 
@@ -390,10 +393,9 @@ pub(crate) mod testing {
 
 #[cfg(test)]
 mod tests {
-    use glam::IVec3;
-
     use super::{testing::*, *};
     use crate::{Chunk, ChunkPos, EditShape, Generator, Registry, bumps::Bumps, position};
+    use glam::IVec3;
 
     fn register(ids: &[&'static str]) -> Result<MaterialRegistry, RegisterError> {
         let mut registry = MaterialRegistry::default();
@@ -569,11 +571,13 @@ mod tests {
             op: EditOp::Place(voxel),
         };
         let mut edits: Vec<_> = used.iter().map(place).collect();
-        let lost = registry.renumber(&ids, &mut diffs, &mut edits)?;
+        let mut others = used.clone();
+        let lost = registry.renumber(&ids, &mut diffs, &mut edits, others.iter_mut().collect())?;
         let chunk = diffs[&ChunkPos::ZERO].apply_to(&Chunk::AIR).unwrap();
         let after: Vec<Voxel> = (0..used.len()).map(|i| chunk.get(position(i))).collect();
-        // Edits change in the same way.
+        // Edits and others change in the same way.
         assert_eq!(edits, after.iter().map(place).collect::<Vec<_>>());
+        assert_eq!(others, after);
         let id = |voxel| registry.get(voxel).unwrap().id.to_string();
         Some((after.into_iter().map(id).collect(), lost))
     }

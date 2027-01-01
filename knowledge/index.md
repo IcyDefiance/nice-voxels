@@ -35,4 +35,4 @@ description: "Design intent, decisions and technical setup for Nice Voxels, a vo
 * [Networking](/tech/networking.md) - Joining, edits, prediction, limits on untrusted input, measurements and known limits.
 * [Player movement](/tech/player-movement.md) - How walking, collision, prediction and corrections work, what the server refuses, measurements and known limits.
 * [Saving](/tech/saving.md) - How worlds are saved and loaded: files, crash safety, backups, versions, damaged files, measurements and known limits.
-* [Writing a mod](/tech/writing-a-mod.md) - How to add materials, terrain and networked things with a Bevy plugin, and what must stay the same once players have worlds with it.
+* [Writing a mod](/tech/writing-a-mod.md) - How to add materials, terrain, networked things and saved data with a Bevy plugin, and what must stay the same once players have worlds with it.

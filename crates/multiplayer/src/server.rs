@@ -2,6 +2,7 @@
 
 mod joining;
 mod playing;
+mod saving;
 mod thread;
 mod world;
 
@@ -9,6 +10,7 @@ use crate::{
     link::{self, LocalEnd},
     mods::NetworkPlugin,
     protocol::{self, DEFAULT_PORT, Goodbye},
+    save::components::SavedTypes,
 };
 use bevy::{platform::time::Instant, prelude::*, state::app::StatesPlugin};
 use bevy_replicon::prelude::*;
@@ -16,6 +18,7 @@ use joining::{NextPlayerId, PlayerLimit, accept_hellos, drop_strangers, greet, s
 use nice_voxels_modding::Registered;
 pub use playing::{EditLimits, PlayerEntity};
 use playing::{FlyingAllowed, play, remove_player, save_owner};
+use saving::{ComponentTracker, save_now, save_regularly};
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::PathBuf,
@@ -126,7 +129,8 @@ pub fn build(
         .add_systems(
             Update,
             (accept_hellos, play, save_owner, send_joins, drop_strangers).chain(),
-        );
+        )
+        .add_systems(Last, save_regularly);
 
     app.finish();
     app.cleanup();
@@ -134,7 +138,11 @@ pub fn build(
     let world = app.world_mut();
     // The mods have registered everything by now.
     let registry = world.resource::<Registered>().0.clone();
-    world.insert_resource(ServerWorld::open(config, registry)?);
+    let types = world.remove_resource::<SavedTypes>().unwrap_or_default();
+    let (server, components) = ServerWorld::open(config, registry, &types)?;
+    world.insert_resource(server);
+    let tracker = ComponentTracker::spawn(world, types, components);
+    world.insert_resource(tracker);
     world
         .resource_mut::<NextState<ServerState>>()
         .set(ServerState::Running);
@@ -167,6 +175,8 @@ pub fn shut_down(mut app: App) -> Result<(), String> {
     app.update();
 
     // After the last edits that anyone was told of.
+    app.world_mut().resource_mut::<ServerWorld>().save_owner();
+    save_now(app.world_mut());
     let saved = app
         .world_mut()
         .resource_mut::<ServerWorld>()

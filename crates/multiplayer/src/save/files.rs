@@ -4,6 +4,7 @@ use super::{
     SaveError,
     backups::{self, Reason},
     clock,
+    components::{LoadedComponents, SavedTypes},
     format::{self, Batch, Header, Save},
 };
 use crate::protocol::PlayerPose;
@@ -23,6 +24,9 @@ use uuid::Uuid;
 pub(crate) const SAVE: &str = "world.save";
 pub(crate) const JOURNAL: &str = "world.journal";
 const LOCK: &str = "lock";
+/// How large the journal gets before it's merged early. Loading reads all of it, and machines that
+/// change all the time can fill hundreds of MiB in half an hour.
+const MAX_JOURNAL: u64 = 64 << 20;
 
 /// Time between merging the journal into the save, which also makes a backup.
 pub const MERGE_INTERVAL: Duration = Duration::from_secs(30 * 60);
@@ -54,7 +58,7 @@ pub struct WorldFiles {
     /// Keeps other programs out for as long as it exists.
     _lock: File,
     terrain: Box<dyn ChunkSource>,
-    /// The world as last merged, with the owner's latest position.
+    /// The world as last merged, with the owner's latest position and the latest components.
     save: Save,
     /// Edits in the journal that aren't in `save` yet.
     journaled: Vec<EditCommand>,
@@ -91,7 +95,7 @@ impl WorldFiles {
             file: file.map_err(SaveError::io("Opening", &path))?,
             end: contents.complete as u64,
         });
-        self.save.owner = contents.owner.or(self.save.owner);
+        self.save.owner = contents.batch.owner.or(self.save.owner);
         self.unmerged = contents.complete > format::JOURNAL_START;
         Ok(notice)
     }
@@ -129,6 +133,7 @@ impl WorldFiles {
             .map_err(SaveError::io("Writing", &path))?;
         self.journaled.extend(&batch.edits);
         self.save.owner = batch.owner.or(self.save.owner);
+        format::apply_changes(&mut self.save.components, &batch.components);
         self.unmerged = true;
         Ok(())
     }
@@ -147,6 +152,9 @@ impl WorldFiles {
         if !self.unmerged {
             return None;
         }
+        if self.journal_is_full() {
+            return Some(Duration::ZERO);
+        }
 
         let age = clock::now().duration_since(self.saved_at());
         // A save from the future means that the clock was wrong, then or now.
@@ -156,11 +164,26 @@ impl WorldFiles {
         Some(MERGE_INTERVAL.saturating_sub(age.unsigned_abs()))
     }
 
+    fn journal_is_full(&self) -> bool {
+        self.journal.as_ref().is_some_and(|j| j.end > MAX_JOURNAL)
+    }
+
+    /// Whether the last backup is from less than half an hour ago.
+    fn has_recent_backup(&self) -> bool {
+        backups::half_hours(&self.folder)
+            .first()
+            .is_some_and(|last| {
+                let age = clock::now().duration_since(last.time);
+                age >= SignedDuration::ZERO && age.unsigned_abs() < MERGE_INTERVAL
+            })
+    }
+
     fn saved_at(&self) -> Timestamp {
         Timestamp::from_second(self.save.header.saved_at).unwrap_or(Timestamp::MIN)
     }
 
-    /// Merges the journal into a new save, and backs it up. After a failure, the next call goes on
+    /// Merges the journal into a new save, and backs it up. If that's only because the journal got
+    /// large, it makes no second backup within half an hour. After a failure, the next call goes on
     /// where this one stopped.
     ///
     /// The order matters: once the new save is there, the old journal is set aside when loading,
@@ -168,11 +191,15 @@ impl WorldFiles {
     pub fn merge(&mut self) -> Result<(), SaveError> {
         // If only the backup failed, the save can wait for its time.
         if !self.backup_due || self.time_to_save() == Some(Duration::ZERO) {
+            let early = self.journal_is_full();
             self.write_save()?;
-            self.backup_due = true;
+            self.backup_due |= !early || !self.has_recent_backup();
         }
         if self.journal.is_none() {
             self.start_journal()?;
+        }
+        if !self.backup_due {
+            return Ok(());
         }
 
         // Named after the save's own time, so that trying again doesn't make more of them.
@@ -238,18 +265,26 @@ pub struct Loaded {
     pub generator: String,
     pub fingerprint: u64,
     pub owner: Option<PlayerPose>,
+    /// What mods saved.
+    pub components: LoadedComponents,
     /// Something about the files that the player should know.
     pub notice: Option<String>,
 }
 
-/// Opens a world to play in, for a program with these plugins. Uses all of the computer's threads.
+/// Opens a world to play in, for a program whose plugins registered these things. Uses all of the
+/// computer's threads.
 ///
-/// A world from other plugins gets the numbers that materials have now. Materials that are gone are
-/// replaced for good. All of this is saved before this returns, and the original is kept with the
+/// A world from other plugins gets the numbers that materials have now, and components of older
+/// versions are converted. Materials that are gone are replaced for good, and components that are gone
+/// are deleted. All of this is saved before this returns, and the original is kept with the
 /// backups. So a journal never holds a number that means something else in the save next to it.
 ///
 /// If it fails, no edits are lost, but files may have been renamed or replaced.
-pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), SaveError> {
+pub fn open(
+    folder: &Path,
+    registry: &Registry,
+    types: &SavedTypes,
+) -> Result<(WorldFiles, Loaded), SaveError> {
     let path = folder.join(SAVE);
     // First, so that a mistyped folder doesn't get a lock file.
     if !path.exists() {
@@ -262,18 +297,30 @@ pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), 
     let mut save = format::read_save(&bytes, registry)?;
     let mut journal = read_journal(folder, save.header.id)?;
     let edits = match &mut journal {
-        FoundJournal::Current { contents, .. } => &mut contents.edits[..],
+        FoundJournal::Current { contents, .. } => {
+            format::apply_changes(&mut save.components, &contents.batch.components);
+            &mut contents.batch.edits[..]
+        }
         _ => &mut [],
     };
 
+    let mut read = types.read(&save.components)?;
     let materials = registry.materials();
-    let lost = materials
-        .renumber(&save.materials, &mut save.chunks, edits)
+    let lost_materials = materials
+        .renumber(
+            &save.materials,
+            &mut save.chunks,
+            edits,
+            read.components.material_numbers(),
+        )
         .ok_or_else(|| SaveError::Damaged("its materials make no sense".into()))?;
     format::check_edits(edits, materials)?;
     let ids = materials.ids();
-    let renumbered = save.materials != ids;
-    save.materials = ids;
+    let adapted = save.materials != ids || read.converted || !read.lost.is_empty();
+    if adapted {
+        save.materials = ids;
+        save.components = read.components.to_saved(materials);
+    }
 
     let (seed, relief) = (save.header.seed, save.header.relief);
     let generator = registry.generator(&save.header.generator);
@@ -286,13 +333,13 @@ pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), 
 
     // Everything is fine, so files may change from here on.
     let mut notices = Vec::new();
-    if renumbered {
-        let kept = backups::keep_original(folder, &[SAVE, JOURNAL], Reason::MaterialsChanged)?;
+    if adapted {
+        let kept = backups::keep_original(folder, &[SAVE, JOURNAL], Reason::ModsChanged)?;
         info!(
-            "The game's materials have changed since the world was saved. The original is in {}.",
+            "The game's mods have changed since the world was saved. The original is in {}.",
             kept.display()
         );
-        notices.extend(describe_lost(&lost, &save, &kept));
+        notices.extend(describe_lost(&lost_materials, &read.lost, &save, &kept));
     }
 
     let mut files = WorldFiles {
@@ -312,7 +359,7 @@ pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), 
         FoundJournal::Foreign => Some(files.set_foreign_journal_aside()?),
         FoundJournal::Missing => None,
     });
-    if renumbered {
+    if adapted {
         // The edits in the old journal are in `save.chunks` by now.
         files.write_save()?;
         files.start_journal()?;
@@ -328,6 +375,7 @@ pub fn open(folder: &Path, registry: &Registry) -> Result<(WorldFiles, Loaded), 
         generator: files.save.header.generator.clone(),
         fingerprint: files.save.header.fingerprint,
         owner: files.save.owner,
+        components: read.components,
         notice: (!notices.is_empty()).then(|| notices.join(" ")),
     };
     Ok((files, loaded))
@@ -384,22 +432,41 @@ pub(super) fn read_header(path: &Path, registry: &Registry) -> Result<Header, Sa
     format::read_header(&bytes, registry)
 }
 
-/// Logs which materials were replaced in `save`, and returns what to tell the player, if there are
-/// any. The original world is in `kept`.
-fn describe_lost(lost: &[String], save: &Save, kept: &Path) -> Option<String> {
+/// Logs which materials were replaced in `save` and which components were deleted, and returns what
+/// to tell the player, if there are any. The original world is in `kept`.
+fn describe_lost(
+    materials: &[String],
+    components: &[String],
+    save: &Save,
+    kept: &Path,
+) -> Option<String> {
+    let mut lost = Vec::new();
+    if !materials.is_empty() {
+        let count: usize = save.chunks.values().map(|diff| diff.count(MISSING)).sum();
+        let all = materials.join(", ");
+        info!("Replaced {all}. The world has {count} voxels of missing materials now.");
+        lost.push(format!(
+            "Some of the world's materials aren't in the game any more, and were replaced: {}.",
+            first_few(materials)
+        ));
+    }
+    if !components.is_empty() {
+        info!("Deleted the data of {}.", components.join(", "));
+        lost.push(format!(
+            "Some of the world's data is from mods that aren't in the game any more, and was \
+             deleted: {}.",
+            first_few(components)
+        ));
+    }
+
     if lost.is_empty() {
         return None;
     }
-
-    let count: usize = save.chunks.values().map(|diff| diff.count(MISSING)).sum();
-    let all = lost.join(", ");
-    info!("Replaced {all}. The world has {count} voxels of missing materials now.");
-    Some(format!(
-        "Some of the world's materials aren't in the game any more, and were replaced: {}. The \
-         original world was kept as {}.",
-        first_few(lost),
+    lost.push(format!(
+        "The original world was kept as {}.",
         kept.display()
-    ))
+    ));
+    Some(lost.join(" "))
 }
 
 /// The first few ids, and how many more there are, as a message must fit on the screen.

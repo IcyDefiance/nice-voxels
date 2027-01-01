@@ -307,12 +307,12 @@ fn a_backup_from_before_materials_changed_can_be_restored() {
     write(&mut files, &edits);
     drop(files);
     let files = [SAVE, JOURNAL];
-    let kept = backups::keep_original(&folder, &files, Reason::MaterialsChanged).unwrap();
+    let kept = backups::keep_original(&folder, &files, Reason::ModsChanged).unwrap();
     let before = contents(&folder);
     fs::write(folder.join(SAVE), "nonsense").unwrap();
 
     let backup = backups::list(&folder).remove(0);
-    assert_eq!(backup.reason, Reason::MaterialsChanged);
+    assert_eq!(backup.reason, Reason::ModsChanged);
     restore(&folder, &backup, 1).unwrap();
     assert_eq!(contents(&folder), before);
     assert!(kept.join(SAVE).exists() && kept.join(JOURNAL).exists());
@@ -327,7 +327,7 @@ fn a_restore_that_stops_halfway_can_be_repeated_and_undone() {
     write(&mut files, &edits[..20]);
     drop(files);
     let world = [SAVE, JOURNAL];
-    backups::keep_original(&folder, &world, Reason::MaterialsChanged).unwrap();
+    backups::keep_original(&folder, &world, Reason::ModsChanged).unwrap();
     let backup = backups::list(&folder).remove(0);
     let (mut files, _) = open(&folder).unwrap();
     write(&mut files, &edits[20..40]);

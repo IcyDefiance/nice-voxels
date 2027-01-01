@@ -5,7 +5,9 @@ use crate::{
     protocol::PlayerPose,
     save::{
         SaveError, backups,
+        components::{LoadedComponents, SavedTypes},
         files::{JOURNAL, Loaded, SAVE},
+        format::{Batch, ComponentChanges},
         saver::{Problem, Saver},
     },
 };
@@ -51,17 +53,23 @@ pub struct ServerWorld {
     saved_owner: Option<PlayerPose>,
     /// Missing if the world isn't saved.
     saver: Option<Saver>,
+    /// What happened since the last [`save`](Self::save).
+    unsaved: Batch,
     /// Something about the world's files that the player should know.
     notice: Option<String>,
 }
 
 impl ServerWorld {
-    /// Loads the world, or makes a new one if it isn't to be saved.
-    pub(super) fn open(config: &ServerConfig, registry: Arc<Registry>) -> Result<Self, String> {
+    /// Loads the world with what mods saved in it, or makes a new one if it isn't to be saved.
+    pub(super) fn open(
+        config: &ServerConfig,
+        registry: Arc<Registry>,
+        types: &SavedTypes,
+    ) -> Result<(Self, LoadedComponents), String> {
         let (saver, loaded) = match &config.saved_world {
             Some(folder) => {
                 let (saver, loaded) =
-                    Saver::open(folder, &registry).map_err(|e| cant_load(folder, &e))?;
+                    Saver::open(folder, &registry, types).map_err(|e| cant_load(folder, &e))?;
                 (Some(saver), loaded)
             }
             None => {
@@ -74,13 +82,14 @@ impl ServerWorld {
                     generator: generator.id().into(),
                     fingerprint: generator.fingerprint(),
                     owner: None,
+                    components: LoadedComponents::default(),
                     notice: None,
                 };
                 (None, loaded)
             }
         };
 
-        Ok(Self {
+        let server = Self {
             world: Arc::new(loaded.world),
             registry,
             seed: loaded.seed,
@@ -91,23 +100,43 @@ impl ServerWorld {
             owner: loaded.owner,
             saved_owner: loaded.owner,
             saver,
+            unsaved: Batch::default(),
             notice: loaded.notice,
-        })
+        };
+        Ok((server, loaded.components))
     }
 
-    /// Applies an edit and saves it. Returns its number, or `None` if it changed nothing.
+    /// Applies an edit, which is saved within about a second. Returns its number, or `None` if it
+    /// changed nothing.
     pub fn apply(&mut self, command: &EditCommand) -> Option<u64> {
         if self.world.apply(command).is_empty() {
             return None;
         }
 
-        if let Some(saver) = &self.saver {
-            saver.edit(*command);
+        if self.is_saved() {
+            self.unsaved.edits.push(*command);
         }
 
         let number = self.next_edit;
         self.next_edit += 1;
         Some(number)
+    }
+
+    pub(super) fn is_saved(&self) -> bool {
+        self.saver.is_some()
+    }
+
+    /// Starts saving everything that happened since the last call, with these changes to components.
+    pub(super) fn save(&mut self, components: ComponentChanges) {
+        let batch = Batch {
+            components,
+            ..std::mem::take(&mut self.unsaved)
+        };
+        if let Some(saver) = &self.saver
+            && batch != Batch::default()
+        {
+            saver.save(batch);
+        }
     }
 
     /// Says at any time whether saving works. `None` if the world isn't saved.
@@ -120,29 +149,24 @@ impl ServerWorld {
         self.notice.as_deref()
     }
 
-    /// Saves where the owner is, if they moved.
+    /// Lets the next [`save`](Self::save) include where the owner is, if they moved.
     pub(super) fn save_owner(&mut self) {
-        if let Some(owner) = self.owner
-            && let Some(saver) = &self.saver
-            && self.saved_owner != self.owner
-        {
-            saver.owner(owner);
+        if self.saved_owner != self.owner {
+            self.unsaved.owner = self.owner;
             self.saved_owner = self.owner;
         }
     }
 
-    /// Saves everything that isn't yet, and lets go of the files.
+    /// Waits until everything from [`save`](Self::save) is written, and lets go of the files.
     pub(super) fn finish_saving(&mut self) -> Result<(), String> {
-        self.save_owner();
         self.saver.take().map_or(Ok(()), Saver::finish)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use super::*;
+    use std::fs;
 
     #[test]
     fn a_damaged_worlds_backups_are_only_mentioned_if_there_are_any() {

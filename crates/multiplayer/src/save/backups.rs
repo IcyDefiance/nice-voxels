@@ -6,7 +6,7 @@
 //!
 //! - `<time>.save` is a copy of the save for each half hour of play. It's made right after the
 //!   journal was merged into the save, so it needs no journal. Old ones are deleted.
-//! - `materials-<time>-<n>/` has the save and journal from before the game's materials changed.
+//! - `mods-<time>-<n>/` has the save and journal from before the world was adapted to other mods.
 //! - `replaced-<time>-<n>/` has the save and journal from before a backup was restored.
 //!
 //! The game never deletes the folders by itself, as each may be the only copy of something. The
@@ -71,8 +71,8 @@ const FOLDER_TIME: &str = "%Y-%m-%dT%H-%M-%SZ";
 pub enum Reason {
     /// Another half hour of play was over.
     HalfHour,
-    /// The game's materials had changed, so the world's were about to.
-    MaterialsChanged,
+    /// The game's mods had changed, so the world was about to be adapted to them.
+    ModsChanged,
     /// Another backup was about to replace the world.
     Restoring,
 }
@@ -82,7 +82,7 @@ impl Reason {
     fn label(self) -> Option<&'static str> {
         match self {
             Reason::HalfHour => None,
-            Reason::MaterialsChanged => Some("materials"),
+            Reason::ModsChanged => Some("mods"),
             Reason::Restoring => Some("replaced"),
         }
     }
@@ -125,7 +125,7 @@ impl Backup {
     fn save(&self) -> PathBuf {
         match self.reason {
             Reason::HalfHour => self.path.clone(),
-            Reason::MaterialsChanged | Reason::Restoring => self.path.join(SAVE),
+            Reason::ModsChanged | Reason::Restoring => self.path.join(SAVE),
         }
     }
 
@@ -142,7 +142,7 @@ impl Backup {
 
         let journal = match self.reason {
             Reason::HalfHour => None,
-            Reason::MaterialsChanged | Reason::Restoring => {
+            Reason::ModsChanged | Reason::Restoring => {
                 files::current_journal(&self.path, header.id)?
             }
         };
@@ -283,7 +283,7 @@ pub(super) fn delete(world: &Path, backup: &Backup) -> Result<(), SaveError> {
     let path = &backup.path;
     let deleted = match backup.reason {
         Reason::HalfHour => fs::remove_file(path),
-        Reason::MaterialsChanged | Reason::Restoring => fs::remove_dir_all(path),
+        Reason::ModsChanged | Reason::Restoring => fs::remove_dir_all(path),
     };
     deleted.map_err(SaveError::io("Deleting", path))
 }
@@ -330,7 +330,7 @@ fn parse(name: &str, format: &str) -> Option<Timestamp> {
 /// When and why the backup in a folder with this name was made.
 fn parse_folder(name: &str) -> Option<(Timestamp, Reason)> {
     let (label, rest) = name.split_once('-')?;
-    let reason = [Reason::MaterialsChanged, Reason::Restoring]
+    let reason = [Reason::ModsChanged, Reason::Restoring]
         .into_iter()
         .find(|reason| reason.label() == Some(label))?;
     let (time, number) = rest.rsplit_once('-')?;
@@ -359,9 +359,8 @@ fn outdated(backups: Vec<Backup>) -> Vec<Backup> {
 
 #[cfg(test)]
 mod tests {
-    use jiff::ToSpan;
-
     use super::*;
+    use jiff::ToSpan;
 
     fn at(text: &str) -> Timestamp {
         text.parse().unwrap()
@@ -394,8 +393,8 @@ mod tests {
         let folder = |name: &str| Backup::at(name.into()).map(|b| (b.time, b.reason));
         let name = "replaced-2026-12-23T21-30-05Z-12";
         assert_eq!(folder(name), Some((time, Reason::Restoring)));
-        let name = "materials-2026-12-23T21-30-05Z-1";
-        assert_eq!(folder(name), Some((time, Reason::MaterialsChanged)));
+        let name = "mods-2026-12-23T21-30-05Z-1";
+        assert_eq!(folder(name), Some((time, Reason::ModsChanged)));
 
         for other in [
             "notes.txt",
