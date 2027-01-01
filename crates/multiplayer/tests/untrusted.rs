@@ -10,9 +10,13 @@ use bevy_quinnet::{
         ClientConnectionConfiguration, QuinnetClient, QuinnetClientPlugin,
         certificate::CertificateVerificationMode, connection::ClientAddrConfiguration,
     },
+    server::QuinnetServer,
     shared::channels::ChannelConfig,
 };
-use bevy_replicon::shared::{backend::channels::RepliconChannels, protocol::ProtocolHash};
+use bevy_replicon::shared::{
+    backend::{channels::RepliconChannels, connected_client::NetworkId},
+    protocol::ProtocolHash,
+};
 use bytes::Bytes;
 use common::*;
 use lamps::{LampChanged, LampRequest};
@@ -700,6 +704,28 @@ fn impossible_messages_end_the_session() {
         let ended = run_until_ended(&mut [&mut app]);
         assert_eq!(ended, format!("Disconnected: {reason}."));
     }
+}
+
+/// The link gives what comes on this channel to replicon as if it came on another.
+#[test]
+fn nonsense_instead_of_a_large_change_ends_the_session() {
+    let mut server = server::build(&config(), []).unwrap();
+    let mut app = join(&address(&server));
+    run_until("joining", &mut [&mut server, &mut app], |apps| {
+        is_playing(apps[1])
+    });
+
+    let world = server.world_mut();
+    let client = world.query::<&NetworkId>().single(world).unwrap().get();
+    let mut quinnet = world.resource_mut::<QuinnetServer>();
+    // After all of replicon's.
+    let channel = SERVER_CHANNELS as u8;
+    let endpoint = quinnet.endpoint_mut();
+    endpoint
+        .send_payload_on(client, channel, vec![0xFF; 2000])
+        .unwrap();
+    let reason = run_until_ended(&mut [&mut server, &mut app]);
+    assert_eq!(reason, "The server sent something that makes no sense.");
 }
 
 /// A client confirms each change, and after a freeze there can be more of them than fit in a message.

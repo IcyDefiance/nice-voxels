@@ -6,7 +6,7 @@ tags: [multiplayer, networking, architecture, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/multiplayer
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2027-01-01T01:37:05Z"
+  at: "2027-01-01T19:59:42Z"
 ---
 
 # Overview
@@ -68,7 +68,12 @@ Each player is an entity with `Player` and `PlayerPose`, which replicon sends to
 * While joining, a client keeps at most 262,144 edits to apply afterwards. If the server sends more, the client leaves.
 * **Clients don't trust servers either.** Replicon 0.45 panics on some malformed replication messages: a wrong length, an unknown component number or a repeated component. Clients check that these messages contain only what this game and its mods replicate. **Register components with `replication::replicate`** (mods use `register_replicated`), never with replicon's own `replicate`; otherwise clients leave.
 * **Large changes of components go over a channel of their own.** Replicon sends changed components in unreliable packets, again and again until the client confirms them, and can't split those of one entity. What doesn't fit in a packet would never arrive. So the server sends those reliably, and waits for the confirmation before it sends the next, or copies would pile up on a slow connection. The client hands them to replicon as if they had come the usual way.
-* **Each changed entity gets a message of its own,** by telling replicon that packets are tiny. Otherwise it fills up large changes with small ones, such as the poses of players, which then wait too. This costs about 13 bytes for each, which could be too much with thousands of machines. Then our link could bundle them and write the repeated parts once, or replicon could be changed to not fill up large messages. QUIC already puts several in a packet.
+* **Each changed entity gets a message of its own,** by telling replicon that packets are tiny. Otherwise it fills up large changes with small ones, such as the poses of players, which then wait too. That's fine while few entities change, but **has to be solved before there are hundreds of machines** ([issue 64](https://github.com/IcyDefiance/nice-voxels/issues/64)). Measured in a review on 2027-01-01, with entities that change 60 times a second:
+  * From about 500 of them, clients fall behind, usually by 1 to 10 updates: quinnet keeps at most 150 messages until the client's next frame.
+  * With 3,000, 1% loss and a round trip of 400 ms, 844 stayed wrong on the client until their next change. Replicon's 16-bit message numbers start over so soon that an old confirmation counts for a lost message. It takes loss, and about entities × 60 × round trip in seconds above 65,536.
+  * With 1,000, it takes 44% more traffic.
+  * The best fix is probably in replicon: never fill up a message that is larger than a packet. Then it can have the real packet size again. In a trial, that removed the delay. With 3% loss, 57 of 3,000 were still wrong after 5 s, which wasn't looked into.
+* **Replicon waits 10 to 20 minutes for a confirmation,** instead of its usual 10 to 20 s. After that it ignores the confirmation and sends the change again, so a large one on a slow connection never stopped being sent.
 * **Mods' messages are limited too.** The server drops those of clients that haven't joined, and more than the mod allows. What they contain is up to the mod. A bad server can still make a client keep endless messages for an update that never comes, as with [other replicon messages](https://github.com/IcyDefiance/nice-voxels/issues/43).
 * Tests send random and altered bytes on every channel, in both directions. When this was written they also ran once with 300 different seeds, without a panic.
 

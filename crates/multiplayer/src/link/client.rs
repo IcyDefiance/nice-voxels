@@ -168,8 +168,8 @@ fn receive_from_server(
 }
 
 /// The next message that arrived over the network, if any, or why the connection ended. That comes
-/// after the last message, as it may say why. Replicon doesn't know of the channel for
-/// `large_changes`, so what comes from there gets its usual one.
+/// after the last message, as it may say why. Replicon doesn't know of the
+/// [`large_changes_channel`], so what comes from there gets the usual one for changes.
 fn next_from_quic(
     quinnet: Option<&mut QuinnetClient>,
     failures: &mut MessageReader<ConnectionFailedEvent>,

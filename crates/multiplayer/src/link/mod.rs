@@ -20,11 +20,22 @@
 //! channel, which deals with that in one of two ways:
 //!
 //! - **Reliable:** QUIC sends lost parts again, so everything arrives, and in order. But what comes
-//!   after a lost part has to wait for it. Nearly all channels are like this.
+//!   after a lost part on the same channel has to wait for it. Nearly all channels are like this.
 //! - **Unreliable:** what's lost stays lost, and nothing waits. A message has to fit in one packet.
 //!   Only replicon's changes of components use it. It suits them, as a newer value soon follows.
 //!
-//! Each direction has its own channels, numbered from 0. These go from the server to a client:
+//! Each direction has its own channels, numbered from 0. These go from a client to the server, and
+//! are all reliable:
+//!
+//! | Channel | Carries |
+//! | --- | --- |
+//! | 0 | Confirmations of new values of components |
+//! | 1 | [`Hello`](crate::protocol::Hello) |
+//! | 2 | [`ActionMessage`](crate::protocol::ActionMessage) |
+//! | 3 | [`JoinProgress`](crate::protocol::JoinProgress) |
+//! | 4 and up | One for each type of message that mods [register](crate::mods::NetworkExt::register_client_message) |
+//!
+//! And these from the server to a client:
 //!
 //! | Channel | Carries | Delivery |
 //! | --- | --- | --- |

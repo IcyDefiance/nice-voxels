@@ -1,8 +1,12 @@
 //! The server's side of its connections.
 
-use std::{error::Error, net::SocketAddr, time::Duration};
+use std::{error::Error, net::SocketAddr};
 
-use bevy::{ecs::system::SystemParam, platform::collections::HashMap, prelude::*};
+use bevy::{
+    ecs::system::SystemParam,
+    platform::collections::{HashMap, HashSet},
+    prelude::*,
+};
 use bevy_quinnet::{
     server::{
         ConnectionEvent, ConnectionLostEvent, EndpointAddrConfiguration, QuinnetServer,
@@ -30,9 +34,9 @@ use crate::{
 
 /// Messages taken from each client per update. The rest wait, which slows the client down.
 const MESSAGES_PER_UPDATE: usize = 256;
-/// The most bytes that a client is sent on a channel in one update. Quinnet fails when 16 MiB wait
-/// to be sent on a channel. The limit is the same through memory, so that mods notice it when playing
-/// alone.
+/// The most bytes that a client is sent on a channel in one update. Small changes of components don't
+/// count. Quinnet fails when 16 MiB wait to be sent on a channel. The limit is the same through
+/// memory, so that mods notice it when playing alone.
 const MAX_SENT_PER_UPDATE: usize = 8 * 1024 * 1024;
 /// The most bytes in an unreliable message. Larger ones are lost without an error where the network
 /// only carries packets of 1200 bytes, the least that QUIC needs: up to 39 of those are for QUIC and
@@ -43,8 +47,12 @@ const DATAGRAM_SIZE: usize = 1150;
 /// as where other players are, and they'd have to wait along with it. QUIC still puts several small
 /// messages in a packet.
 ///
-/// Replicon numbers these messages with 16 bits to know which ones are confirmed. With thousands of
-/// entities that change in every update, the numbers could repeat before a slow client confirms them.
+/// This only works well up to a few hundred entities that change in every update:
+///
+/// - Quinnet keeps at most 150 messages until the client's next frame, so clients fall behind.
+/// - Replicon numbers the messages with 16 bits. With thousands in every update, a number is used
+///   again before a slow client has confirmed the last message with it. If the new one gets lost,
+///   that confirmation counts for it, and the client keeps an old value until the next change.
 const REPLICON_PACKET_SIZE: usize = 1;
 
 pub(crate) fn plugin(app: &mut App) {
@@ -168,19 +176,14 @@ fn track_quic_clients(
 /// for confirmations is reliable too, and replicon confirms what it has read.
 #[derive(Component, Default)]
 struct LargeChanges {
-    /// The last one, and when it was sent, as the time since the app started.
-    last: Option<(MutationId, Duration)>,
+    /// The last one that was sent, until it's confirmed. All earlier ones arrive before it.
+    unconfirmed: Option<MutationId>,
 }
 
 impl LargeChanges {
-    /// Whether another one may be sent. Several can be in the same update.
-    fn may_send(&self, now: Duration) -> bool {
-        self.last.is_none_or(|(_, sent)| sent == now)
-    }
-
     fn confirm(&mut self, confirmations: &Bytes) {
-        if self.last.is_some_and(|(id, _)| id.is_in(confirmations)) {
-            self.last = None;
+        if self.unconfirmed.is_some_and(|id| id.is_in(confirmations)) {
+            self.unconfirmed = None;
         }
     }
 }
@@ -277,74 +280,80 @@ fn receive_from_local(
 
 fn send_to_clients(
     mut commands: Commands,
-    time: Res<Time<Real>>,
     mut server: Option<ResMut<QuinnetServer>>,
     channels: Res<RepliconChannels>,
     mods: Res<ModMessages>,
     mut messages: ResMut<ServerMessages>,
     mut clients: Query<(
+        Entity,
         Option<&LocalClient>,
         Option<(&NetworkId, &mut LargeChanges)>,
     )>,
 ) {
-    let now = time.elapsed();
-    let mut failed: Vec<Entity> = Vec::new();
-    // How many bytes each client was sent on each channel.
-    let mut sent: HashMap<(Entity, usize), usize> = HashMap::default();
+    // Found before sending anything, as an update can have several large changes.
+    let waiting: HashSet<Entity> = clients
+        .iter()
+        .filter(|(.., quic)| quic.is_some_and(|(_, large)| large.unconfirmed.is_some()))
+        .map(|(client, ..)| client)
+        .collect();
+    let mut failed: HashSet<Entity> = HashSet::default();
+    // For each client and channel. Small changes don't count.
+    let mut sent_bytes: HashMap<(Entity, usize), usize> = HashMap::default();
+
     for (client, channel, message) in messages.drain_sent() {
         // After a gap, the rest would make no sense.
         if failed.contains(&client) {
             continue;
         }
-
-        let Ok((local, mut quic)) = clients.get_mut(client) else {
+        let Ok((_, local, quic)) = clients.get_mut(client) else {
             continue;
         };
         let kind = Kind::of(channel, &message);
-        let sent = sent.entry((client, channel)).or_default();
+        let sent_bytes = sent_bytes.entry((client, channel)).or_default();
 
         if kind == Kind::LargeChange {
-            let is_full = *sent > MAX_SENT_PER_UPDATE - MAX_SERVER_MESSAGE;
-            let must_wait = quic.as_ref().is_some_and(|(_, last)| !last.may_send(now));
-            if is_full || must_wait {
+            let is_full = *sent_bytes > MAX_SENT_PER_UPDATE - MAX_SERVER_MESSAGE;
+            if is_full || waiting.contains(&client) {
                 // Replicon sends it again in the next update.
                 continue;
             }
         }
 
         if kind != Kind::SmallChange
-            && let Err(error) = check_size(&message, sent)
+            && let Err(error) = check_size(&message, sent_bytes)
         {
             if let Some(name) = mods.server_message(channel) {
                 error!("Not sending a `{name}` message: {error}");
             } else {
                 error!("Disconnecting {client}, can't send what it needs: {error}");
-                failed.push(client);
+                failed.insert(client);
                 commands.entity(client).try_despawn();
             }
             continue;
         }
 
-        let result = match (local, &mut quic) {
-            (Some(end), _) => end.0.send(channel, message).map_err(|_| "it left".into()),
-            (None, Some((id, large_changes))) => {
-                let mut quic_channel = channel;
-                if kind == Kind::LargeChange {
-                    large_changes.last = MutationId::of(&message).map(|id| (id, now));
-                    quic_channel = large_changes_channel(&channels);
+        let result = if let Some(LocalClient(end)) = local {
+            end.send(channel, message).map_err(|_| "it left".into())
+        } else if let Some((id, mut large_changes)) = quic {
+            let server = server.as_deref_mut();
+            match kind {
+                Kind::Message => send_over_quic(server, id, channel, message),
+                Kind::SmallChange => {
+                    // It may get lost anyway.
+                    let _ = send_over_quic(server, id, channel, message);
+                    Ok(())
                 }
-                let result = send_over_quic(server.as_deref_mut(), id, quic_channel, message);
-                // Small changes may get lost anyway.
-                result.or_else(|error| match kind {
-                    Kind::SmallChange => Ok(()),
-                    Kind::LargeChange | Kind::Message => Err(error),
-                })
+                Kind::LargeChange => {
+                    large_changes.unconfirmed = MutationId::of(&message);
+                    send_over_quic(server, id, large_changes_channel(&channels), message)
+                }
             }
-            (None, None) => continue,
+        } else {
+            continue;
         };
         if let Err(error) = result {
             info!("Disconnecting {client}, couldn't send to it: {error}");
-            failed.push(client);
+            failed.insert(client);
             commands.entity(client).try_despawn();
         }
     }
@@ -431,22 +440,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn large_changes_wait_for_the_last_ones() {
-        let second = Duration::from_secs(1);
-        let id = MutationId::of(&Bytes::from_static(&[4, 7, 1, 0])).unwrap();
-        let mut changes = LargeChanges::default();
-        assert!(changes.may_send(second));
-
-        changes.last = Some((id, second));
-        assert!(changes.may_send(second));
-        assert!(!changes.may_send(2 * second));
-        // However long it takes, as sending more would only make it slower.
-        assert!(!changes.may_send(1000 * second));
+    fn large_changes_are_confirmed_by_their_number() {
+        let id = MutationId::of(&Bytes::from_static(&[4, 7, 1, 0]));
+        let mut changes = LargeChanges { unconfirmed: id };
 
         // 7 and 1 are there, but in different ones.
         changes.confirm(&Bytes::from_static(&[0, 7, 1, 0]));
-        assert!(!changes.may_send(2 * second));
+        assert_eq!(changes.unconfirmed, id);
         changes.confirm(&Bytes::from_static(&[0, 0, 7, 1]));
-        assert!(changes.may_send(2 * second));
+        assert_eq!(changes.unconfirmed, None);
     }
 }

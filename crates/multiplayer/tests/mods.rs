@@ -377,6 +377,64 @@ fn small_changes_dont_wait_for_large_ones() {
     }
 }
 
+/// If only one went out at a time, it could always be the same one.
+#[test]
+fn large_components_can_all_keep_changing() {
+    for (mut server, mut app) in both_links(with_signs) {
+        for _ in 0..3 {
+            server.world_mut().spawn((Sign(text(2000)), Replicated));
+        }
+        run_until("changing", &mut [&mut server, &mut app], |apps| {
+            let world = apps[0].world_mut();
+            for mut sign in world.query::<&mut Sign>().iter_mut(world) {
+                let length = sign.0.len() + 1;
+                sign.0 = text(length);
+            }
+
+            let world = apps[1].world_mut();
+            let mut signs = world.query::<&Sign>();
+            signs.iter(world).filter(|sign| sign.0.len() > 2100).count() == 3
+        });
+    }
+}
+
+/// The server must still know of a change when a slow connection takes long to deliver it. Otherwise
+/// it ignores the confirmation and sends the change again, which takes just as long.
+#[test]
+fn slow_changes_are_only_sent_once() {
+    // Through memory, changes are sent again until the client confirms them.
+    let [_, (mut server, mut app)] = both_links(with_signs);
+    let sign = server.world_mut().spawn((Sign(text(1)), Replicated)).id();
+    let length_and_change = |app: &mut App| {
+        let world = app.world_mut();
+        let mut signs = world.query::<Ref<Sign>>();
+        let sign = signs.iter(world).next()?;
+        Some((sign.0.len(), sign.last_changed()))
+    };
+    run_until("appearing", &mut [&mut server, &mut app], |apps| {
+        length_and_change(apps[1]).is_some()
+    });
+
+    // For the server, 50 seconds pass before the client reads it.
+    let step = TimeUpdateStrategy::ManualDuration(Duration::from_millis(250));
+    server.insert_resource(step);
+    server.world_mut().entity_mut(sign).insert(Sign(text(1300)));
+    for _ in 0..200 {
+        server.update();
+    }
+
+    let mut arrived = HashSet::new();
+    let mut updates_since = 0;
+    run_until("calming down", &mut [&mut server, &mut app], |apps| {
+        if let Some((1300, change)) = length_and_change(apps[1]) {
+            arrived.insert(change);
+            updates_since += 1;
+        }
+        updates_since == 100
+    });
+    assert_eq!(arrived.len(), 1);
+}
+
 /// More than fits in one update.
 #[test]
 fn many_large_components_can_change() {
