@@ -6,9 +6,8 @@ use crate::{
     save::{
         SaveError,
         backups::{self, Reason},
-        clock,
         components::{LoadedComponents, SavedTypes},
-        disk::{lock, rename},
+        disk::{lock, rename, unused_path},
         format::{self, Header, Save},
     },
 };
@@ -17,7 +16,7 @@ use nice_voxels_world::{EditedWorld, MISSING, Registry, replay};
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read},
-    path::{Path, PathBuf},
+    path::Path,
 };
 use uuid::Uuid;
 
@@ -157,7 +156,7 @@ impl WorldFiles {
         let path = self.folder.join(JOURNAL);
         let mut notice = None;
         if contents.complete < size {
-            let kept = self.set_aside_as("unfinished");
+            let kept = unused_path(&self.folder, &format!("{JOURNAL}.unfinished"));
             fs::copy(&path, &kept).map_err(SaveError::io("Writing", &kept))?;
             notice = Some(format!(
                 "The game stopped while saving, so the last second or so may be missing. The \
@@ -180,21 +179,13 @@ impl WorldFiles {
     /// be missed. Returns what to tell the player.
     fn set_foreign_journal_aside(&self) -> Result<String, SaveError> {
         let path = self.folder.join(JOURNAL);
-        let kept = self.set_aside_as("foreign");
+        let kept = unused_path(&self.folder, &format!("{JOURNAL}.foreign"));
         rename(&path, &kept).map_err(SaveError::io("Renaming", &path))?;
         Ok(format!(
             "The world's journal belongs to another save, so it wasn't used. If you didn't put a \
              backup back, nothing is missing. It was kept as {}.",
             kept.display()
         ))
-    }
-
-    /// An unused name to keep a journal under.
-    fn set_aside_as(&self, why: &str) -> PathBuf {
-        let now = clock::now().strftime("%Y-%m-%dT%H-%M-%SZ");
-        let mut names = (1..).map(|i| self.folder.join(format!("{JOURNAL}.{why}-{now}-{i}")));
-        let unused = names.find(|path| !path.exists());
-        unused.expect("there's always another number")
     }
 }
 

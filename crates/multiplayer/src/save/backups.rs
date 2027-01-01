@@ -43,8 +43,8 @@
 //! restored and then refuse to open.
 
 use super::{
-    SaveError, clock,
-    disk::{lock, rename, replace, sync_folder},
+    SaveError,
+    disk::{COPY_TIME, lock, rename, replace, sync_folder, unused_path},
     files::{self, JOURNAL, SAVE},
     format::{self, Header},
 };
@@ -64,8 +64,6 @@ const KEEP_NEWEST: usize = 20;
 const KEEP_DAYS: usize = 7;
 /// The time in UTC, so that names sort by time even when clocks change.
 const NAME: &str = "%Y-%m-%dT%H-%M-%SZ.save";
-/// The time in the name of a copy that's a folder.
-const FOLDER_TIME: &str = "%Y-%m-%dT%H-%M-%SZ";
 
 /// Why a backup was made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,7 +169,7 @@ fn parse_folder(name: &str) -> Option<(Timestamp, Reason)> {
     let (time, number) = rest.rsplit_once('-')?;
     // An unfinished one ends with `.tmp` instead.
     number.parse::<u32>().ok()?;
-    Some((parse(time, FOLDER_TIME)?, reason))
+    Some((parse(time, COPY_TIME)?, reason))
 }
 
 /// Where a world's backup from this time is.
@@ -249,10 +247,7 @@ pub(super) fn keep_original(
     reason: Reason,
 ) -> Result<PathBuf, SaveError> {
     let label = reason.label().expect("this kind of backup is a folder");
-    let time = clock::now().strftime(FOLDER_TIME);
-    let mut names = (1..).map(|i| world.join(FOLDER).join(format!("{label}-{time}-{i}")));
-    let kept = names.find(|path| !path.exists());
-    let kept = kept.expect("there's always another number");
+    let kept = unused_path(&world.join(FOLDER), label);
 
     // Gets its name once it's complete.
     let unfinished = kept.with_extension("tmp");
@@ -361,6 +356,7 @@ pub(super) fn delete(world: &Path, backup: &Backup) -> Result<(), SaveError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::save::clock;
     use jiff::ToSpan;
 
     fn at(text: &str) -> Timestamp {

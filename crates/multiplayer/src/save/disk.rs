@@ -1,14 +1,16 @@
 //! Changing files so that a crash or power cut does no harm, and keeping other programs out.
 
-use super::SaveError;
+use super::{SaveError, clock};
 use std::{
     ffi::OsString,
     fs::{self, File, OpenOptions, TryLockError},
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 pub(super) const LOCK: &str = "lock";
+/// The time in UTC, as it's in the names of copies.
+pub(super) const COPY_TIME: &str = "%Y-%m-%dT%H-%M-%SZ";
 
 /// Keeps other programs from opening the world until the result is dropped.
 pub(super) fn lock(folder: &Path) -> Result<File, SaveError> {
@@ -56,4 +58,12 @@ pub(super) fn sync_folder(folder: &Path) -> io::Result<()> {
         File::open(folder)?.sync_all()?;
     }
     Ok(())
+}
+
+/// An unused path in `folder` to keep a copy at. Its name is `start`, the time and a number.
+pub(super) fn unused_path(folder: &Path, start: &str) -> PathBuf {
+    let time = clock::now().strftime(COPY_TIME);
+    let mut paths = (1..).map(|i| folder.join(format!("{start}-{time}-{i}")));
+    let unused = paths.find(|path| !path.exists());
+    unused.expect("there's always another number")
 }
