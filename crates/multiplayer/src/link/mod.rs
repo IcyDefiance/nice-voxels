@@ -1,9 +1,58 @@
 //! Carries replicon's messages between client and server: over QUIC with `bevy_quinnet`, or
 //! through memory when both are in the same process.
 //!
-//! This replaces the `bevy_replicon_quinnet` crate, which has no way to connect through memory, and
-//! which (in 0.23) hands channel numbers from the network to replicon unchecked. Replicon panics if
-//! there's no such channel, so any client could stop the server.
+//! # Who does what
+//!
+//! Sending something takes several parts, and each hands its result to the next:
+//!
+//! 1. **The game and its mods** change a component, or write a message.
+//! 2. **Replicon** notices, and builds finished messages for each client. It doesn't send anything
+//!    itself, so that games can choose how to connect.
+//! 3. **This module** passes them on, and checks sizes and what comes in from outside.
+//! 4. **Quinnet** connects Bevy to QUIC.
+//! 5. **QUIC** encrypts, puts messages into packets, and slows down when the connection is slow.
+//!
+//! The other side does the same in reverse.
+//!
+//! # Channels
+//!
+//! Data travels in packets of about 1200 bytes, and some get lost. Each type of message has a
+//! channel, which deals with that in one of two ways:
+//!
+//! - **Reliable:** QUIC sends lost parts again, so everything arrives, and in order. But what comes
+//!   after a lost part has to wait for it. Nearly all channels are like this.
+//! - **Unreliable:** what's lost stays lost, and nothing waits. A message has to fit in one packet.
+//!   Only replicon's changes of components use it. It suits them, as a newer value soon follows.
+//!
+//! # Changes of components
+//!
+//! Replicon sends each change again in every update, until the client confirms that it arrived. So
+//! a lost one does no harm. What a client hasn't confirmed adds up, though, and can become too large
+//! for a packet. An unreliable channel would never deliver that.
+//!
+//! So large changes go over a reliable channel of their own. There every copy arrives, even when
+//! it's outdated, and on a slow connection they'd pile up. That's why the server waits until the
+//! client has confirmed the last large change before it sends the next:
+//!
+//! ```text
+//! update 1: machine (large) -> sent         player at 10 -> sent
+//! update 2: machine (large) -> held back    player at 11 -> sent
+//! update 3: machine (large) -> held back    player at 12 -> sent
+//!           the client confirms the machine from update 1
+//! update 4: machine (large) -> sent         player at 13 -> sent
+//! ```
+//!
+//! Small changes don't wait. For that, each entity has to be in a message of its own, as a message
+//! can only be sent or held back as a whole.
+//!
+//! Through memory nothing gets lost or piles up, so all changes are sent right away. The limits on
+//! sizes are the same, so that a mod which works alone also works with others.
+//!
+//! # Why not `bevy_replicon_quinnet`
+//!
+//! That crate has no way to connect through memory, and (in 0.23) it hands channel numbers from the
+//! network to replicon unchecked. Replicon panics if there's no such channel, so any client could
+//! stop the server.
 
 use std::{
     sync::{
