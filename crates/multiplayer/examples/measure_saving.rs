@@ -8,11 +8,6 @@
 #[path = "../tests/common/mod.rs"]
 mod common;
 
-use std::{
-    path::{Path, PathBuf},
-    time::{Duration, Instant},
-};
-
 use bevy::prelude::*;
 use common::*;
 use nice_voxels_multiplayer::{
@@ -26,6 +21,10 @@ use nice_voxels_multiplayer::{
 };
 use nice_voxels_world::{EditCommand, VOXEL_SIZE_F32, Voxel};
 use serde::{Deserialize, Serialize};
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 
 /// Updates to time for each case, at 60 a second.
 const UPDATES: u32 = 600;
