@@ -1,6 +1,7 @@
 use super::*;
 use crate::bumps::Bumps;
-use crate::chunk::{AIR, CHUNK_VOLUME};
+use crate::chunk::{CHUNK_VOLUME, index};
+use crate::diff::DiffError;
 use crate::edit::{EditOp, EditShape};
 use crate::material::testing::{BRICK, PLACEABLE, STONE, WHITE, WOOD};
 use crate::mesh::ChunkMesher;
