@@ -35,6 +35,8 @@ Worlds are in `nice-voxels/worlds` in the user's data folder: `~/.local/share` o
 | `backups/replaced-<UTC time>-1/` | The save and journal as they were before [a backup was restored](#restoring-a-backup). Only deleted if the player does it. |
 | `lock` | Locked while a program has the world open, so a second one can't open it. The system releases it after a crash. |
 
+The docs at the top of [`format.rs`](https://github.com/IcyDefiance/nice-voxels/blob/main/crates/multiplayer/src/save/format.rs) describe both files byte by byte.
+
 Coarse chunks aren't saved; `EditedWorld::from_diffs` rebuilds them.
 
 # Saving
