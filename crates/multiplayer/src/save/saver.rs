@@ -1,4 +1,4 @@
-//! Writes a world's files on a thread of its own.
+//! Writes a world's files on a thread of its own, so the server never waits for the disk.
 
 use super::{
     SaveError,

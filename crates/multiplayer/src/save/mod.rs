@@ -4,14 +4,6 @@
 //! replaced by a newer one. `world.journal` holds what happened since, added to the end about
 //! once a second. Every half hour the two are merged into a new `world.save`, and a copy goes into
 //! `backups`. A crash at any point leaves files that still load.
-//!
-//! - [`mod@format`] turns worlds into bytes and back, and trusts nothing it reads.
-//! - [`files`] reads and writes a world's files.
-//! - [`backups`] decides which backups to keep, and restores them.
-//! - `clock` tells the time, which tests can choose.
-//! - [`components`] is how mods save data of their own.
-//! - [`saver`] writes on a thread of its own, so the server never waits for the disk.
-//! - [`worlds`] lists, creates and deletes worlds.
 
 pub mod backups;
 mod clock;
