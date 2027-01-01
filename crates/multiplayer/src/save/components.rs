@@ -35,7 +35,8 @@
 //! ```
 //!
 //! - **Saving:** every entity on the server that has the component is saved, also while it's
-//!   disabled. So are changes to the component, and that it was removed.
+//!   disabled. So are changes to the component, and that it was removed. After loading, the entity is
+//!   enabled, as Bevy's `Disabled` isn't saved.
 //! - **All fields are saved,** whatever they hold. `material_numbers` only says which of them are
 //!   materials, as [their numbers can change](#mods-that-come-and-go). `#[serde(skip)]` leaves a field
 //!   out, and `#[serde(into = "..", try_from = "..")]` saves the component as another type.
@@ -47,6 +48,10 @@
 //! - **An [`Entity`] can't be saved,** as it's another one after loading. Refer to things by a
 //!   position, or by an id that the mod gives them.
 //! - **A resource can't be saved.** Put the data in a component on an entity of its own.
+//! - **Don't put saved components on a player's entity.** Players aren't recognised when they come
+//!   back, so the component would return on an entity without a player.
+//! - **Only spawn what isn't there yet.** A mod that spawns something each time the server starts has
+//!   one more after every restart, if it's also saved. So first check whether it was loaded.
 //! - **Change components in a way that Bevy notices.** Changes through `bypass_change_detection`, or
 //!   inside a `Mutex` or an atomic, aren't saved.
 //!
@@ -60,7 +65,7 @@
 //!   the chest also adds an empty store. The saved one then replaces it, without another `Add`.
 //! - **A required component that was removed comes back,** with its default value.
 //! - **Changes to a component from the save aren't saved,** unless it changes again later. Components
-//!   that are added are.
+//!   that an observer adds are saved.
 //!
 //! So use `OnEnter(ServerState::Running)` for what reads or changes loaded components. Everything is
 //! there by then.
@@ -127,8 +132,8 @@
 //! # Types that don't work
 //!
 //! **A world can't be opened if one of its components can't be read.** In debug builds, the server
-//! checks each component when it saves it, and crashes with its id if it couldn't be loaded. So try
-//! out every kind of value in a debug build. These don't work:
+//! checks each component when it saves or converts it, and crashes with its id if it couldn't be
+//! loaded. So try out every kind of value in a debug build. These don't work:
 //!
 //! - **Some serde attributes:** `flatten`, `untagged`, `tag` and `skip_serializing_if`. The bytes are
 //!   in the format of `postcard`, which can't read them.
@@ -290,6 +295,8 @@ pub(crate) struct SavedType {
     version: u32,
     /// By version: the current one, and those that can be converted to it.
     readers: BTreeMap<u32, Box<Read>>,
+    /// The bytes of those that changed after the first tick, or aren't on one of the entities. The
+    /// second tick is the current one.
     pub changed: fn(&mut World, &EntityHashSet, Tick, Tick) -> Vec<(Entity, Vec<u8>)>,
     /// Whether an entity exists and has one.
     pub is_on: fn(&World, Entity) -> bool,
@@ -311,7 +318,7 @@ impl SavedType {
     }
 }
 
-/// The bytes of those that changed after the tick `since`, or aren't on one of the entities in `saved`.
+/// See [`SavedType::changed`].
 fn changed<C: SavedComponent>(
     world: &mut World,
     saved: &EntityHashSet,
@@ -326,19 +333,20 @@ fn changed<C: SavedComponent>(
         .filter(|(entity, component)| {
             !saved.contains(entity) || component.last_changed().is_newer_than(since, now)
         })
-        .map(|(entity, component)| {
-            let bytes = write(&*component);
-            if cfg!(debug_assertions) {
-                check_loading::<C>(&bytes, materials);
-            }
-            (entity, bytes)
-        })
+        .map(|(entity, component)| (entity, write(&*component, materials)))
         .collect()
 }
 
-fn write<C: SavedComponent>(component: &C) -> Vec<u8> {
-    postcard::to_stdvec(component)
-        .unwrap_or_else(|error| panic!("\"{}\" can't be saved: {error}", C::ID))
+/// The bytes of a component. Debug builds also check that they can be loaded.
+fn write<C: SavedComponent>(component: &C, materials: &MaterialRegistry) -> Vec<u8> {
+    let bytes = postcard::to_stdvec(component)
+        .unwrap_or_else(|error| panic!("\"{}\" can't be saved: {error}", C::ID));
+
+    if cfg!(debug_assertions) {
+        check_loading::<C>(&bytes, materials);
+    }
+
+    bytes
 }
 
 /// Panics if the world couldn't be opened with these bytes in it. That's a mistake in the mod, which
@@ -417,14 +425,14 @@ impl LoadedComponents {
         components.flat_map(|c| c.material_numbers()).collect()
     }
 
-    /// Turns them into what's stored in a save.
-    pub(super) fn to_saved(&self) -> Components {
+    /// Turns them into what's stored in a save, once they have today's material numbers.
+    pub(super) fn to_saved(&self, materials: &MaterialRegistry) -> Components {
         let mut saved = Components::new();
         for (entity, components) in &self.0 {
             for component in components {
                 let stored = saved.entry(component.id().into()).or_default();
                 stored.version = component.version();
-                stored.values.insert(*entity, component.to_bytes());
+                stored.values.insert(*entity, component.to_bytes(materials));
             }
         }
         saved
@@ -436,7 +444,7 @@ pub(crate) trait AnyComponent: Send + Sync {
     fn id(&self) -> &'static str;
     fn version(&self) -> u32;
     fn material_numbers(&mut self) -> Vec<&mut Voxel>;
-    fn to_bytes(&self) -> Vec<u8>;
+    fn to_bytes(&self, materials: &MaterialRegistry) -> Vec<u8>;
     fn insert_into(self: Box<Self>, entity: &mut EntityWorldMut);
 }
 
@@ -453,8 +461,8 @@ impl<C: SavedComponent> AnyComponent for C {
         SavedComponent::material_numbers(self)
     }
 
-    fn to_bytes(&self) -> Vec<u8> {
-        write(self)
+    fn to_bytes(&self, materials: &MaterialRegistry) -> Vec<u8> {
+        write(self, materials)
     }
 
     fn insert_into(self: Box<Self>, entity: &mut EntityWorldMut) {

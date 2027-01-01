@@ -2,7 +2,10 @@
 
 mod common;
 
-use bevy::{ecs::entity_disabling::Disabled, prelude::*};
+use bevy::{
+    ecs::entity_disabling::{DefaultQueryFilters, Disabled},
+    prelude::*,
+};
 use common::*;
 use nice_voxels_multiplayer::{
     link::local_link,
@@ -165,7 +168,14 @@ fn changes_to_disabled_entities_are_saved() {
     world.entity_mut(entity).insert(Disabled);
     // The first update saves.
     server.update();
-    server.world_mut().entity_mut(entity).remove::<Disabled>();
+    let world = server.world_mut();
+    assert!(
+        world.query::<&Heat>().iter(world).next().is_none(),
+        "saving leaves it disabled"
+    );
+    world.entity_mut(entity).remove::<Disabled>();
+    // Saving also works without the filters that hide disabled entities.
+    world.remove_resource::<DefaultQueryFilters>();
     server::shut_down(server).unwrap();
 
     let mut server = server::build(&config, []).unwrap();

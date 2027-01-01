@@ -319,7 +319,7 @@ pub fn open(
     let adapted = save.materials != ids || read.converted || !read.lost.is_empty();
     if adapted {
         save.materials = ids;
-        save.components = read.components.to_saved();
+        save.components = read.components.to_saved(materials);
     }
 
     let (seed, relief) = (save.header.seed, save.header.relief);

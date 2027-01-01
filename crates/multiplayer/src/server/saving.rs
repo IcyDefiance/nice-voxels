@@ -130,10 +130,14 @@ pub(super) fn save_now(world: &mut World) {
         return;
     }
 
-    let changes = world.resource_scope(|world, mut tracker: Mut<ComponentTracker>| {
-        // Without these filters, queries also find disabled entities.
-        world.resource_scope(|world, _: Mut<DefaultQueryFilters>| tracker.take_changes(world))
-    });
+    // Without these filters, queries also find disabled entities. A mod may have removed them already.
+    let filters = world.remove_resource::<DefaultQueryFilters>();
+    let changes = world
+        .resource_scope(|world, mut tracker: Mut<ComponentTracker>| tracker.take_changes(world));
+    if let Some(filters) = filters {
+        world.insert_resource(filters);
+    }
+
     world.resource_mut::<ServerWorld>().save(changes);
 }
 

@@ -2,13 +2,18 @@
 
 use super::{materials::originals, *};
 use crate::save::{
-    components::{SaveExt, SavedTypes, tests::*},
+    components::{SaveExt, SavedComponent, SavedTypes, tests::*},
     files,
     format::{ComponentChanges, ComponentValues, SavedEntity, tests::base, to_bytes},
 };
+use bevy::prelude::Component;
 use nice_voxels_modding::{Material, MaterialId, RegisterExt, registered_by};
 use nice_voxels_world::MISSING;
-use std::collections::BTreeMap;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    panic::{AssertUnwindSafe, catch_unwind},
+};
 
 const ID: &str = "my_mod:furnace";
 
@@ -36,7 +41,7 @@ fn changes(
 
 /// The bytes of every furnace in a loaded world.
 fn furnaces(loaded: &Loaded) -> Vec<(u64, Vec<u8>)> {
-    let saved = loaded.components.to_saved();
+    let saved = loaded.components.to_saved(registry().materials());
     let values = saved.get(ID).map(|stored| stored.values.clone());
     let values = values.unwrap_or_default().into_iter();
     values.map(|(entity, bytes)| (entity.0, bytes)).collect()
@@ -222,6 +227,47 @@ fn older_versions_are_converted_and_others_refused() {
     save.components.get_mut(ID).unwrap().version = 3;
     fs::write(folder.join(SAVE), format::write_save(&save)).unwrap();
     assert!(matches!(open(&folder), Err(SaveError::NewerComponent(id)) if id == ID));
+}
+
+/// A conversion that makes something unreadable must not replace the world.
+#[test]
+fn unreadable_conversions_are_noticed_before_files_change() {
+    #[derive(Component, Serialize, Deserialize)]
+    struct Filter {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        only: Option<u32>,
+    }
+
+    impl SavedComponent for Filter {
+        const ID: &str = "test:filter";
+        const VERSION: u32 = 2;
+
+        fn material_numbers(&mut self) -> Vec<&mut Voxel> {
+            vec![]
+        }
+    }
+
+    let (_temp, folder) = create();
+    let values = BTreeMap::from([(SavedEntity(0), Some(to_bytes(&1_u32)))]);
+    let batch = Batch {
+        components: changes(Filter::ID, 1, values),
+        ..Batch::default()
+    };
+    let (mut files, _) = open(&folder).unwrap();
+    files.write(&batch).unwrap();
+    drop(files);
+
+    let types = types_of(|app| {
+        app.register_saved::<Filter>()
+            .convert_saved(1, |_: u32| Filter { only: None });
+    });
+    let before = contents(&folder);
+    let opened = catch_unwind(AssertUnwindSafe(|| {
+        files::open(&folder, &registry(), &types).map(drop)
+    }));
+    let message = *opened.unwrap_err().downcast::<String>().unwrap();
+    assert!(message.contains("\"test:filter\" can't be read again"));
+    assert_eq!(contents(&folder), before);
 }
 
 #[test]
