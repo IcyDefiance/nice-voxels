@@ -1,7 +1,10 @@
 //! Worlds whose materials change, as mods come and go.
 
 use super::*;
-use crate::save::{files, format::tests::base};
+use crate::save::{
+    files::{self, open::first_few},
+    format::tests::base,
+};
 use bevy::math::IVec3;
 use nice_voxels_modding::{Material, MaterialId, RegisterExt, registered_by};
 use nice_voxels_world::{MAX_MATERIALS, MISSING};
