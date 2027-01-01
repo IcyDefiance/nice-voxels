@@ -23,7 +23,7 @@
 //! impl SavedComponent for Furnace {
 //!     const ID: &str = "my_mod:furnace";
 //!
-//!     fn materials(&mut self) -> Vec<&mut Voxel> {
+//!     fn material_numbers(&mut self) -> Vec<&mut Voxel> {
 //!         vec![&mut self.ore]
 //!     }
 //! }
@@ -36,6 +36,9 @@
 //!
 //! - **Saving:** every entity on the server that has the component is saved. So are changes to it,
 //!   and that it was removed.
+//! - **All fields are saved,** whatever they hold. `material_numbers` only says which of them are
+//!   materials, as [their numbers can change](#mods-that-come-and-go). `#[serde(skip)]` leaves a field
+//!   out, and `#[serde(into = "..", try_from = "..")]` saves the component as another type.
 //! - **Loading:** the entities are back before `ServerState::Running` starts, so systems in
 //!   `OnEnter(ServerState::Running)` can use them.
 //! - **Only registered components come back.** Others can be added with `#[require(..)]`, as
@@ -87,7 +90,7 @@
 //!     const ID: &str = "my_mod:lamp";
 //!     const VERSION: u32 = 2;
 //!
-//!     fn materials(&mut self) -> Vec<&mut Voxel> {
+//!     fn material_numbers(&mut self) -> Vec<&mut Voxel> {
 //!         vec![]
 //!     }
 //! }
@@ -112,7 +115,7 @@
 //! - **Components whose mod is gone** are deleted, for good.
 //! - **Older versions** are converted.
 //! - **Material numbers** are changed together with those in the world. That's what
-//!   [`SavedComponent::materials`] is for.
+//!   [`SavedComponent::material_numbers`] is for.
 //!
 //! The original world is copied to its backups before any of this is written.
 //!
@@ -133,16 +136,19 @@ use nice_voxels_world::{Voxel, is_valid_id};
 use serde::{Serialize, de::DeserializeOwned};
 use std::collections::BTreeMap;
 
-/// A component that's saved with the world.
+/// A component that's saved with the world, with all of its fields.
 pub trait SavedComponent: Component + Serialize + DeserializeOwned {
     /// A permanent id, such as `my_mod:furnace`. It must never change.
     const ID: &str;
     /// Has to be raised when the fields or their types change.
     const VERSION: u32 = 1;
 
-    /// Every material number in it. The numbers depend on which mods there are, so the game changes
-    /// them when it opens a world. One that's missing here may be another material after that.
-    fn materials(&mut self) -> Vec<&mut Voxel>;
+    /// The fields that are material numbers, or nothing if there are none. This doesn't decide what's
+    /// saved.
+    ///
+    /// The numbers depend on which mods there are, so the game changes them when it opens a world. One
+    /// that's missing here may be another material after that.
+    fn material_numbers(&mut self) -> Vec<&mut Voxel>;
 }
 
 /// Registering what a mod saves, from its plugin.
@@ -313,9 +319,9 @@ pub struct LoadedComponents(pub(crate) BTreeMap<SavedEntity, Vec<Box<dyn AnyComp
 
 impl LoadedComponents {
     /// Every material number in them.
-    pub(super) fn materials(&mut self) -> Vec<&mut Voxel> {
+    pub(super) fn material_numbers(&mut self) -> Vec<&mut Voxel> {
         let components = self.0.values_mut().flatten();
-        components.flat_map(|c| c.materials()).collect()
+        components.flat_map(|c| c.material_numbers()).collect()
     }
 
     /// Turns them into what's stored in a save.
@@ -336,7 +342,7 @@ impl LoadedComponents {
 pub(crate) trait AnyComponent: Send + Sync {
     fn id(&self) -> &'static str;
     fn version(&self) -> u32;
-    fn materials(&mut self) -> Vec<&mut Voxel>;
+    fn material_numbers(&mut self) -> Vec<&mut Voxel>;
     fn to_bytes(&self) -> Vec<u8>;
     fn insert_into(self: Box<Self>, entity: &mut EntityWorldMut);
 }
@@ -350,8 +356,8 @@ impl<C: SavedComponent> AnyComponent for C {
         C::VERSION
     }
 
-    fn materials(&mut self) -> Vec<&mut Voxel> {
-        SavedComponent::materials(self)
+    fn material_numbers(&mut self) -> Vec<&mut Voxel> {
+        SavedComponent::material_numbers(self)
     }
 
     fn to_bytes(&self) -> Vec<u8> {
@@ -378,7 +384,7 @@ pub(super) mod tests {
         const ID: &str = "my_mod:furnace";
         const VERSION: u32 = 2;
 
-        fn materials(&mut self) -> Vec<&mut Voxel> {
+        fn material_numbers(&mut self) -> Vec<&mut Voxel> {
             vec![&mut self.ore]
         }
     }
@@ -402,7 +408,7 @@ pub(super) mod tests {
         const ID: &str = "test:lamp";
         const VERSION: u32 = 2;
 
-        fn materials(&mut self) -> Vec<&mut Voxel> {
+        fn material_numbers(&mut self) -> Vec<&mut Voxel> {
             vec![]
         }
     }

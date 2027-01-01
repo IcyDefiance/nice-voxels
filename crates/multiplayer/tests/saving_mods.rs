@@ -24,7 +24,7 @@ struct Furnace {
 impl SavedComponent for Furnace {
     const ID: &str = "test:furnace";
 
-    fn materials(&mut self) -> Vec<&mut Voxel> {
+    fn material_numbers(&mut self) -> Vec<&mut Voxel> {
         vec![&mut self.ore]
     }
 }
@@ -35,7 +35,7 @@ struct Heat(u32);
 impl SavedComponent for Heat {
     const ID: &str = "test:heat";
 
-    fn materials(&mut self) -> Vec<&mut Voxel> {
+    fn material_numbers(&mut self) -> Vec<&mut Voxel> {
         vec![]
     }
 }

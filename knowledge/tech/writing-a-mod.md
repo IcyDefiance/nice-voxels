@@ -138,7 +138,7 @@ A mod can save components with the world. They come back with their entities whe
 impl SavedComponent for Furnace {
     const ID: &str = "my_mod:furnace";
 
-    fn materials(&mut self) -> Vec<&mut Voxel> {
+    fn material_numbers(&mut self) -> Vec<&mut Voxel> {
         vec![&mut self.ore]
     }
 }
@@ -148,7 +148,8 @@ app.register_saved::<Furnace>();
 
 The docs at the top of [`components.rs`](https://github.com/IcyDefiance/nice-voxels/blob/main/crates/multiplayer/src/save/components.rs) have complete examples. In short:
 
-* **List every material number in `materials`.** They change when the game's mods do. One that's missing there may become another material.
+* **All fields of the component are saved,** whatever they hold.
+* **List every material number in `material_numbers`.** They change when the game's mods do. One that's missing there may become another material.
 * **Change a machine's blocks and its components in the same update.** They're then saved together, and a crash can't separate them. A crash loses about a second.
 * **Only registered components come back.** `#[require(Replicated)]` on one makes its entity appear on clients again.
 * **Don't save an `Entity`.** It's another one after loading.

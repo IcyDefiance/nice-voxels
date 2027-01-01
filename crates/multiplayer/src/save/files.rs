@@ -311,7 +311,7 @@ pub fn open(
             &save.materials,
             &mut save.chunks,
             edits,
-            read.components.materials(),
+            read.components.material_numbers(),
         )
         .ok_or_else(|| SaveError::Damaged("its materials make no sense".into()))?;
     format::check_edits(edits, materials)?;

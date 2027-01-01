@@ -58,7 +58,7 @@ struct Machine {
 impl SavedComponent for Machine {
     const ID: &str = "measure:machine";
 
-    fn materials(&mut self) -> Vec<&mut Voxel> {
+    fn material_numbers(&mut self) -> Vec<&mut Voxel> {
         vec![&mut self.ore]
     }
 }
