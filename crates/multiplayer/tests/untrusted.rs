@@ -21,8 +21,8 @@ use nice_voxels_multiplayer::{
     client::{self, ConnectTo},
     link::{LocalEnd, local_link},
     protocol::{
-        ActionMessage, Goodbye, Hello, JoinProgress, MAX_EDITED_CHUNKS, MAX_SERVER_MESSAGE,
-        MoveMessage, PlayerId, PlayerPose, WorldMessage,
+        ActionMessage, Goodbye, Hello, JoinProgress, MAX_CLIENT_MESSAGE, MAX_EDITED_CHUNKS,
+        MAX_SERVER_MESSAGE, MoveMessage, PlayerId, PlayerPose, WorldMessage,
     },
     server::{self, EditLimits, ServerConfig, ServerWorld},
 };
@@ -35,6 +35,9 @@ use serde::{Serialize, de::DeserializeOwned};
 
 const CLIENT_CHANNELS: usize = 4;
 const SERVER_CHANNELS: usize = 4;
+/// Replicon's channel for changes of components, and the client's for confirming them.
+const MUTATIONS: usize = 1;
+const CONFIRMATIONS: usize = 0;
 /// The first channel of a mod, in each direction.
 const LAMP_REQUEST: usize = CLIENT_CHANNELS;
 const LAMP_CHANGED: usize = SERVER_CHANNELS;
@@ -697,6 +700,32 @@ fn impossible_messages_end_the_session() {
         let ended = run_until_ended(&mut [&mut app]);
         assert_eq!(ended, format!("Disconnected: {reason}."));
     }
+}
+
+/// A client confirms each change, and after a freeze there can be more of them than fit in a message.
+#[test]
+fn many_changes_at_once_are_all_confirmed() {
+    let (client, mut end) = local_link();
+    let mut app = join_local(client);
+    app.update();
+    while end.receive().unwrap().is_some() {}
+
+    for id in 0..1000_u16 {
+        // The kind of message, its id, and the numbers of two updates.
+        let [low, high] = id.to_le_bytes();
+        end.send(MUTATIONS, vec![4, low, high, 0, 0].into())
+            .unwrap();
+    }
+    app.update();
+
+    let mut confirmed = 0;
+    while let Some((channel, message)) = end.receive().unwrap() {
+        assert!(message.len() <= MAX_CLIENT_MESSAGE);
+        if channel == CONFIRMATIONS {
+            confirmed += message.len() / 2;
+        }
+    }
+    assert_eq!(confirmed, 1000);
 }
 
 /// The server's game and version are right, but its terrain or materials aren't.

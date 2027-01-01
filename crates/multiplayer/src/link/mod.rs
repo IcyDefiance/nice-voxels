@@ -29,11 +29,6 @@ const KEEP_ALIVE: Duration = Duration::from_secs(2);
 /// whole connection, so a bad client could fill the server's memory.
 const MAX_UNREAD: u32 = 4 * 1024 * 1024;
 
-/// The most bytes in an unreliable message. Larger ones are lost without an error where the network
-/// only carries packets of 1200 bytes, the least that QUIC needs: up to 39 of those are for QUIC and
-/// quinnet. Replicon starts a new message before that, but can't split what changed on one entity.
-const DATAGRAM_SIZE: usize = 1150;
-
 /// A channel number and a message.
 type Packet = (usize, Bytes);
 
@@ -85,16 +80,6 @@ fn channel_configs(channels: &[Channel], max_frame_size: usize) -> SendChannelsC
         });
     }
     configs
-}
-
-/// Whether a message fits its channel. QUIC would disconnect, or lose the message if it's unreliable.
-/// It's checked before sending through memory too, so that mods notice it when playing alone.
-fn fits(channel: Channel, message: &Bytes, max_frame_size: usize) -> bool {
-    let limit = match channel {
-        Channel::Unreliable => DATAGRAM_SIZE,
-        Channel::Unordered | Channel::Ordered => max_frame_size,
-    };
-    message.len() <= limit
 }
 
 /// The settings of a connection, for both sides.

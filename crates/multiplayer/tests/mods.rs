@@ -200,6 +200,10 @@ fn clients_must_join_before_sending() {
     let message = postcard::to_stdvec(&LampRequest::Build(0)).unwrap();
     client.send(channel, message.into()).unwrap();
     update_all(&mut [&mut server]);
+    let requests = server
+        .world()
+        .resource::<Messages<FromClient<LampRequest>>>();
+    assert!(requests.is_empty());
 
     let protocol = *server.world().resource();
     let hello = postcard::to_stdvec(&Hello::new(&GAME, protocol)).unwrap();
@@ -289,35 +293,127 @@ fn messages_that_are_too_large_are_dropped() {
     }
 }
 
+/// More than quinnet can keep until it's sent.
 #[test]
-fn components_have_limits_too() {
+fn too_many_messages_at_once_are_dropped() {
     for (mut server, mut app) in both_links(with_signs) {
-        let mut wait_for = |server: &mut App, length| {
-            run_until("reading", &mut [server, &mut app], |apps| {
-                let world = apps[1].world_mut();
-                let read = world.query::<&Sign>().iter(world).next();
-                let read = read.map(|sign| sign.0.len());
-                assert_ne!(read, Some(1200));
-                read == Some(length)
+        let say = |server: &mut App, length| {
+            server.world_mut().write_message(ToClients {
+                targets: SendTargets::All,
+                message: Said(text(length)),
             });
         };
-        let sign = server
-            .world_mut()
-            .spawn((Sign(text(5000)), Replicated))
-            .id();
-        wait_for(&mut server, 5000);
-
-        // A change has to fit in one packet.
-        server.world_mut().entity_mut(sign).insert(Sign(text(1200)));
-        for _ in 0..10 {
-            server.update();
+        for _ in 0..20 {
+            say(&mut server, 1_000_000);
         }
-        server.world_mut().entity_mut(sign).insert(Sign(text(1100)));
-        wait_for(&mut server, 1100);
+        server.update();
+        say(&mut server, 1);
 
+        let mut lengths = Vec::new();
+        run_until("talking", &mut [&mut server, &mut app], |apps| {
+            lengths.extend(drain::<Said>(apps[1]).iter().map(|said| said.0.len()));
+            lengths.last() == Some(&1)
+        });
+        // 8 MiB is a little more than 8 million bytes.
+        assert_eq!(lengths[..lengths.len() - 1], [1_000_000; 8]);
+        assert!(is_playing(&app));
+    }
+}
+
+#[test]
+fn large_components_can_change() {
+    for (mut server, mut app) in both_links(with_signs) {
+        let sign = server.world_mut().spawn((Sign(text(10)), Replicated)).id();
+        for length in [10, 1200, 1100, 200_000, 20] {
+            server
+                .world_mut()
+                .entity_mut(sign)
+                .insert(Sign(text(length)));
+            run_until("reading", &mut [&mut server, &mut app], |apps| {
+                let world = apps[1].world_mut();
+                let sign = world.query::<&Sign>().iter(world).next();
+                sign.is_some_and(|sign| sign.0.len() == length)
+            });
+        }
+
+        // But there's a limit.
         let huge = Sign(text(MAX_SERVER_MESSAGE));
-        server.world_mut().spawn((huge, Replicated));
+        server.world_mut().entity_mut(sign).insert(huge);
         run_until_ended(&mut [&mut server, &mut app]);
+    }
+}
+
+/// More than fits in one update.
+#[test]
+fn many_large_components_can_change() {
+    for (mut server, mut app) in both_links(with_signs) {
+        let count = |app: &mut App, length| {
+            let world = app.world_mut();
+            let mut signs = world.query::<&Sign>();
+            signs.iter(world).filter(|s| s.0.len() == length).count()
+        };
+        for _ in 0..12 {
+            server.world_mut().spawn((Sign(text(10)), Replicated));
+        }
+        for length in [10, 900_000] {
+            let world = server.world_mut();
+            for mut sign in world.query::<&mut Sign>().iter_mut(world) {
+                sign.0 = text(length);
+            }
+            run_until("reading", &mut [&mut server, &mut app], |apps| {
+                count(apps[1], length) == 12
+            });
+        }
+    }
+}
+
+/// How often it changed, and some more data.
+#[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Part<const N: usize>(u32, String);
+
+/// Replicon sends everything that changed since the client's last confirmation. So parts that fit
+/// in a packet one by one don't anymore after a while.
+#[test]
+fn small_changes_can_add_up() {
+    fn with_parts(app: &mut App) {
+        mods(app);
+        app.register_replicated::<Part<0>>()
+            .register_replicated::<Part<1>>()
+            .register_replicated::<Part<2>>();
+    }
+    for (mut server, mut app) in both_links(with_parts) {
+        let world = server.world_mut();
+        let parts = (Part::<0>(0, text(700)), Part::<1>(0, text(700)));
+        let large = world.spawn((parts, Replicated)).id();
+        let small = world.spawn((Part::<2>(0, text(1)), Replicated)).id();
+
+        for i in 1..=100 {
+            let mut entity = server.world_mut().entity_mut(large);
+            if i % 2 == 0 {
+                entity.insert(Part::<0>(i, text(700)));
+            } else {
+                entity.insert(Part::<1>(i, text(700)));
+            }
+            server
+                .world_mut()
+                .entity_mut(small)
+                .insert(Part::<2>(i, text(1)));
+
+            // The client is slower than the server.
+            server.update();
+            if i % 3 == 0 {
+                app.update();
+            }
+        }
+
+        run_until("catching up", &mut [&mut server, &mut app], |apps| {
+            let world = apps[1].world_mut();
+            let first = world.query::<&Part<0>>().iter(world).next().cloned();
+            let second = world.query::<&Part<1>>().iter(world).next().cloned();
+            let small = world.query::<&Part<2>>().iter(world).next().cloned();
+            let counts = (first.map(|p| p.0), second.map(|p| p.0), small.map(|p| p.0));
+            counts == (Some(100), Some(99), Some(100))
+        });
     }
 }
 

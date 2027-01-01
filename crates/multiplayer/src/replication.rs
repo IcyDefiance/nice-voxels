@@ -20,7 +20,27 @@ use serde::{Serialize, de::DeserializeOwned};
 /// Replicon's channel for entities that appear, change components or disappear.
 const UPDATES: usize = 0;
 /// Replicon's channel for new values of components.
-const MUTATIONS: usize = 1;
+pub(crate) const MUTATIONS: usize = 1;
+
+/// The client's channel for confirming mutations.
+pub(crate) const CONFIRMATIONS: usize = 0;
+
+/// Identifies a mutation until its client confirms it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct MutationId([u8; 2]);
+
+impl MutationId {
+    /// From a message on [`MUTATIONS`]. The flags come first.
+    pub fn of(message: &Bytes) -> Option<Self> {
+        let id = message.get(1..3)?;
+        Some(Self(id.try_into().ok()?))
+    }
+
+    /// Whether a message on [`CONFIRMATIONS`] confirms it.
+    pub fn is_in(self, confirmations: &Bytes) -> bool {
+        confirmations.chunks_exact(2).any(|id| id == self.0)
+    }
+}
 
 /// What an update can contain. Each has the number of its bit in replicon's flags, and they follow
 /// each other in this order.

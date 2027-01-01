@@ -15,11 +15,11 @@ use bevy_quinnet::{
 use bevy_replicon::{client::ClientSystems, prelude::*};
 use bytes::Bytes;
 
-use super::{LocalEnd, Packet, channel_configs, fits, transport};
+use super::{LocalEnd, Packet, channel_configs, transport};
 use crate::{
     mods::ModMessages,
     protocol::{MAX_CLIENT_MESSAGE, MAX_SERVER_MESSAGE},
-    replication::ReplicatedComponents,
+    replication::{CONFIRMATIONS, MUTATIONS, ReplicatedComponents},
 };
 
 /// Why a connection ended that worked before.
@@ -132,10 +132,12 @@ fn receive_from_server(
         channel < channels.server_channels().len() && components.is_safe(channel, message.clone())
     };
 
+    // Comes after all others.
+    let large_changes = channels.server_channels().len();
     loop {
         let next = match &mut link.end {
             ClientEnd::Local(end) => end.receive().map_err(|_| "The server stopped.".into()),
-            ClientEnd::Quic => next_from_quic(quinnet.as_deref_mut(), &mut failures),
+            ClientEnd::Quic => next_from_quic(quinnet.as_deref_mut(), &mut failures, large_changes),
         };
         match next {
             Ok(Some((channel, message))) if is_safe(channel, &message) => {
@@ -168,16 +170,22 @@ fn receive_from_server(
 }
 
 /// The next message that arrived over the network, if any, or why the connection ended. That comes
-/// after the last message, as it may say why.
+/// after the last message, as it may say why. Replicon doesn't know of the channel for
+/// `large_changes`, so what comes from there gets its usual one.
 fn next_from_quic(
     quinnet: Option<&mut QuinnetClient>,
     failures: &mut MessageReader<ConnectionFailedEvent>,
+    large_changes: usize,
 ) -> Result<Option<Packet>, String> {
     let Some(connection) = quinnet.and_then(|q| q.get_connection_mut()) else {
         return Ok(None);
     };
     if let Ok((channel, message)) = connection.dequeue_undispatched_bytes_from_peer() {
-        return Ok(Some((channel.into(), message)));
+        let channel = match usize::from(channel) {
+            channel if channel == large_changes => MUTATIONS,
+            channel => channel,
+        };
+        return Ok(Some((channel, message)));
     }
     if connection.state() != ConnectionState::Disconnected {
         return Ok(None);
@@ -200,26 +208,28 @@ fn send_to_server(
     mods: Res<ModMessages>,
     mut messages: ResMut<ClientMessages>,
 ) {
+    let mut send = |channel: usize, message: Bytes| match &link.end {
+        ClientEnd::Local(end) => end.send(channel, message).is_ok(),
+        ClientEnd::Quic => quinnet
+            .as_mut()
+            .and_then(|q| q.get_connection_mut())
+            .is_some_and(|c| c.send_payload_on(channel as u8, message).is_ok()),
+    };
+
     let mut failed = false;
-    for (channel, message) in messages.drain_sent() {
-        if !fits(
-            channels.client_channels()[channel],
-            &message,
-            MAX_CLIENT_MESSAGE,
-        ) {
+    for (channel, mut message) in messages.drain_sent() {
+        // After a freeze there can be many confirmations. Each takes two bytes, so none is split.
+        while channel == CONFIRMATIONS && message.len() > MAX_CLIENT_MESSAGE {
+            failed |= !send(channel, message.split_to(MAX_CLIENT_MESSAGE));
+        }
+
+        if message.len() > MAX_CLIENT_MESSAGE {
             let name = mods.client_message(channel).unwrap_or("message");
             let size = message.len();
             error!("Not sending a `{name}` of {size} bytes, as {MAX_CLIENT_MESSAGE} is the limit");
             continue;
         }
-
-        let sent = match &link.end {
-            ClientEnd::Local(end) => end.send(channel, message).is_ok(),
-            ClientEnd::Quic => quinnet
-                .as_mut()
-                .and_then(|q| q.get_connection_mut())
-                .is_some_and(|c| c.send_payload_on(channel as u8, message).is_ok()),
-        };
+        let sent = send(channel, message);
         failed |= !sent && channels.client_channels()[channel] != Channel::Unreliable;
     }
     if failed && link.closed.is_none() {

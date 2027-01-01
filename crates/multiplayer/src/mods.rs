@@ -61,7 +61,7 @@
 //! An [`Entity`] has another number on each client. Replicon translates those in components that are
 //! marked with `#[entities]`, but not those in messages. So messages should refer to things by a
 //! position, or by an id that the mod gives them. A component may also refer to an entity that the
-//! server has removed. Players who join after that get an empty entity in its place.
+//! server has removed. Clients that don't know that entity anymore get an empty one in its place.
 //!
 //! # Sizes
 //!
@@ -69,11 +69,13 @@
 //!
 //! - A message from a client can have 1 KiB, and one from the server 1 MiB. Larger ones aren't sent,
 //!   which is logged as an error.
+//! - The server can send a client 8 MiB of one type in each update. It doesn't send more, and logs
+//!   that too. Over a slow connection, much less than that in every update disconnects the client.
 //! - Entities that appear or get new components in the same update can have 1 MiB together, or
 //!   clients are disconnected. For a player who joins, those are all entities there are.
-//! - Later, those of its components that change in the same update can have about 1100 bytes
-//!   together. Otherwise clients keep the old values, and maybe those of other entities too. That's
-//!   logged as an error once. Split larger things over several entities.
+//! - The components that change on one entity can have 1 MiB together, or clients are disconnected.
+//!   Up to about 1 KiB is best: that fits in a single packet, while larger changes are only sent once
+//!   the client has confirmed the last ones.
 //!
 //! # Untrusted input
 //!
@@ -228,7 +230,8 @@ impl Plugin for NetworkPlugin {
         let most = channels
             .client_channels()
             .len()
-            .max(channels.server_channels().len());
+            // The link needs one more for itself.
+            .max(channels.server_channels().len() + 1);
         assert!(
             most <= MAX_CHANNEL_COUNT,
             "the mods have too many types of messages: {most} channels are needed in one direction, \
