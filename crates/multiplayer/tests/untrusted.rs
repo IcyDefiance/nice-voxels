@@ -1,6 +1,8 @@
 //! Clients that are out of date, cheat, send nonsense or disappear, and servers that do.
 
 mod common;
+#[path = "common/lamps.rs"]
+mod lamps;
 
 use bevy::{math::DVec3, prelude::*, state::app::StatesPlugin};
 use bevy_quinnet::{
@@ -8,17 +10,23 @@ use bevy_quinnet::{
         ClientConnectionConfiguration, QuinnetClient, QuinnetClientPlugin,
         certificate::CertificateVerificationMode, connection::ClientAddrConfiguration,
     },
+    server::QuinnetServer,
     shared::channels::ChannelConfig,
 };
-use bevy_replicon::shared::{backend::channels::RepliconChannels, protocol::ProtocolHash};
+use bevy_replicon::shared::{
+    backend::{channels::RepliconChannels, connected_client::NetworkId},
+    protocol::ProtocolHash,
+};
 use bytes::Bytes;
 use common::*;
+use lamps::{LampChanged, LampRequest};
 use nice_voxels_modding::{Material, MaterialId, RegisterExt};
 use nice_voxels_multiplayer::{
+    client::{self, ConnectTo},
     link::{LocalEnd, local_link},
     protocol::{
-        ActionMessage, Goodbye, Hello, JoinProgress, MAX_EDITED_CHUNKS, MAX_SERVER_MESSAGE,
-        MoveMessage, PlayerId, PlayerPose, WorldMessage,
+        ActionMessage, Goodbye, Hello, JoinProgress, MAX_CLIENT_MESSAGE, MAX_EDITED_CHUNKS,
+        MAX_SERVER_MESSAGE, MoveMessage, PlayerId, PlayerPose, WorldMessage,
     },
     server::{self, EditLimits, ServerConfig, ServerWorld},
 };
@@ -31,6 +39,31 @@ use serde::{Serialize, de::DeserializeOwned};
 
 const CLIENT_CHANNELS: usize = 4;
 const SERVER_CHANNELS: usize = 4;
+/// Replicon's channel for changes of components, and the client's for confirming them.
+const MUTATIONS: usize = 1;
+const CONFIRMATIONS: usize = 0;
+/// The first channel of a mod, in each direction.
+const LAMP_REQUEST: usize = CLIENT_CHANNELS;
+const LAMP_CHANGED: usize = SERVER_CHANNELS;
+
+/// Has a mod with messages and components of its own.
+fn mods_with_lamps(app: &mut App) {
+    app.add_plugins((mods, lamps::plugin));
+}
+
+fn lamp_config() -> ServerConfig {
+    ServerConfig {
+        mods: mods_with_lamps,
+        ..closed_config()
+    }
+}
+
+/// A client with lamps that joins through a link in this process.
+fn join_with_lamps(end: LocalEnd) -> App {
+    let mut app = client_app_with(mods_with_lamps);
+    client::connect(app.world_mut(), ConnectTo::Local(end));
+    app
+}
 
 fn send(end: &LocalEnd, channel: usize, message: &impl Serialize) {
     let bytes = postcard::to_stdvec(message).unwrap();
@@ -332,15 +365,17 @@ fn nonsense_from_clients_does_no_harm() {
     let config = ServerConfig {
         max_players: 100,
         edit_limits: EditLimits::default(),
-        ..closed_config()
+        ..lamp_config()
     };
     let mut server = server::build(&config, ends.into_iter().chain([good_end])).unwrap();
-    let mut good = join_local(good);
+    let mut good = join_with_lamps(good);
     let hello = hello(&server);
     let mut samples = vec![
         postcard::to_stdvec(&hello).unwrap(),
         postcard::to_stdvec(&JoinProgress { batches: 3 }).unwrap(),
         postcard::to_stdvec(&moving(3, Vec3::X)).unwrap(),
+        postcard::to_stdvec(&LampRequest::Build(1)).unwrap(),
+        postcard::to_stdvec(&LampRequest::Switch(1)).unwrap(),
     ];
     // Within reach, but not inside anyone.
     let ground = ivec3(4, terrain().height(0, 0) + 12, 0);
@@ -362,7 +397,7 @@ fn nonsense_from_clients_does_no_harm() {
     for _ in 0..100 {
         for end in &bad {
             for _ in 0..20 {
-                let channel = random.next(CLIENT_CHANNELS as i32) as usize;
+                let channel = random.next(LAMP_REQUEST as i32 + 1) as usize;
                 let _ = end.send(channel, nonsense(&mut random, &samples));
             }
         }
@@ -374,7 +409,7 @@ fn nonsense_from_clients_does_no_harm() {
 
     // Channels that don't exist get a client disconnected.
     for (i, mut end) in bad.into_iter().enumerate() {
-        let _ = end.send(CLIENT_CHANNELS + i * 1000, Bytes::from_static(b"?"));
+        let _ = end.send(LAMP_REQUEST + 1 + i * 1000, Bytes::from_static(b"?"));
         update(&mut server, 2);
         while let Ok(Some(_)) = end.receive() {}
         assert!(end.receive().is_err(), "client {i} is still connected");
@@ -390,7 +425,7 @@ fn send_over_network(client: &mut App, channel: usize, message: Vec<u8>) {
     connection.send_payload_on(channel as u8, message).unwrap();
 }
 
-/// The same over the network, where `bevy_replicon_quinnet` would panic.
+/// The same over the network. Replicon panics if it gets such a message.
 #[test]
 fn an_unknown_channel_over_the_network_only_disconnects_the_sender() {
     let mut server = server::build(&config(), []).unwrap();
@@ -476,13 +511,18 @@ fn record_replication() -> [Vec<Vec<u8>>; 2] {
     let (mut watcher, end) = local_link();
     let (others, mut ends): (Vec<_>, Vec<_>) = (0..3).map(|_| local_link()).unzip();
     ends.push(end);
-    let mut server = server::build(&closed_config(), ends).unwrap();
+    let mut server = server::build(&lamp_config(), ends).unwrap();
     let hello = hello(&server);
     send(&watcher, HELLO, &hello);
     update(&mut server, 3);
     for other in others {
         send(&other, HELLO, &hello);
         update(&mut server, 3);
+        use LampRequest::{Break, Build, Switch};
+        for request in [Build(1), Build(2), Switch(1), Switch(1), Break(1)] {
+            send(&other, LAMP_REQUEST, &request);
+            update(&mut server, 1);
+        }
         for i in 0..5 {
             send(&other, ACTION, &moving(3, Vec3::X * (i + 1) as f32));
             update(&mut server, 3);
@@ -580,12 +620,20 @@ fn nonsense_from_a_server_does_no_harm() {
         .map(|m| postcard::to_stdvec(m).unwrap())
         .into();
     let recorded = record_replication();
-    let samples = [&recorded[0], &recorded[1], &own, &own];
+    let changed = LampChanged {
+        lamp: 1,
+        by: PlayerId(0),
+    };
+    // It starts with the number of an update, which may be in the future.
+    let changed = [0_u32, 1, 9999]
+        .map(|tick| postcard::to_stdvec(&(tick, changed)).unwrap())
+        .into();
+    let samples = [&recorded[0], &recorded[1], &own, &own, &changed];
 
     let mut random = Random(5);
     for round in 0..300 {
         let (client, end) = local_link();
-        let mut app = join_local(client);
+        let mut app = join_with_lamps(client);
         app.update();
         // Get to different stages before the nonsense starts.
         let stage = round % 3;
@@ -597,7 +645,7 @@ fn nonsense_from_a_server_does_no_harm() {
         }
 
         for _ in 0..30 {
-            let channel = random.next(SERVER_CHANNELS as i32) as usize;
+            let channel = random.next(LAMP_CHANGED as i32 + 1) as usize;
             let _ = end.send(channel, nonsense(&mut random, samples[channel]));
             app.update();
             if ended(&app).is_some() {
@@ -656,6 +704,54 @@ fn impossible_messages_end_the_session() {
         let ended = run_until_ended(&mut [&mut app]);
         assert_eq!(ended, format!("Disconnected: {reason}."));
     }
+}
+
+/// The link gives what comes on this channel to replicon as if it came on another.
+#[test]
+fn nonsense_instead_of_a_large_change_ends_the_session() {
+    let mut server = server::build(&config(), []).unwrap();
+    let mut app = join(&address(&server));
+    run_until("joining", &mut [&mut server, &mut app], |apps| {
+        is_playing(apps[1])
+    });
+
+    let world = server.world_mut();
+    let client = world.query::<&NetworkId>().single(world).unwrap().get();
+    let mut quinnet = world.resource_mut::<QuinnetServer>();
+    // After all of replicon's.
+    let channel = SERVER_CHANNELS as u8;
+    let endpoint = quinnet.endpoint_mut();
+    endpoint
+        .send_payload_on(client, channel, vec![0xFF; 2000])
+        .unwrap();
+    let reason = run_until_ended(&mut [&mut server, &mut app]);
+    assert_eq!(reason, "The server sent something that makes no sense.");
+}
+
+/// A client confirms each change, and after a freeze there can be more of them than fit in a message.
+#[test]
+fn many_changes_at_once_are_all_confirmed() {
+    let (client, mut end) = local_link();
+    let mut app = join_local(client);
+    app.update();
+    while end.receive().unwrap().is_some() {}
+
+    for id in 0..1000_u16 {
+        // The kind of message, its id, and the numbers of two updates.
+        let [low, high] = id.to_le_bytes();
+        end.send(MUTATIONS, vec![4, low, high, 0, 0].into())
+            .unwrap();
+    }
+    app.update();
+
+    let mut confirmed = 0;
+    while let Some((channel, message)) = end.receive().unwrap() {
+        assert!(message.len() <= MAX_CLIENT_MESSAGE);
+        if channel == CONFIRMATIONS {
+            confirmed += message.len() / 2;
+        }
+    }
+    assert_eq!(confirmed, 1000);
 }
 
 /// The server's game and version are right, but its terrain or materials aren't.

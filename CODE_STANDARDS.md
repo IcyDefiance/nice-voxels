@@ -52,6 +52,7 @@ The code should be easy to read first. Speed comes first only where it has been 
 - **Doc comments say what an item does** and what a caller needs to know. They don't say where it's used, as nobody keeps that up to date.
 - **Comments say why,** when the code can't. Leave out what the code already says.
 - **Explain how something works in rustdoc,** at the top of its module: the ideas, the steps, and what happens when they fail. `save/backups.rs` is an example. `knowledge/` holds notes for AI agents, so don't expect people to read it.
+- **Leave out why we didn't choose another library or design.** That goes in `knowledge/decisions/`.
 - **Use short, plain sentences.**
 
 To read the docs of this project alone:

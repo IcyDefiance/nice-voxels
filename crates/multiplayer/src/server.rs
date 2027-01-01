@@ -5,24 +5,22 @@ mod playing;
 mod thread;
 mod world;
 
+use crate::{
+    link::{self, LocalEnd},
+    mods::NetworkPlugin,
+    protocol::{self, DEFAULT_PORT, Goodbye},
+};
+use bevy::{platform::time::Instant, prelude::*, state::app::StatesPlugin};
+use bevy_replicon::prelude::*;
+use joining::{NextPlayerId, PlayerLimit, accept_hellos, drop_strangers, greet, send_joins};
+use nice_voxels_modding::Registered;
+pub use playing::{EditLimits, PlayerEntity};
+use playing::{FlyingAllowed, play, remove_player, save_owner};
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::PathBuf,
     time::Duration,
 };
-
-use bevy::{platform::time::Instant, prelude::*, state::app::StatesPlugin};
-use bevy_replicon::prelude::*;
-use nice_voxels_modding::Registered;
-
-use crate::{
-    link::{self, LocalEnd},
-    protocol::{self, DEFAULT_PORT, Goodbye},
-};
-
-use joining::{NextPlayerId, PlayerLimit, accept_hellos, drop_strangers, greet, send_joins};
-pub use playing::EditLimits;
-use playing::{FlyingAllowed, play, remove_player, save_owner};
 pub use thread::ServerThread;
 pub use world::ServerWorld;
 
@@ -30,6 +28,10 @@ pub use world::ServerWorld;
 const TICK: Duration = Duration::from_micros(1_000_000 / 60);
 /// Connections allowed on top of the player limit, so that a full server can still say so.
 const SPARE_CONNECTIONS: usize = 8;
+/// How long replicon waits for a client to confirm a change of a component. After up to twice this,
+/// it ignores the confirmation and sends the change again. So it's far longer than a large change
+/// should take on a slow connection.
+const CONFIRMATION_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// What world to run, and who may join.
 #[derive(Clone, Debug)]
@@ -99,11 +101,15 @@ pub fn build(
     app.add_plugins((
         MinimalPlugins,
         StatesPlugin,
+        NetworkPlugin,
         RepliconPlugins
             .set(RepliconSharedPlugin {
                 auth_method: AuthMethod::Custom,
             })
-            .set(ServerPlugin::new(PostUpdate))
+            .set(ServerPlugin {
+                mutations_timeout: CONFIRMATION_TIMEOUT,
+                ..ServerPlugin::new(PostUpdate)
+            })
             .disable::<ClientPlugin>()
             .disable::<ClientMessagePlugin>(),
         link::server::plugin,

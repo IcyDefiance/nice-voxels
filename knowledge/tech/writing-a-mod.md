@@ -1,17 +1,17 @@
 ---
 type: Guide
 title: "Writing a mod"
-description: "How to add materials and terrain to the game with a Bevy plugin, and what must stay the same once players have worlds with it."
-tags: [modding, materials, terrain]
+description: "How to add materials, terrain and networked things to the game with a Bevy plugin, and what must stay the same once players have worlds with it."
+tags: [modding, materials, terrain, networking]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/modding
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-31T22:35:00Z"
+  at: "2027-01-01T18:58:01Z"
 ---
 
 # Overview
 
-A mod is a crate with a Bevy plugin, compiled into the game and the server program. It can register materials and terrain generators so far. [The decision](/decisions/mods.md) says why it works this way. `crates/base`, with the game's own materials and hills, is a complete example.
+A mod is a crate with a Bevy plugin, compiled into the game and the server program. It can register materials, terrain generators, and [what it sends over the network](#messages-and-components). [The decision](/decisions/mods.md) says why it works this way. `crates/base`, with the game's own materials and hills, is a complete example.
 
 # A small mod
 
@@ -108,6 +108,27 @@ Depend on the mod's crate, and use its constants, as this one does with `STONE`.
 * The other mod's plugin also has to be in the list in `crates/mods/src/lib.rs`. Depending on its crate doesn't add it. If it's missing, the game stops at startup.
 * Two mods can't depend on each other. Put what both need in a third crate.
 * To support a mod that may not be there, make the dependency optional, with a Cargo feature.
+
+# Messages and components
+
+A mod can send messages between clients and the server, and show entities of the server on every client. It depends on `nice-voxels-multiplayer` for that, and registers its types in its plugin's `build`:
+
+```rust
+app.register_client_message::<SwitchLamp>(5) // 5 a second from each client, on average
+    .register_server_message::<LampBroke>()
+    .register_replicated::<Lamp>();
+```
+
+The docs at the top of [`mods.rs`](https://github.com/IcyDefiance/nice-voxels/blob/main/crates/multiplayer/src/mods.rs) have a complete example, and say what arrives in which order. A larger example is the test mod in [`lamps.rs`](https://github.com/IcyDefiance/nice-voxels/blob/main/crates/multiplayer/tests/common/lamps.rs). In short:
+
+* **The server decides.** Clients ask with a message, and the server checks whether they may. Any value that the type can hold may arrive, and must not cause a panic.
+* **A message type only goes one way.** A question and its answer need two types.
+* **There's no order between types.** If it matters, use one type with several variants.
+* **Use replicated components for what things are like now,** as players who join later get them too. Messages only reach those who are there.
+* **There are size limits,** also when playing alone: 1 KiB for a message from a client, and 1 MiB for one from the server. Everything replicated together has to fit in 1 MiB, or [nobody can join](https://github.com/IcyDefiance/nice-voxels/issues/63). What changes often on one entity is best kept below 1 KiB, as it then fits in one packet. A component is always sent whole, so split up large things that change often.
+* **The server drops messages above the limit,** so choose one well above what players need.
+* **Don't read messages in systems that wait for `SimWorld`.** They can arrive while the world loads, and are gone by then.
+* **Nothing of this is saved yet.** Entities of a mod are gone when the server stops; see [issue 58](https://github.com/IcyDefiance/nice-voxels/issues/58).
 
 # What must stay the same
 

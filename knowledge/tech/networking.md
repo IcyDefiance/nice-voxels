@@ -6,7 +6,7 @@ tags: [multiplayer, networking, architecture, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/multiplayer
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-30T04:55:49Z"
+  at: "2027-01-01T19:59:42Z"
 ---
 
 # Overview
@@ -23,6 +23,7 @@ The `nice-voxels-multiplayer` crate (`crates/multiplayer`) holds the server and 
 | `movement` | Moves the player on the client and again on the server; see [player movement](/tech/player-movement.md). |
 | `save` | Saves and loads worlds; see [saving](/tech/saving.md). |
 | `signals` | Stops properly when the system ends the program. |
+| `mods` | Lets [mods](/tech/writing-a-mod.md#messages-and-components) register messages and components of their own. |
 | `replication` | Checks replicon's own messages before a client reads them. |
 
 The server program is a small crate of its own, `nice-voxels-server` (`crates/server`). In the game, `session` starts the server if needed and connects; `players` draws the others.
@@ -65,7 +66,15 @@ Each player is an entity with `Player` and `PlayerPose`, which replicon sends to
 * Positions are never taken from clients, and directions that aren't real numbers count as standing still. Edits must be within 2²² voxels (about 1,000 km) of the origin.
 * **At most 65,536 full-detail chunks can be edited in a world** (`MAX_EDITED_CHUNKS`). At about 60 kB each, that's 4 GB, plus the coarser chunks. It's also about 4 km by 4 km of ground where every chunk is edited; 100,000 random edits within 1 km touched 7,003. The server refuses edits that would touch another chunk, so a world can't grow so large that nobody can join it. Near the limit, checking takes about 0.2 ms for an edit in a new chunk. A client leaves if the server goes more than 1,024 chunks over it. Clients can have a few more than the server, as a refused edit leaves its chunk behind.
 * While joining, a client keeps at most 262,144 edits to apply afterwards. If the server sends more, the client leaves.
-* **Clients don't trust servers either.** Replicon 0.45 panics on some malformed replication messages: a wrong length, an unknown component number or a repeated component. Clients check that these messages contain only what this game replicates. **When replicating another component, add it in `replication.rs`;** otherwise clients leave.
+* **Clients don't trust servers either.** Replicon 0.45 panics on some malformed replication messages: a wrong length, an unknown component number or a repeated component. Clients check that these messages contain only what this game and its mods replicate. **Register components with `replication::replicate`** (mods use `register_replicated`), never with replicon's own `replicate`; otherwise clients leave.
+* **Large changes of components go over a channel of their own.** Replicon sends changed components in unreliable packets, again and again until the client confirms them, and can't split those of one entity. What doesn't fit in a packet would never arrive. So the server sends those reliably, and waits for the confirmation before it sends the next, or copies would pile up on a slow connection. The client hands them to replicon as if they had come the usual way.
+* **Each changed entity gets a message of its own,** by telling replicon that packets are tiny. Otherwise it fills up large changes with small ones, such as the poses of players, which then wait too. That's fine while few entities change, but **has to be solved before there are hundreds of machines** ([issue 64](https://github.com/IcyDefiance/nice-voxels/issues/64)). Measured in a review on 2027-01-01, with entities that change 60 times a second:
+  * From about 500 of them, clients fall behind, usually by 1 to 10 updates: quinnet keeps at most 150 messages until the client's next frame.
+  * With 3,000, 1% loss and a round trip of 400 ms, 844 stayed wrong on the client until their next change. Replicon's 16-bit message numbers start over so soon that an old confirmation counts for a lost message. It takes loss, and about entities × 60 × round trip in seconds above 65,536.
+  * With 1,000, it takes 44% more traffic.
+  * The best fix is probably in replicon: never fill up a message that is larger than a packet. Then it can have the real packet size again. In a trial, that removed the delay. With 3% loss, 57 of 3,000 were still wrong after 5 s, which wasn't looked into.
+* **Replicon waits 10 to 20 minutes for a confirmation,** instead of its usual 10 to 20 s. After that it ignores the confirmation and sends the change again, so a large one on a slow connection never stopped being sent.
+* **Mods' messages are limited too.** The server drops those of clients that haven't joined, and more than the mod allows. What they contain is up to the mod. A bad server can still make a client keep endless messages for an update that never comes, as with [other replicon messages](https://github.com/IcyDefiance/nice-voxels/issues/43).
 * Tests send random and altered bytes on every channel, in both directions. When this was written they also ran once with 300 different seeds, without a panic.
 
 # Measurements

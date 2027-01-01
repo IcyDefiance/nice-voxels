@@ -1,7 +1,15 @@
 //! Clients that connect: accepting or refusing them, and sending them the world.
 
-use std::{collections::VecDeque, sync::Arc, time::Duration};
-
+use super::{
+    ServerWorld,
+    playing::{FlyingAllowed, Joined, PlayerEntity},
+    to_client,
+};
+use crate::{
+    link::server::LocalClient,
+    mods::ModAllowances,
+    protocol::{Goodbye, Hello, JoinProgress, Player, PlayerId, PlayerPose, WorldMessage},
+};
 use bevy::{
     platform::time::Instant,
     prelude::*,
@@ -11,16 +19,7 @@ use bevy_replicon::{prelude::*, shared::protocol::ProtocolHash};
 use nice_voxels_modding::Game;
 use nice_voxels_world::{Chunk, ChunkDiff, ChunkPos, EditedWorld, player::spawn_point};
 use rayon::prelude::*;
-
-use super::{
-    ServerWorld,
-    playing::{FlyingAllowed, Joined},
-    to_client,
-};
-use crate::{
-    link::server::LocalClient,
-    protocol::{Goodbye, Hello, JoinProgress, Player, PlayerId, PlayerPose, WorldMessage},
-};
+use std::{collections::VecDeque, sync::Arc, time::Duration};
 
 /// How long a new client may take to say hello.
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
@@ -232,7 +231,9 @@ pub(super) fn accept_hellos(
         let player = commands.spawn((Player(id), start, Replicated)).id();
         commands.entity(client).remove::<Stranger>().insert((
             AuthorizedClient,
-            Joined::new(id, player, start),
+            Joined::new(id, start),
+            PlayerEntity(player),
+            ModAllowances::default(),
             Joining::new(snapshot),
         ));
     }

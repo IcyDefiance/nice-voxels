@@ -6,27 +6,9 @@
 
 mod joining;
 
-use std::{
-    net::{IpAddr, SocketAddr, ToSocketAddrs},
-    sync::Arc,
-    time::Duration,
-};
-
-use bevy::{
-    platform::time::Instant,
-    prelude::*,
-    tasks::{IoTaskPool, Task, futures::check_ready},
-};
-use bevy_replicon::{prelude::*, shared::protocol::ProtocolHash};
-use nice_voxels_modding::{Game, Registered};
-use nice_voxels_world::{
-    EditCommand, EditResult, EditedWorld, Registry,
-    player::{PlayerInput, feel::TICK_RATE},
-};
-use thiserror::Error;
-
 use crate::{
     link::{self, LocalEnd, client::ClientLink},
+    mods::{self, NetworkPlugin},
     movement::PredictedPlayer,
     prediction::PredictedWorld,
     protocol::{
@@ -34,8 +16,27 @@ use crate::{
         MAX_RELIEF, Player, PlayerId, PlayerPose, WorldMessage,
     },
 };
-
+use bevy::{
+    platform::time::Instant,
+    prelude::*,
+    tasks::{IoTaskPool, Task, futures::check_ready},
+};
+use bevy_replicon::{
+    prelude::*,
+    shared::{protocol::ProtocolHash, server_entity_map::ServerEntityMap},
+};
 use joining::Join;
+use nice_voxels_modding::{Game, Registered};
+use nice_voxels_world::{
+    EditCommand, EditResult, EditedWorld, Registry,
+    player::{PlayerInput, feel::TICK_RATE},
+};
+use std::{
+    net::{IpAddr, SocketAddr, ToSocketAddrs},
+    sync::Arc,
+    time::Duration,
+};
+use thiserror::Error;
 
 /// How long the server may take to send anything new while joining.
 const JOIN_TIMEOUT: Duration = Duration::from_secs(20);
@@ -47,6 +48,7 @@ const MAX_CLIENT_CHUNKS: usize = MAX_EDITED_CHUNKS + 1024;
 /// Adds the client. The app needs Bevy's `StatesPlugin` and time, and the same mods as the server.
 pub fn plugin(app: &mut App) {
     app.add_plugins((
+        NetworkPlugin,
         RepliconPlugins
             .set(RepliconSharedPlugin {
                 auth_method: AuthMethod::Custom,
@@ -218,13 +220,13 @@ pub fn disconnect(world: &mut World) {
     // Nothing from this connection may reach the next one.
     world.resource_mut::<Messages<WorldMessage>>().clear();
     world.resource_mut::<Messages<Goodbye>>().clear();
+    mods::clear_messages(world);
 
-    let players: Vec<Entity> = world
-        .query_filtered::<Entity, With<Player>>()
-        .iter(world)
-        .collect();
-    for player in players {
-        world.despawn(player);
+    let entities = world.resource::<ServerEntityMap>().to_client();
+    let entities: Vec<Entity> = entities.values().copied().collect();
+    for entity in entities {
+        // It may be gone already, along with its parent.
+        let _ = world.try_despawn(entity);
     }
 }
 

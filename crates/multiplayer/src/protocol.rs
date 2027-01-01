@@ -1,5 +1,6 @@
 //! What clients and servers send each other, and the limits on it.
 
+use crate::replication::replicate;
 use bevy::{math::DVec3, prelude::*};
 use bevy_replicon::prelude::*;
 use bevy_replicon::shared::protocol::ProtocolHash;
@@ -44,9 +45,10 @@ pub(crate) fn register(app: &mut App) {
         .add_client_message::<JoinProgress>(Channel::Ordered)
         .add_server_message::<WorldMessage>(Channel::Ordered)
         // Otherwise replicon could hold a message back until entities it knows of have arrived.
-        .make_message_independent::<WorldMessage>()
-        .replicate::<Player>()
-        .replicate::<PlayerPose>();
+        .make_message_independent::<WorldMessage>();
+
+    replicate::<Player>(app);
+    replicate::<PlayerPose>(app);
 }
 
 /// The first message a client sends.
