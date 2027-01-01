@@ -7,7 +7,7 @@ use bevy_quinnet::{
     server::{
         ConnectionEvent, ConnectionLostEvent, EndpointAddrConfiguration, QuinnetServer,
         QuinnetServerPlugin, ServerEndpointConfiguration, ServerEndpointConfigurationDefaultables,
-        certificate::CertificateRetrievalMode, endpoint::Endpoint,
+        certificate::CertificateRetrievalMode,
     },
     shared::{
         QuinnetSyncPreUpdate, channels::ChannelConfig, peer_connection::RecvChannelsConfiguration,
@@ -21,7 +21,7 @@ use bevy_replicon::{
 
 use bytes::Bytes;
 
-use super::{Disconnected, LocalEnd, Packet, TIMEOUT, channel_configs, transport};
+use super::{Disconnected, LocalEnd, Packet, channel_configs, transport};
 use crate::{
     mods::{ModAllowances, ModMessages},
     protocol::{MAX_CLIENT_MESSAGE, MAX_SERVER_MESSAGE},
@@ -34,10 +34,18 @@ const MESSAGES_PER_UPDATE: usize = 256;
 /// to be sent on a channel. The limit is the same through memory, so that mods notice it when playing
 /// alone.
 const MAX_SENT_PER_UPDATE: usize = 8 * 1024 * 1024;
-/// Replicon splits unreliable messages at this size, but not what changed on one entity. Larger ones
-/// are lost without an error where the network only carries packets of 1200 bytes, the least that
-/// QUIC needs: up to 39 of those are for QUIC and quinnet.
+/// The most bytes in an unreliable message. Larger ones are lost without an error where the network
+/// only carries packets of 1200 bytes, the least that QUIC needs: up to 39 of those are for QUIC and
+/// quinnet.
 const DATAGRAM_SIZE: usize = 1150;
+/// The packet size that replicon is told, which is so small that it puts each changed entity in a
+/// message of its own. Otherwise it fills up the last packet of a large change with small ones, such
+/// as where other players are, and they'd have to wait along with it. QUIC still puts several small
+/// messages in a packet.
+///
+/// Replicon numbers these messages with 16 bits to know which ones are confirmed. With thousands of
+/// entities that change in every update, the numbers could repeat before a slow client confirms them.
+const REPLICON_PACKET_SIZE: usize = 1;
 
 pub(crate) fn plugin(app: &mut App) {
     app.add_plugins(QuinnetServerPlugin {
@@ -72,7 +80,7 @@ pub(crate) struct LocalClient(LocalEnd);
 /// Adds a client in the same process.
 pub(crate) fn add_local_client(world: &mut World, end: LocalEnd) {
     let client = ConnectedClient {
-        max_size: DATAGRAM_SIZE,
+        max_size: REPLICON_PACKET_SIZE,
     };
     world.spawn((client, LocalClient(end)));
 }
@@ -140,7 +148,7 @@ fn track_quic_clients(
 ) {
     for event in connected.read() {
         let client = ConnectedClient {
-            max_size: DATAGRAM_SIZE,
+            max_size: REPLICON_PACKET_SIZE,
         };
         commands.spawn((client, NetworkId::new(event.id), LargeChanges::default()));
     }
@@ -156,7 +164,8 @@ fn track_quic_clients(
 ///
 /// Replicon sends changes again in every update until they're confirmed, and doesn't mind if some
 /// get lost. Large ones go over a reliable channel, where they would pile up on a slow connection.
-/// So the next ones are only sent once the last are confirmed.
+/// So the next ones are only sent once the last are confirmed. That always happens, as the channel
+/// for confirmations is reliable too, and replicon confirms what it has read.
 #[derive(Component, Default)]
 struct LargeChanges {
     /// The last one, and when it was sent, as the time since the app started.
@@ -166,9 +175,7 @@ struct LargeChanges {
 impl LargeChanges {
     /// Whether another one may be sent. Several can be in the same update.
     fn may_send(&self, now: Duration) -> bool {
-        // Replicon forgets those that take too long, and may not confirm them.
-        self.last
-            .is_none_or(|(_, sent)| sent == now || now.saturating_sub(sent) > TIMEOUT)
+        self.last.is_none_or(|(_, sent)| sent == now)
     }
 
     fn confirm(&mut self, confirmations: &Bytes) {
@@ -290,12 +297,24 @@ fn send_to_clients(
             continue;
         }
 
-        let sent = sent.entry((client, channel)).or_default();
-        if channel == MUTATIONS && *sent > MAX_SENT_PER_UPDATE - MAX_SERVER_MESSAGE {
-            // Replicon sends the rest again in the next update.
+        let Ok((local, mut quic)) = clients.get_mut(client) else {
             continue;
+        };
+        let kind = Kind::of(channel, &message);
+        let sent = sent.entry((client, channel)).or_default();
+
+        if kind == Kind::LargeChange {
+            let is_full = *sent > MAX_SENT_PER_UPDATE - MAX_SERVER_MESSAGE;
+            let must_wait = quic.as_ref().is_some_and(|(_, last)| !last.may_send(now));
+            if is_full || must_wait {
+                // Replicon sends it again in the next update.
+                continue;
+            }
         }
-        if let Err(error) = check_size(&message, sent) {
+
+        if kind != Kind::SmallChange
+            && let Err(error) = check_size(&message, sent)
+        {
             if let Some(name) = mods.server_message(channel) {
                 error!("Not sending a `{name}` message: {error}");
             } else {
@@ -306,18 +325,22 @@ fn send_to_clients(
             continue;
         }
 
-        let result = match clients.get_mut(client) {
-            Ok((Some(end), _)) => end.0.send(channel, message).map_err(|_| "it left".into()),
-            Ok((_, Some((id, mut large_changes)))) => {
-                match server.as_mut().and_then(|s| s.get_endpoint_mut()) {
-                    Some(endpoint) => {
-                        let packet = (channel, message);
-                        send_over_quic(endpoint, id, &mut large_changes, &channels, now, packet)
-                    }
-                    None => Err("the server stopped listening".into()),
+        let result = match (local, &mut quic) {
+            (Some(end), _) => end.0.send(channel, message).map_err(|_| "it left".into()),
+            (None, Some((id, large_changes))) => {
+                let mut quic_channel = channel;
+                if kind == Kind::LargeChange {
+                    large_changes.last = MutationId::of(&message).map(|id| (id, now));
+                    quic_channel = channels.server_channels().len();
                 }
+                let result = send_over_quic(server.as_deref_mut(), id, quic_channel, message);
+                // Small changes may get lost anyway.
+                result.or_else(|error| match kind {
+                    Kind::SmallChange => Ok(()),
+                    Kind::LargeChange | Kind::Message => Err(error),
+                })
             }
-            _ => continue,
+            (None, None) => continue,
         };
         if let Err(error) = result {
             info!("Disconnecting {client}, couldn't send to it: {error}");
@@ -327,33 +350,40 @@ fn send_to_clients(
     }
 }
 
-/// Sends a message from replicon. Fails if that leaves a gap that replicon doesn't expect.
-fn send_over_quic(
-    endpoint: &mut Endpoint,
-    client: &NetworkId,
-    large_changes: &mut LargeChanges,
-    channels: &RepliconChannels,
-    now: Duration,
-    (channel, message): Packet,
-) -> Result<(), String> {
-    let unreliable = channels.server_channels()[channel] == Channel::Unreliable;
-    if unreliable && message.len() <= DATAGRAM_SIZE {
-        // It may get lost anyway.
-        let _ = endpoint.send_payload_on(client.get(), channel as u8, message);
-        return Ok(());
-    }
+/// How a message from replicon has to be sent.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// Has to arrive.
+    Message,
+    /// Changes of components that fit in a packet. Replicon sends them again if they get lost.
+    SmallChange,
+    /// Changes of components that don't fit in a packet; see [`LargeChanges`].
+    LargeChange,
+}
 
-    let mut channel = channel;
-    if unreliable {
-        if !large_changes.may_send(now) {
-            return Ok(());
+impl Kind {
+    fn of(channel: usize, message: &Bytes) -> Self {
+        if channel != MUTATIONS {
+            Self::Message
+        } else if message.len() <= DATAGRAM_SIZE {
+            Self::SmallChange
+        } else {
+            Self::LargeChange
         }
-        large_changes.last = MutationId::of(&message).map(|id| (id, now));
-        channel = channels.server_channels().len();
     }
+}
+
+fn send_over_quic(
+    server: Option<&mut QuinnetServer>,
+    client: &NetworkId,
+    channel: usize,
+    message: Bytes,
+) -> Result<(), String> {
+    let endpoint = server.and_then(|server| server.get_endpoint_mut());
     endpoint
+        .ok_or("the server stopped listening")?
         .send_payload_on(client.get(), channel as u8, message)
-        .map_err(|e| e.to_string())
+        .map_err(|error| error.to_string())
 }
 
 /// Checks the limits for a message, where `sent` is what its client was sent before on its channel in
@@ -410,7 +440,8 @@ mod tests {
         changes.last = Some((id, second));
         assert!(changes.may_send(second));
         assert!(!changes.may_send(2 * second));
-        assert!(changes.may_send(2 * second + TIMEOUT));
+        // However long it takes, as sending more would only make it slower.
+        assert!(!changes.may_send(1000 * second));
 
         // 7 and 1 are there, but in different ones.
         changes.confirm(&Bytes::from_static(&[0, 7, 1, 0]));

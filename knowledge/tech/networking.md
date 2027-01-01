@@ -6,7 +6,7 @@ tags: [multiplayer, networking, architecture, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/multiplayer
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2027-01-01T00:11:59Z"
+  at: "2027-01-01T01:37:05Z"
 ---
 
 # Overview
@@ -67,7 +67,8 @@ Each player is an entity with `Player` and `PlayerPose`, which replicon sends to
 * **At most 65,536 full-detail chunks can be edited in a world** (`MAX_EDITED_CHUNKS`). At about 60 kB each, that's 4 GB, plus the coarser chunks. It's also about 4 km by 4 km of ground where every chunk is edited; 100,000 random edits within 1 km touched 7,003. The server refuses edits that would touch another chunk, so a world can't grow so large that nobody can join it. Near the limit, checking takes about 0.2 ms for an edit in a new chunk. A client leaves if the server goes more than 1,024 chunks over it. Clients can have a few more than the server, as a refused edit leaves its chunk behind.
 * While joining, a client keeps at most 262,144 edits to apply afterwards. If the server sends more, the client leaves.
 * **Clients don't trust servers either.** Replicon 0.45 panics on some malformed replication messages: a wrong length, an unknown component number or a repeated component. Clients check that these messages contain only what this game and its mods replicate. **Register components with `replication::replicate`** (mods use `register_replicated`), never with replicon's own `replicate`; otherwise clients leave.
-* **Large changes of components go over a channel of their own.** Replicon sends changed components in unreliable packets, again and again until the client confirms them, and can't split those of one entity. What doesn't fit in a packet would never arrive, and neither would other entities that replicon put in the same message. So the server sends those reliably, and waits for the confirmation before it sends the next. The client hands them to replicon as if they had come the usual way.
+* **Large changes of components go over a channel of their own.** Replicon sends changed components in unreliable packets, again and again until the client confirms them, and can't split those of one entity. What doesn't fit in a packet would never arrive. So the server sends those reliably, and waits for the confirmation before it sends the next, or copies would pile up on a slow connection. The client hands them to replicon as if they had come the usual way.
+* **Each changed entity gets a message of its own,** by telling replicon that packets are tiny. Otherwise it fills up large changes with small ones, such as the poses of players, which then wait too. This costs about 13 bytes for each, which could be too much with thousands of machines. Then our link could bundle them and write the repeated parts once, or replicon could be changed to not fill up large messages. QUIC already puts several in a packet.
 * **Mods' messages are limited too.** The server drops those of clients that haven't joined, and more than the mod allows. What they contain is up to the mod. A bad server can still make a client keep endless messages for an update that never comes, as with [other replicon messages](https://github.com/IcyDefiance/nice-voxels/issues/43).
 * Tests send random and altered bytes on every channel, in both directions. When this was written they also ran once with 300 different seeds, without a panic.
 

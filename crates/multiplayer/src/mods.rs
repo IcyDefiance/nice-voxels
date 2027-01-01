@@ -74,8 +74,10 @@
 //! - Entities that appear or get new components in the same update can have 1 MiB together, or
 //!   clients are disconnected. For a player who joins, those are all entities there are.
 //! - The components that change on one entity can have 1 MiB together, or clients are disconnected.
-//!   Up to about 1 KiB is best: that fits in a single packet, while larger changes are only sent once
-//!   the client has confirmed the last ones.
+//!   Up to about 1 KiB is best, as that fits in a single packet. Larger changes are only sent once
+//!   the client has confirmed the last large ones, also those of other entities. What changed adds up
+//!   until it's confirmed, so two components with 700 bytes each can become a large change.
+//! - If more than about 7 MiB of large changes are due in every update, some never arrive.
 //!
 //! # Untrusted input
 //!

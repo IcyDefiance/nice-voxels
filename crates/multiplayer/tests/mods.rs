@@ -343,6 +343,40 @@ fn large_components_can_change() {
     }
 }
 
+/// Others mustn't seem to freeze because something large changes.
+#[test]
+fn small_changes_dont_wait_for_large_ones() {
+    // One that's just too large for a packet, and more than fits in an update.
+    for (count, length) in [(1, 1300), (12, 900_000)] {
+        for (mut server, mut app) in both_links(with_signs) {
+            // Last, so that replicon sends it after the others.
+            for _ in 0..count {
+                server.world_mut().spawn((Sign(text(10)), Replicated));
+            }
+            let small = server.world_mut().spawn((Sign(text(1)), Replicated)).id();
+            let has = |app: &mut App, length| {
+                let world = app.world_mut();
+                let mut signs = world.query::<&Sign>();
+                signs.iter(world).any(|sign| sign.0.len() == length)
+            };
+            run_until("appearing", &mut [&mut server, &mut app], |apps| {
+                has(apps[1], 1)
+            });
+
+            for i in 2..=4 {
+                let world = server.world_mut();
+                for mut sign in world.query::<&mut Sign>().iter_mut(world) {
+                    sign.0 = text(length + i);
+                }
+                world.entity_mut(small).insert(Sign(text(i)));
+                server.update();
+            }
+            // The server doesn't hear that the large ones arrived, and doesn't send anything again.
+            run_until("moving", &mut [&mut app], |apps| has(apps[0], 4));
+        }
+    }
+}
+
 /// More than fits in one update.
 #[test]
 fn many_large_components_can_change() {
