@@ -3,7 +3,7 @@
 use super::{EditedWorld, Edits, MAX_LEVEL, coarse_voxel_in};
 use crate::chunk::{CHUNK_SIZE, CHUNK_VOLUME, Chunk, Voxel, index, position};
 use crate::diff::{ChunkDiff, DiffError};
-use crate::lod_tree::Node;
+use crate::node::Node;
 use crate::positions::ChunkPos;
 use crate::source::ChunkSource;
 use fixedbitset::FixedBitSet;

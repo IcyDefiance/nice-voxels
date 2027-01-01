@@ -11,7 +11,7 @@ use crate::diff::ChunkDiff;
 use crate::edit::EditCommand;
 use crate::face_mask::FaceMask;
 use crate::lod::coarse_voxel;
-use crate::lod_tree::Node;
+use crate::node::Node;
 use crate::positions::{
     ChunkPos, Face, LocalPos, VoxelPos, chunks_in, local_pos, split, voxels_in,
 };
