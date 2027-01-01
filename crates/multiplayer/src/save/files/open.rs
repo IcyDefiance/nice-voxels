@@ -12,7 +12,7 @@ use crate::{
     },
 };
 use bevy::log::{info, warn};
-use nice_voxels_world::{EditedWorld, MISSING, Registry, replay};
+use nice_voxels_world::{EditCommand, EditedWorld, MISSING, MaterialRegistry, Registry, replay};
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read},
@@ -68,23 +68,8 @@ pub fn open(
         _ => &mut [],
     };
 
-    let mut read = types.read(&save.components)?;
     let materials = registry.materials();
-    let lost_materials = materials
-        .renumber(
-            &save.materials,
-            &mut save.chunks,
-            edits,
-            read.components.material_numbers(),
-        )
-        .ok_or_else(|| SaveError::Damaged("its materials make no sense".into()))?;
-    format::check_edits(edits, materials)?;
-    let ids = materials.ids();
-    let adapted = save.materials != ids || read.converted || !read.lost.is_empty();
-    if adapted {
-        save.materials = ids;
-        save.components = read.components.to_saved(materials);
-    }
+    let adapted = adapt(&mut save, edits, materials, types)?;
 
     let (seed, relief) = (save.header.seed, save.header.relief);
     let generator = registry.generator(&save.header.generator);
@@ -97,13 +82,13 @@ pub fn open(
 
     // Everything is fine, so files may change from here on.
     let mut notices = Vec::new();
-    if adapted {
+    if adapted.changed {
         let kept = backups::keep_original(folder, &[SAVE, JOURNAL], Reason::ModsChanged)?;
         info!(
             "The game's mods have changed since the world was saved. The original is in {}.",
             kept.display()
         );
-        notices.extend(describe_lost(&lost_materials, &read.lost, &save, &kept));
+        notices.extend(adapted.describe_lost(&save, &kept));
     }
 
     let mut files = WorldFiles {
@@ -123,7 +108,7 @@ pub fn open(
         FoundJournal::Foreign => Some(files.set_foreign_journal_aside()?),
         FoundJournal::Missing => None,
     });
-    if adapted {
+    if adapted.changed {
         // The edits in the old journal are in `save.chunks` by now.
         files.write_save()?;
         files.start_journal()?;
@@ -139,10 +124,91 @@ pub fn open(
         generator: files.save.header.generator.clone(),
         fingerprint: files.save.header.fingerprint,
         owner: files.save.owner,
-        components: read.components,
+        components: adapted.components,
         notice: (!notices.is_empty()).then(|| notices.join(" ")),
     };
     Ok((files, loaded))
+}
+
+/// What [`adapt`] did.
+struct Adapted {
+    /// What mods saved, with the numbers that materials have now.
+    components: LoadedComponents,
+    /// Whether the save changed, so that it has to be written.
+    changed: bool,
+    /// The ids of materials that were replaced.
+    lost_materials: Vec<String>,
+    /// The ids of components that were deleted.
+    lost_components: Vec<String>,
+}
+
+impl Adapted {
+    /// Logs which materials were replaced in `save` and which components were deleted. Returns what to
+    /// tell the player, if there are any. The original world is in `kept`.
+    fn describe_lost(&self, save: &Save, kept: &Path) -> Option<String> {
+        let (materials, components) = (&self.lost_materials, &self.lost_components);
+        let mut lost = Vec::new();
+        if !materials.is_empty() {
+            let count: usize = save.chunks.values().map(|diff| diff.count(MISSING)).sum();
+            let all = materials.join(", ");
+            info!("Replaced {all}. The world has {count} voxels of missing materials now.");
+            lost.push(format!(
+                "Some of the world's materials aren't in the game any more, and were replaced: {}.",
+                first_few(materials)
+            ));
+        }
+        if !components.is_empty() {
+            info!("Deleted the data of {}.", components.join(", "));
+            lost.push(format!(
+                "Some of the world's data is from mods that aren't in the game any more, and was \
+                 deleted: {}.",
+                first_few(components)
+            ));
+        }
+
+        if lost.is_empty() {
+            return None;
+        }
+        lost.push(format!(
+            "The original world was kept as {}.",
+            kept.display()
+        ));
+        Some(lost.join(" "))
+    }
+}
+
+/// Brings a save and the edits of its journal up to date with the game's mods, but only in memory.
+/// The components in the journal have to be in the save already.
+fn adapt(
+    save: &mut Save,
+    edits: &mut [EditCommand],
+    materials: &MaterialRegistry,
+    types: &SavedTypes,
+) -> Result<Adapted, SaveError> {
+    let mut read = types.read(&save.components)?;
+    let lost_materials = materials
+        .renumber(
+            &save.materials,
+            &mut save.chunks,
+            edits,
+            read.components.material_numbers(),
+        )
+        .ok_or_else(|| SaveError::Damaged("its materials make no sense".into()))?;
+    format::check_edits(edits, materials)?;
+
+    let ids = materials.ids();
+    let changed = save.materials != ids || read.converted || !read.lost.is_empty();
+    if changed {
+        save.materials = ids;
+        save.components = read.components.to_saved(materials);
+    }
+
+    Ok(Adapted {
+        components: read.components,
+        changed,
+        lost_materials,
+        lost_components: read.lost,
+    })
 }
 
 impl WorldFiles {
@@ -241,43 +307,6 @@ pub(in crate::save) fn read_header(path: &Path, registry: &Registry) -> Result<H
         .and_then(|file| file.take(format::HEADER_BYTES).read_to_end(&mut bytes))
         .map_err(SaveError::io("Reading", path))?;
     format::read_header(&bytes, registry)
-}
-
-/// Logs which materials were replaced in `save` and which components were deleted, and returns what
-/// to tell the player, if there are any. The original world is in `kept`.
-fn describe_lost(
-    materials: &[String],
-    components: &[String],
-    save: &Save,
-    kept: &Path,
-) -> Option<String> {
-    let mut lost = Vec::new();
-    if !materials.is_empty() {
-        let count: usize = save.chunks.values().map(|diff| diff.count(MISSING)).sum();
-        let all = materials.join(", ");
-        info!("Replaced {all}. The world has {count} voxels of missing materials now.");
-        lost.push(format!(
-            "Some of the world's materials aren't in the game any more, and were replaced: {}.",
-            first_few(materials)
-        ));
-    }
-    if !components.is_empty() {
-        info!("Deleted the data of {}.", components.join(", "));
-        lost.push(format!(
-            "Some of the world's data is from mods that aren't in the game any more, and was \
-             deleted: {}.",
-            first_few(components)
-        ));
-    }
-
-    if lost.is_empty() {
-        return None;
-    }
-    lost.push(format!(
-        "The original world was kept as {}.",
-        kept.display()
-    ));
-    Some(lost.join(" "))
 }
 
 /// The first few ids, and how many more there are, as a message must fit on the screen.
