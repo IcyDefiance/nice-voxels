@@ -3,11 +3,12 @@
 //! A world is a folder. `world.save` holds the whole world at one moment, and is only ever
 //! replaced by a newer one. `world.journal` holds what happened since, added to the end about
 //! once a second. Every half hour the two are merged into a new `world.save`, and a copy goes into
-//! `backups`. A crash at any point leaves files that still load.
+//! `backups`. A crash at any point leaves files that still load, as [`files`] explains.
 
 pub mod backups;
 mod clock;
 pub mod components;
+mod disk;
 pub mod files;
 pub mod format;
 pub mod saver;

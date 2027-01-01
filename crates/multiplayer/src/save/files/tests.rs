@@ -6,12 +6,15 @@ mod restoring;
 use super::*;
 use crate::save::{
     components::tests::types,
+    disk::LOCK,
     format::tests::{batch, pose, registry, terrain},
     worlds::Worlds,
 };
 use bevy::math::ivec3;
-use nice_voxels_world::{AIR, CHUNK_VOLUME, ChunkSource, EditOp, EditShape, Node, Voxel};
-use std::sync::Arc;
+use nice_voxels_world::{
+    AIR, CHUNK_VOLUME, ChunkSource, EditOp, EditShape, EditedWorld, Node, Registry, Voxel,
+};
+use std::{path::Path, sync::Arc};
 use tempfile::TempDir;
 
 const SEED: u64 = 7;

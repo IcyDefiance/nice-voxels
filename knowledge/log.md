@@ -2,6 +2,7 @@
 
 ## 2027-01-01
 
+* **Saving**: The docs of [`files.rs`](https://github.com/IcyDefiance/nice-voxels/blob/main/crates/multiplayer/src/save/files.rs) explain in which order a world's files are written, and [why a crash is safe](/tech/saving.md#crash-safety). On Windows, [a power cut might not be](/tech/saving.md#known-limits).
 * **Saving**: Mods can [save components](/tech/writing-a-mod.md#saving). [Why it works this way](/decisions/mods.md#data-of-mods), also when a mod is removed or changes its format.
 * **Saving**: A crash of the server loses about [the last second](/decisions/saving.md#decision), so that edits and what mods save always match. Journals above 64 MiB are merged early.
 * **Code**: Docs in the code explain how it works. Why another library or design wasn't chosen goes in this folder, as [CODE_STANDARDS.md](https://github.com/IcyDefiance/nice-voxels/blob/main/CODE_STANDARDS.md) now says.

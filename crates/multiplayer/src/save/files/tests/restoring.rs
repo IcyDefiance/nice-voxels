@@ -1,7 +1,10 @@
 //! Making backups, and putting them back.
 
 use super::*;
-use crate::save::backups::Backup;
+use crate::save::{
+    backups::{Backup, Reason},
+    format::Header,
+};
 
 #[test]
 fn merging_makes_a_backup_every_half_hour_of_play() {
