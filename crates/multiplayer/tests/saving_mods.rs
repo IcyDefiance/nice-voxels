@@ -2,17 +2,23 @@
 
 mod common;
 
-use bevy::prelude::*;
+use bevy::{ecs::entity_disabling::Disabled, prelude::*};
 use common::*;
 use nice_voxels_multiplayer::{
     link::local_link,
     mods::{NetworkExt, Replicated, ServerState},
-    save::components::{SaveExt, SavedComponent},
+    save::{
+        components::{SaveExt, SavedComponent},
+        format::{self, ComponentValues, SavedEntity},
+    },
     server::{self, ServerConfig, ServerThread, ServerWorld},
 };
 use nice_voxels_world::Voxel;
 use serde::{Deserialize, Serialize};
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[require(Replicated)]
@@ -143,32 +149,166 @@ fn loaded_components_arent_saved_again() {
     assert_eq!(size(), before);
 }
 
-/// Places a block with a furnace in each update, and crashes after a while.
+#[test]
+fn changes_to_disabled_entities_are_saved() {
+    let temp = tempfile::tempdir().unwrap();
+    let config = with_furnaces(temp.path());
+    let mut server = server::build(&config, []).unwrap();
+    server.world_mut().spawn((furnace(0), Heat(0)));
+    server::shut_down(server).unwrap();
+
+    let mut server = server::build(&config, []).unwrap();
+    let world = server.world_mut();
+    let mut query = world.query::<(Entity, &mut Heat)>();
+    let (entity, mut heat) = query.single_mut(world).unwrap();
+    heat.0 = 1;
+    world.entity_mut(entity).insert(Disabled);
+    // The first update saves.
+    server.update();
+    server.world_mut().entity_mut(entity).remove::<Disabled>();
+    server::shut_down(server).unwrap();
+
+    let mut server = server::build(&config, []).unwrap();
+    assert_eq!(furnaces(&mut server), [(furnace(0), Some(Heat(1)))]);
+}
+
+/// Such as a new version of a mod, which gives old furnaces something they didn't have.
+#[test]
+fn components_added_while_loading_are_saved() {
+    let temp = tempfile::tempdir().unwrap();
+    let config = with_furnaces(temp.path());
+    let mut server = server::build(&config, []).unwrap();
+    server.world_mut().spawn(furnace(0));
+    server::shut_down(server).unwrap();
+
+    let adding = ServerConfig {
+        mods: |app| {
+            furnace_mods(app);
+            app.add_observer(|add: On<Add<Furnace>>, mut commands: Commands| {
+                commands.entity(add.entity).insert(Heat(5));
+            });
+        },
+        ..config.clone()
+    };
+    server::shut_down(server::build(&adding, []).unwrap()).unwrap();
+
+    let mut server = server::build(&config, []).unwrap();
+    assert_eq!(furnaces(&mut server), [(furnace(0), Some(Heat(5)))]);
+}
+
+/// New entities mustn't replace those from the save, whatever their numbers are.
+#[test]
+fn new_entities_get_free_numbers() {
+    let temp = tempfile::tempdir().unwrap();
+    let config = with_furnaces(temp.path());
+    let path = config.saved_world.as_ref().unwrap().join("world.save");
+    let mut save = format::read_save(&std::fs::read(&path).unwrap(), &registry()).unwrap();
+    let numbers = [0, 2, u64::MAX];
+    let values = numbers.map(|number| (SavedEntity(number), vec![1]));
+    let heat = ComponentValues {
+        version: 1,
+        values: BTreeMap::from(values),
+    };
+    save.components.insert(Heat::ID.into(), heat);
+    std::fs::write(&path, format::write_save(&save)).unwrap();
+
+    for count in [3, 6, 9] {
+        let mut server = server::build(&config, []).unwrap();
+        let world = server.world_mut();
+        assert_eq!(world.query::<&Heat>().iter(world).count(), count);
+        world.spawn_batch([Heat(2), Heat(2), Heat(2)]);
+        server::shut_down(server).unwrap();
+    }
+}
+
+/// Saves a component, on a server whose mod only has this one.
+fn save_one<C: SavedComponent>(component: C) {
+    let temp = tempfile::tempdir().unwrap();
+    let config = ServerConfig {
+        mods: |app| {
+            app.register_saved::<C>();
+            mods(app);
+        },
+        ..saved_config(temp.path())
+    };
+    let mut server = server::build(&config, []).unwrap();
+    server.world_mut().spawn(component);
+    server.update();
+}
+
+#[derive(Component, Serialize, Deserialize)]
+struct Unreadable {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    value: Option<u32>,
+}
+
+impl SavedComponent for Unreadable {
+    const ID: &str = "test:unreadable";
+
+    fn material_numbers(&mut self) -> Vec<&mut Voxel> {
+        vec![]
+    }
+}
+
+#[test]
+#[should_panic(expected = "\"test:unreadable\" can't be read again")]
+fn unreadable_components_are_noticed_when_saving() {
+    save_one(Unreadable { value: None });
+}
+
+#[test]
+#[should_panic(expected = "\"test:furnace\" has the material number 65535")]
+fn unknown_materials_are_noticed_when_saving() {
+    save_one(Furnace {
+        id: 0,
+        ore: Voxel::from_number(u16::MAX),
+    });
+}
+
+#[derive(Component, Serialize, Deserialize)]
+struct Unwritable {
+    #[serde(flatten)]
+    values: BTreeMap<String, u32>,
+}
+
+impl SavedComponent for Unwritable {
+    const ID: &str = "test:unwritable";
+
+    fn material_numbers(&mut self) -> Vec<&mut Voxel> {
+        vec![]
+    }
+}
+
+#[test]
+#[should_panic(expected = "\"test:unwritable\" can't be saved")]
+fn unwritable_components_are_named() {
+    save_one(Unwritable {
+        values: BTreeMap::new(),
+    });
+}
+
+/// Places a block with a furnace in each update, and crashes right after the second save.
 fn crashing_mods(app: &mut App) {
     furnace_mods(app);
     app.add_systems(
         Update,
         |mut count: Local<u32>,
-         started: Local<Started>,
+         mut second_update: Local<Option<Instant>>,
+         mut saved_twice: Local<bool>,
          mut commands: Commands,
          mut server: ResMut<ServerWorld>| {
             server.apply(&place(*count as i32)).unwrap();
-            assert!(
-                started.0.elapsed() < Duration::from_millis(1500),
-                "crashing on purpose"
-            );
+            assert!(!*saved_twice, "crashing on purpose");
             commands.spawn(furnace(*count));
+
+            // The first update saves, and so does the first one that comes a second after that.
+            if *count > 0 {
+                let start = second_update.get_or_insert_with(Instant::now);
+                *saved_twice = start.elapsed() >= Duration::from_secs(1);
+            }
             *count += 1;
         },
     );
-}
-
-struct Started(Instant);
-
-impl Default for Started {
-    fn default() -> Self {
-        Self(Instant::now())
-    }
 }
 
 /// The last update placed a block, but crashed before its furnace was there.

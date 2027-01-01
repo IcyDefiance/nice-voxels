@@ -1,14 +1,6 @@
 //! Runs servers and clients side by side in one thread, without graphics.
 #![allow(dead_code, reason = "each test file uses a part of it")]
 
-use std::{
-    collections::VecDeque,
-    net::{Ipv4Addr, SocketAddr},
-    path::Path,
-    sync::{Arc, LazyLock},
-    time::{Duration, Instant},
-};
-
 use bevy::{math::DVec3, prelude::*, state::app::StatesPlugin, time::TimeUpdateStrategy};
 use bytes::Bytes;
 use nice_voxels_base::{
@@ -33,6 +25,13 @@ use nice_voxels_multiplayer::{
 use nice_voxels_world::{
     AIR, CHUNK_VOLUME, ChunkSource, EditCommand, EditOp, EditShape, EditedWorld, Registry, Voxel,
     player::{PlayerInput, feel},
+};
+use std::{
+    collections::VecDeque,
+    net::{Ipv4Addr, SocketAddr},
+    path::Path,
+    sync::{Arc, LazyLock},
+    time::{Duration, Instant},
 };
 
 pub const SEED: u64 = 7;

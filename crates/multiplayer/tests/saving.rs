@@ -2,8 +2,6 @@
 
 mod common;
 
-use std::{sync::Arc, time::Instant};
-
 use bevy::prelude::*;
 use common::*;
 use nice_voxels_base::{blocks, terrain};
@@ -22,6 +20,7 @@ use nice_voxels_world::{
     AIR, Chunk, ChunkPos, ChunkSource, EditCommand, EditOp, EditShape, EditedWorld, VOXEL_SIZE_F32,
     Voxel, VoxelPos,
 };
+use std::{sync::Arc, time::Instant};
 
 /// Where a client started.
 fn start(client: &App) -> PlayerPose {

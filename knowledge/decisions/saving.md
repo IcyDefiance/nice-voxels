@@ -40,7 +40,7 @@ Measured on 2026-12-24 with 100,000 edits spread over 1 km (7,003 chunks), savin
 Bevy can turn chosen entities and components into data and back. It isn't used: mods save [components of their own](/decisions/mods.md#data-of-mods), with `serde`. Checked in Bevy 0.20.1's source on 2026-12-23:
 
 * It covers only the conversion. Files, crash safety, versions and backups would still be ours.
-* Today there is one position to save, which takes a few lines with `serde`. It would add Bevy's asset and camera crates to the server program.
+* Turning components into bytes takes a few lines with `serde`. It would add Bevy's asset and camera crates to the server program.
 * Its strength is that references between entities are right after loading. Ours can't be saved yet.
 * It names components by their Rust path, so renaming or moving a type breaks old saves without a migration. One unknown type fails the whole load. It copies components one by one while holding the world, which has to be measured with many machines.
 

@@ -281,10 +281,9 @@ fn folder_name(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs::File, time::Duration};
-
     use super::*;
     use crate::save::{components::SavedTypes, format::tests::registry};
+    use std::{fs::File, time::Duration};
 
     fn names(worlds: &Worlds) -> Vec<String> {
         let mut names: Vec<_> = worlds.list().unwrap().into_iter().map(|w| w.name).collect();

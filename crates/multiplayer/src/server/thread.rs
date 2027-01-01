@@ -1,15 +1,13 @@
 //! Runs a server next to the game, on a thread of its own.
 
+use super::{ServerConfig, ServerWorld, address, build, run};
+use crate::{link::LocalEnd, save::saver::Problem};
+use bevy::{platform::cell::SyncCell, prelude::*};
 use std::{
     net::SocketAddr,
     sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError},
     thread::JoinHandle,
 };
-
-use bevy::{platform::cell::SyncCell, prelude::*};
-
-use super::{ServerConfig, ServerWorld, address, build, run};
-use crate::{link::LocalEnd, save::saver::Problem};
 
 /// What's known once a server is ready.
 struct Started {

@@ -107,6 +107,8 @@ Decided by the maintainer on 2027-01-01, for [issue 58](https://github.com/IcyDe
 * **Each old version is converted straight to the current one,** by one function. Steps from each version to the next would need every old type to stay complete, and a mod can still do that inside its function.
 * **Each component lists its material numbers,** in a function that has no default, so it can't be forgotten. Finding them automatically would take a wrapper around all of serde, or Bevy's reflection on every type.
 * **References to entities can't be saved yet.** Mods use positions or ids of their own, as in messages. It can be added later without changing what's there.
+* **Resources are refused.** In Bevy 0.20 they're components too, but Bevy drops a loaded one if the plugin already added its own. An entity does the same job.
+* **Values that can't be loaded again crash debug builds** when they're saved. Checking in release builds too would mean reading every saved component again, for mistakes that a mod's author can find.
 
 # Multiplayer
 

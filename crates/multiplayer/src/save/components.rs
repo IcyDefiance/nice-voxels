@@ -34,8 +34,8 @@
 //! }
 //! ```
 //!
-//! - **Saving:** every entity on the server that has the component is saved. So are changes to it,
-//!   and that it was removed.
+//! - **Saving:** every entity on the server that has the component is saved, also while it's
+//!   disabled. So are changes to the component, and that it was removed.
 //! - **All fields are saved,** whatever they hold. `material_numbers` only says which of them are
 //!   materials, as [their numbers can change](#mods-that-come-and-go). `#[serde(skip)]` leaves a field
 //!   out, and `#[serde(into = "..", try_from = "..")]` saves the component as another type.
@@ -46,9 +46,24 @@
 //!   after a restart.
 //! - **An [`Entity`] can't be saved,** as it's another one after loading. Refer to things by a
 //!   position, or by an id that the mod gives them.
+//! - **A resource can't be saved.** Put the data in a component on an entity of its own.
+//! - **Change components in a way that Bevy notices.** Changes through `bypass_change_detection`, or
+//!   inside a `Mutex` or an atomic, aren't saved.
 //!
-//! The components of one entity are added one after another when loading. So an observer or hook may
-//! run before all of them are there.
+//! # While loading
+//!
+//! The components of one entity are added one after another. That matters for observers, hooks and
+//! required components:
+//!
+//! - **Some components may not be there yet** when an observer or hook runs.
+//! - **A required component may have its default value at first.** If a chest requires a store, adding
+//!   the chest also adds an empty store. The saved one then replaces it, without another `Add`.
+//! - **A required component that was removed comes back,** with its default value.
+//! - **Changes to a component from the save aren't saved,** unless it changes again later. Components
+//!   that are added are.
+//!
+//! So use `OnEnter(ServerState::Running)` for what reads or changes loaded components. Everything is
+//! there by then.
 //!
 //! # What a crash loses
 //!
@@ -105,8 +120,22 @@
 //! Each conversion leads straight to the current version, so they all change when that does. A world
 //! with a version that has no conversion can't be opened.
 //!
-//! The bytes are in the format of `postcard`. It can't read types with the serde attributes
-//! `flatten`, `untagged`, `tag` or `skip_serializing_if`.
+//! A conversion gets material numbers as they were saved, which may mean other materials by now. They
+//! change after it. So only pass them on: don't compare them with today's numbers, or add any of
+//! those.
+//!
+//! # Types that don't work
+//!
+//! **A world can't be opened if one of its components can't be read.** In debug builds, the server
+//! checks each component when it saves it, and crashes with its id if it couldn't be loaded. So try
+//! out every kind of value in a debug build. These don't work:
+//!
+//! - **Some serde attributes:** `flatten`, `untagged`, `tag` and `skip_serializing_if`. The bytes are
+//!   in the format of `postcard`, which can't read them.
+//! - **Made-up material numbers,** such as `u16::MAX` for "nothing chosen". Use an `Option<Voxel>`.
+//! - **Materials as the keys of a map,** as `material_numbers` can't change those. Use a
+//!   `Vec<(Voxel, u32)>`, for example. If mods were removed, several entries can have the same
+//!   material after loading: the one called "Missing".
 //!
 //! # Mods that come and go
 //!
@@ -128,11 +157,14 @@
 
 use super::{
     SaveError,
-    format::{ComponentValues, Components, SavedEntity, damaged, from_bytes, to_bytes},
+    format::{ComponentValues, Components, SavedEntity, damaged, from_bytes},
 };
-use bevy::{ecs::change_detection::Tick, prelude::*};
+use bevy::{
+    ecs::{change_detection::Tick, entity::EntityHashSet, resource::IS_RESOURCE},
+    prelude::*,
+};
 use nice_voxels_modding::Registered;
-use nice_voxels_world::{Voxel, is_valid_id};
+use nice_voxels_world::{AIR, MaterialRegistry, Voxel, is_valid_id};
 use serde::{Serialize, de::DeserializeOwned};
 use std::collections::BTreeMap;
 
@@ -155,9 +187,12 @@ pub trait SavedComponent: Component + Serialize + DeserializeOwned {
 pub trait SaveExt {
     /// Saves a component with the world. Call it in a plugin's `build`.
     ///
+    /// Doesn't compile if the id is malformed. `cargo check` doesn't notice that, but `cargo build`
+    /// does.
+    ///
     /// # Panics
     ///
-    /// If the id is malformed or taken, or the app is finished already.
+    /// If the id is taken, the component is a resource, or the app is finished already.
     fn register_saved<C: SavedComponent>(&mut self) -> &mut Self;
 
     /// Says how to convert a component that was saved as an older version. Call it in a plugin's
@@ -178,11 +213,17 @@ pub trait SaveExt {
 impl SaveExt for App {
     #[track_caller]
     fn register_saved<C: SavedComponent>(&mut self) -> &mut Self {
+        const {
+            assert!(
+                is_valid_id(C::ID),
+                "an id needs the form my_mod:my_name, with only lower-case letters, digits and _"
+            );
+        }
+
         let id = C::ID;
         assert!(
-            is_valid_id(id),
-            "can't save \"{id}\": an id needs the form my_mod:my_name, with only lower-case letters, \
-             digits and _"
+            !is_resource::<C>(self.world_mut()),
+            "\"{id}\" is a resource, which can't be saved; use a component on an entity"
         );
 
         let replaced = types(self, id).0.insert(id, SavedType::new::<C>());
@@ -220,6 +261,17 @@ impl SaveExt for App {
     }
 }
 
+/// Whether a component is a resource. Bevy keeps those on entities too, but only one of each. If a
+/// plugin adds one before the world is loaded, Bevy drops the one from the save.
+fn is_resource<C: Component>(world: &mut World) -> bool {
+    let id = world.register_component::<C>();
+    let info = world.components().get_info(id);
+    info.is_some_and(|info| {
+        let mut required = info.required_components().iter_direct_ids();
+        required.any(|id| id == IS_RESOURCE)
+    })
+}
+
 /// Where to register the component called `id`.
 #[track_caller]
 fn types<'a>(app: &'a mut App, id: &str) -> Mut<'a, SavedTypes> {
@@ -238,8 +290,7 @@ pub(crate) struct SavedType {
     version: u32,
     /// By version: the current one, and those that can be converted to it.
     readers: BTreeMap<u32, Box<Read>>,
-    /// The bytes of those that changed after the first tick. The second is the current one.
-    pub changed: fn(&mut World, Tick, Tick) -> Vec<(Entity, Vec<u8>)>,
+    pub changed: fn(&mut World, &EntityHashSet, Tick, Tick) -> Vec<(Entity, Vec<u8>)>,
     /// Whether an entity exists and has one.
     pub is_on: fn(&World, Entity) -> bool,
 }
@@ -260,13 +311,55 @@ impl SavedType {
     }
 }
 
-fn changed<C: SavedComponent>(world: &mut World, since: Tick, now: Tick) -> Vec<(Entity, Vec<u8>)> {
+/// The bytes of those that changed after the tick `since`, or aren't on one of the entities in `saved`.
+fn changed<C: SavedComponent>(
+    world: &mut World,
+    saved: &EntityHashSet,
+    since: Tick,
+    now: Tick,
+) -> Vec<(Entity, Vec<u8>)> {
     let mut query = world.query::<(Entity, Ref<C>)>();
+    let materials = world.resource::<Registered>().0.materials();
+
     query
         .iter(world)
-        .filter(|(_, component)| component.last_changed().is_newer_than(since, now))
-        .map(|(entity, component)| (entity, to_bytes(&*component)))
+        .filter(|(entity, component)| {
+            !saved.contains(entity) || component.last_changed().is_newer_than(since, now)
+        })
+        .map(|(entity, component)| {
+            let bytes = write(&*component);
+            if cfg!(debug_assertions) {
+                check_loading::<C>(&bytes, materials);
+            }
+            (entity, bytes)
+        })
         .collect()
+}
+
+fn write<C: SavedComponent>(component: &C) -> Vec<u8> {
+    postcard::to_stdvec(component)
+        .unwrap_or_else(|error| panic!("\"{}\" can't be saved: {error}", C::ID))
+}
+
+/// Panics if the world couldn't be opened with these bytes in it. That's a mistake in the mod, which
+/// its author should see before a world is lost.
+fn check_loading<C: SavedComponent>(bytes: &[u8], materials: &MaterialRegistry) {
+    let Ok(mut component) = from_bytes::<C>(bytes) else {
+        panic!(
+            "\"{}\" can't be read again after saving it; see the docs of `save::components` for types \
+             that don't work",
+            C::ID
+        );
+    };
+
+    for voxel in SavedComponent::material_numbers(&mut component) {
+        assert!(
+            *voxel == AIR || materials.get(*voxel).is_some(),
+            "\"{}\" has the material number {}, which doesn't exist",
+            C::ID,
+            voxel.number()
+        );
+    }
 }
 
 /// Every kind of component that mods save, by id.
@@ -361,7 +454,7 @@ impl<C: SavedComponent> AnyComponent for C {
     }
 
     fn to_bytes(&self) -> Vec<u8> {
-        to_bytes(self)
+        write(self)
     }
 
     fn insert_into(self: Box<Self>, entity: &mut EntityWorldMut) {
@@ -399,6 +492,23 @@ pub(super) mod tests {
     /// Has the [`Furnace`].
     pub fn types() -> SavedTypes {
         types_of(|app| _ = app.register_saved::<Furnace>())
+    }
+
+    #[derive(Resource, Serialize, Deserialize)]
+    struct NextId(u32);
+
+    impl SavedComponent for NextId {
+        const ID: &str = "test:next_id";
+
+        fn material_numbers(&mut self) -> Vec<&mut Voxel> {
+            vec![]
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "\"test:next_id\" is a resource")]
+    fn resources_are_refused() {
+        App::new().register_saved::<NextId>();
     }
 
     #[derive(Component, Serialize, Deserialize)]

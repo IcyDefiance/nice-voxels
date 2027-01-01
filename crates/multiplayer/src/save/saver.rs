@@ -207,8 +207,6 @@ fn write(
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use super::*;
     use crate::save::{
         backups,
@@ -220,6 +218,7 @@ mod tests {
         },
         worlds::Worlds,
     };
+    use std::fs;
 
     fn wait_for(problem: &Problem, wanted: impl Fn(Option<&str>) -> bool) -> Option<String> {
         let until = Instant::now() + Duration::from_secs(20);

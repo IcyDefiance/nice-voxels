@@ -77,7 +77,9 @@ Built for [issue 58](https://github.com/IcyDefiance/nice-voxels/issues/58). [Wri
 
 * A save has one list for each kind of component, under its id: the version of its format, and the bytes for each entity. Entities have a number of their own in the save, as Bevy gives them another one in each session.
 * The journal has the new bytes of each component that changed, or that it was removed. The saver keeps the latest of each, so a merge doesn't have to read the journal again.
-* `server/saving.rs` finds changes with Bevy's change detection, and removed components by comparing with what was saved. Entities that were just loaded don't count as changed.
+* `server/saving.rs` finds changes with Bevy's change detection, and removed components by comparing with what was saved. Components that were just loaded don't count as changed, but those that an observer added meanwhile are saved.
+* It looks at disabled entities too, by taking Bevy's `DefaultQueryFilters` away while it does.
+* New entities get the lowest free numbers. Counting on from the highest would fail for a file that was made to have the last one.
 
 # Changed mods
 

@@ -393,10 +393,9 @@ pub(crate) mod testing {
 
 #[cfg(test)]
 mod tests {
-    use glam::IVec3;
-
     use super::{testing::*, *};
     use crate::{Chunk, ChunkPos, EditShape, Generator, Registry, bumps::Bumps, position};
+    use glam::IVec3;
 
     fn register(ids: &[&'static str]) -> Result<MaterialRegistry, RegisterError> {
         let mut registry = MaterialRegistry::default();

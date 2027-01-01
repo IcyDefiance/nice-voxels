@@ -165,9 +165,8 @@ impl ServerWorld {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use super::*;
+    use std::fs;
 
     #[test]
     fn a_damaged_worlds_backups_are_only_mentioned_if_there_are_any() {

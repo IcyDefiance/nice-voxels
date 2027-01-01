@@ -359,9 +359,8 @@ fn outdated(backups: Vec<Backup>) -> Vec<Backup> {
 
 #[cfg(test)]
 mod tests {
-    use jiff::ToSpan;
-
     use super::*;
+    use jiff::ToSpan;
 
     fn at(text: &str) -> Timestamp {
         text.parse().unwrap()

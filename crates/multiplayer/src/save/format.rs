@@ -8,6 +8,8 @@
 //! `ChunkDiff` and `EditCommand`, and what applying an edit does. A test notices when the layout
 //! does. Files with another version are refused, so an older game never drops what it doesn't know.
 
+use super::SaveError;
+use crate::protocol::{MAX_RELIEF, PlayerPose};
 use crc::{CRC_32_ISO_HDLC, Crc, Table};
 use nice_voxels_world::{
     ChunkDiff, ChunkDiffs, ChunkPos, EditCommand, MaterialRegistry, Registry, is_valid_id,
@@ -15,9 +17,6 @@ use nice_voxels_world::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::BTreeMap;
 use uuid::Uuid;
-
-use super::SaveError;
-use crate::protocol::{MAX_RELIEF, PlayerPose};
 
 /// The usual CRC-32, as in zip files.
 pub(super) static CRC: Crc<u32, Table<16>> = Crc::<u32, Table<16>>::new(&CRC_32_ISO_HDLC);
@@ -39,8 +38,6 @@ pub const HEADER_BYTES: u64 = 4096;
 pub const JOURNAL_START: usize = START + 20;
 /// A batch's length, the length's checksum, and the contents' checksum.
 const BATCH_START: usize = 12;
-/// No world gets this many entities, so there are always numbers left for new ones.
-const MAX_ENTITY: SavedEntity = SavedEntity(u64::MAX / 2);
 
 /// What's known of a world without reading all of it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -313,10 +310,7 @@ fn check_owner(owner: Option<PlayerPose>) -> Result<(), SaveError> {
 }
 
 fn check_components<V>(components: &BTreeMap<String, ComponentValues<V>>) -> Result<(), SaveError> {
-    let is_possible = |(id, stored): (&String, &ComponentValues<V>)| {
-        is_valid_id(id) && stored.values.keys().all(|entity| *entity < MAX_ENTITY)
-    };
-    if !components.iter().all(is_possible) {
+    if !components.keys().all(|id| is_valid_id(id)) {
         return Err(damaged("the data of its mods makes no sense"));
     }
 
@@ -415,8 +409,8 @@ pub fn read_journal(bytes: &[u8]) -> Result<JournalContents, SaveError> {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use std::sync::{Arc, LazyLock};
-
+    use super::*;
+    use crate::save::components::tests::Furnace;
     use bevy::{
         app::App,
         math::{IVec3, dvec3, ivec3},
@@ -424,9 +418,7 @@ pub(super) mod tests {
     use nice_voxels_base::terrain::Hills;
     use nice_voxels_modding::{Game, ModdingPlugin, registered_by};
     use nice_voxels_world::{EditOp, EditShape, MAX_ID_BYTES, MaterialRegistry, Voxel, replay};
-
-    use super::*;
-    use crate::save::components::tests::Furnace;
+    use std::sync::{Arc, LazyLock};
 
     /// Adds the base blocks and terrain.
     pub fn base(app: &mut App) {
@@ -595,10 +587,6 @@ pub(super) mod tests {
             |s: &mut Save| s.header.name = "x".repeat(MAX_NAME + 1),
             |s: &mut Save| s.owner = Some(pose(f64::INFINITY)),
             |s: &mut Save| _ = s.components.insert("\u{1b}[2J".into(), Default::default()),
-            |s: &mut Save| {
-                let furnaces = s.components.get_mut("my_mod:furnace").unwrap();
-                furnaces.values.insert(SavedEntity(u64::MAX), vec![]);
-            },
         ] {
             let mut bad = save();
             change(&mut bad);

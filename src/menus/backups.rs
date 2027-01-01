@@ -1,15 +1,13 @@
 //! The menus for going back to an earlier version of a world, and for deleting backups.
 
-use std::mem;
-
+use super::{go_back_on_click, worlds::ChosenWorld};
+use crate::{menus::Menu, session::SavedWorlds, theme::widget};
 use bevy::{prelude::*, ui_widgets::Activate};
 use nice_voxels_multiplayer::save::{
     SaveError,
     backups::{Backup, Reason},
 };
-
-use super::{go_back_on_click, worlds::ChosenWorld};
-use crate::{menus::Menu, session::SavedWorlds, theme::widget};
+use std::mem;
 
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<ChosenBackup>();
@@ -217,13 +215,12 @@ fn delete(
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use super::*;
     use crate::{
         menus::worlds::tests::{app_with_worlds, menu, shows, texts},
         screens::tests::{click, tap},
     };
+    use std::fs;
 
     fn count(app: &mut App, text: &str) -> usize {
         texts(app).iter().filter(|found| *found == text).count()

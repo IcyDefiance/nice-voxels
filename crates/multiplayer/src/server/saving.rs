@@ -9,14 +9,46 @@ use bevy::{
     ecs::{
         change_detection::Tick,
         entity::{EntityHashMap, EntityHashSet},
+        entity_disabling::DefaultQueryFilters,
     },
     platform::time::Instant,
     prelude::*,
 };
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 /// Time between saving what happened: about what a crash loses.
 const SAVE_INTERVAL: Duration = Duration::from_secs(1);
+
+/// The number of each entity in the save.
+struct EntityNumbers {
+    by_entity: EntityHashMap<SavedEntity>,
+    /// Those that came from the save.
+    loaded: BTreeSet<SavedEntity>,
+    /// The next number for a new entity, unless it's in `loaded`.
+    next: u64,
+}
+
+impl EntityNumbers {
+    /// The number of an entity. A new one gets the lowest number that wasn't used since the start.
+    /// Continuing after the highest wouldn't be safe, as a file could be made to have the last one.
+    fn get_or_add(&mut self, entity: Entity) -> SavedEntity {
+        if let Some(number) = self.by_entity.get(&entity) {
+            return *number;
+        }
+
+        while self.loaded.contains(&SavedEntity(self.next)) {
+            self.next += 1;
+        }
+        let number = SavedEntity(self.next);
+        self.next += 1;
+
+        self.by_entity.insert(entity, number);
+        number
+    }
+}
 
 /// Knows what the save has of mods' components, to find out what changed.
 #[derive(Resource)]
@@ -24,10 +56,7 @@ pub(super) struct ComponentTracker {
     types: SavedTypes,
     /// The entities that have each kind of component in the save, by its id.
     saved: BTreeMap<&'static str, EntityHashSet>,
-    /// The number of each entity in the save.
-    numbers: EntityHashMap<SavedEntity>,
-    /// The number of the next new entity.
-    next: SavedEntity,
+    numbers: EntityNumbers,
     /// Changes up to here are saved.
     last: Tick,
 }
@@ -35,13 +64,16 @@ pub(super) struct ComponentTracker {
 impl ComponentTracker {
     /// Spawns the entities from a save.
     pub fn spawn(world: &mut World, types: SavedTypes, loaded: LoadedComponents) -> Self {
-        let next = loaded.0.keys().next_back().map_or(0, |last| last.0 + 1);
         let mut saved: BTreeMap<_, EntityHashSet> = BTreeMap::new();
-        let mut numbers = EntityHashMap::default();
+        let mut numbers = EntityNumbers {
+            by_entity: EntityHashMap::default(),
+            loaded: loaded.0.keys().copied().collect(),
+            next: 0,
+        };
 
         for (number, components) in loaded.0 {
             let entity = world.spawn_empty().id();
-            numbers.insert(entity, number);
+            numbers.by_entity.insert(entity, number);
 
             for component in components {
                 saved.entry(component.id()).or_default().insert(entity);
@@ -56,7 +88,6 @@ impl ComponentTracker {
             types,
             saved,
             numbers,
-            next: SavedEntity(next),
             last: world.increment_change_tick(),
         }
     }
@@ -72,16 +103,12 @@ impl ComponentTracker {
             let mut values = BTreeMap::new();
 
             for entity in saved.extract_if(|entity| !(saved_type.is_on)(world, *entity)) {
-                values.insert(self.numbers[&entity], None);
+                values.insert(self.numbers.by_entity[&entity], None);
             }
 
-            for (entity, bytes) in (saved_type.changed)(world, since, self.last) {
-                let number = *self.numbers.entry(entity).or_insert(self.next);
-                if number == self.next {
-                    self.next.0 += 1;
-                }
+            for (entity, bytes) in (saved_type.changed)(world, saved, since, self.last) {
                 saved.insert(entity);
-                values.insert(number, Some(bytes));
+                values.insert(self.numbers.get_or_add(entity), Some(bytes));
             }
 
             if !values.is_empty() {
@@ -91,6 +118,7 @@ impl ComponentTracker {
         }
 
         self.numbers
+            .by_entity
             .retain(|entity, _| world.get_entity(*entity).is_ok());
         changes
     }
@@ -102,8 +130,10 @@ pub(super) fn save_now(world: &mut World) {
         return;
     }
 
-    let changes = world
-        .resource_scope(|world, mut tracker: Mut<ComponentTracker>| tracker.take_changes(world));
+    let changes = world.resource_scope(|world, mut tracker: Mut<ComponentTracker>| {
+        // Without these filters, queries also find disabled entities.
+        world.resource_scope(|world, _: Mut<DefaultQueryFilters>| tracker.take_changes(world))
+    });
     world.resource_mut::<ServerWorld>().save(changes);
 }
 
