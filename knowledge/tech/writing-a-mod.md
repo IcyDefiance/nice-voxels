@@ -153,10 +153,11 @@ The docs at the top of [`components.rs`](https://github.com/IcyDefiance/nice-vox
 * **Change a machine's blocks and its components in the same update.** They're then saved together, and a crash can't separate them. A crash loses about a second.
 * **Only registered components come back.** `#[require(Replicated)]` on one makes its entity appear on clients again.
 * **Don't save an `Entity` or a resource.** An entity is another one after loading, and a resource is refused. Use a component on an entity instead.
+* **Wrap what you need from Bevy's components.** Rust doesn't let a mod implement `SavedComponent` for `Transform`, for example. Save a component of your own with the position.
 * **Don't put saved components on a player's entity.** Players aren't recognised when they come back, so the component would return on an entity without a player.
 * **Only spawn what wasn't loaded.** Otherwise, something that's spawned at every start and also saved is there once more after each restart.
 * **Read and change loaded components from `OnEnter(ServerState::Running)` on.** Before that, observers may see default values, and changes may not be saved.
-* **Try out every kind of value in a debug build.** The server then crashes with the component's id if a value couldn't be loaded again. In a release build, the world is saved and can't be opened afterwards. The docs list the types that don't work.
+* **Try out every kind of value in a debug build.** The server then crashes with the component's id if a value couldn't be loaded again. In a release build, the world is saved and can't be opened afterwards. The check doesn't notice a value that is read as another one. The docs list the types that don't work.
 * **Save when something started, instead of how far it is,** if you can. What changes all the time is written every second, and fills the journal.
 * **Any value that the type can hold may be loaded,** as worlds can come from someone else. It must not cause a panic.
 

@@ -17,6 +17,7 @@
 //! | --- | --- |
 //! | Whole number | 7 bits in each byte, lowest first. The highest bit says that another byte follows, so numbers below 128 take one. |
 //! | Whole number that can be negative | The same, after turning 0, -1, 1, -2, 2 into 0, 1, 2, 3, 4 and so on. |
+//! | `u8`, `i8` | One byte, as it is. |
 //! | `f32`, `f64` | 4 or 8 bytes, lowest first. |
 //! | `bool` | 0 or 1. |
 //! | Text, bytes, list or map | How many bytes or entries, then those. |
@@ -47,7 +48,7 @@
 //!
 //! | Name | Contents |
 //! | --- | --- |
-//! | `HEAD` | The [`Header`]: the world's name, its seed and generator, the save's id, and when it was saved. |
+//! | `HEAD` | The [`Header`]: the world's name, its seed and generator, the save's id, and when it was saved. The id is written as bytes, so its length of 16 comes first. |
 //! | `MATL` | A list of material ids, such as `base:stone`. The first is number 1, as 0 is air. All material numbers in the save and its journal refer to this list. |
 //! | `CHNK` | A list of edited chunks, each with its position and its [`ChunkDiff`]. |
 //! | `OWNR` | The [`PlayerPose`] of the player who runs the world, if it's known: where they stand and look, and whether they crouch or fly. |
@@ -94,7 +95,7 @@
 //! | --- | --- |
 //! | 8 | `NVXLJRNL` |
 //! | 4 | [`VERSION`] |
-//! | 16 | The id of the save that it continues |
+//! | 16 | The id of the save that it continues, without a length |
 //! | 4 | The checksum of that id |
 //! | the rest | Batches, each about a second of playing |
 //!

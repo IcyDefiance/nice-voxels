@@ -35,25 +35,36 @@
 //! ```
 //!
 //! - **Saving:** every entity on the server that has the component is saved, also while it's
-//!   disabled. So are changes to the component, and that it was removed. After loading, the entity is
-//!   enabled, as Bevy's `Disabled` isn't saved.
+//!   disabled. So are changes to the component, and that it was removed.
+//! - **Loading:** the entities are back before `ServerState::Running` starts, so systems in
+//!   `OnEnter(ServerState::Running)` can use them.
 //! - **All fields are saved,** whatever they hold. `material_numbers` only says which of them are
 //!   materials, as [their numbers can change](#mods-that-come-and-go). `#[serde(skip)]` leaves a field
 //!   out, and `#[serde(into = "..", try_from = "..")]` saves the component as another type.
-//! - **Loading:** the entities are back before `ServerState::Running` starts, so systems in
-//!   `OnEnter(ServerState::Running)` can use them.
 //! - **Only registered components come back.** Others can be added with `#[require(..)]`, as
 //!   [`Replicated`](crate::mods::Replicated) is here. Without it, clients wouldn't see the furnace
-//!   after a restart.
-//! - **An [`Entity`] can't be saved,** as it's another one after loading. Refer to things by a
-//!   position, or by an id that the mod gives them.
-//! - **A resource can't be saved.** Put the data in a component on an entity of its own.
-//! - **Don't put saved components on a player's entity.** Players aren't recognised when they come
-//!   back, so the component would return on an entity without a player.
-//! - **Only spawn what isn't there yet.** A mod that spawns something each time the server starts has
-//!   one more after every restart, if it's also saved. So first check whether it was loaded.
-//! - **Change components in a way that Bevy notices.** Changes through `bypass_change_detection`, or
-//!   inside a `Mutex` or an atomic, aren't saved.
+//!   after a restart. Bevy's `Disabled` doesn't come back either, so a disabled entity is enabled
+//!   after loading.
+//!
+//! # What can't be saved
+//!
+//! - **An [`Entity`],** as it's another one after loading. Refer to things by a position, or by an id
+//!   that the mod gives them.
+//! - **A resource.** Put the data in a component on an entity of its own.
+//! - **A component from Bevy or another library,** such as `Transform`, as Rust only lets a mod
+//!   implement [`SavedComponent`] for its own types. Save a component of your own with the position,
+//!   and set the `Transform` from it in `OnEnter(ServerState::Running)`.
+//! - **Components on a player's entity.** Players aren't recognised when they come back, so the
+//!   component would return on an entity without a player.
+//! - **Changes that Bevy doesn't notice,** such as those through `bypass_change_detection`, or inside
+//!   a `Mutex` or an atomic.
+//!
+//! [Some types](#types-that-dont-work) don't work either.
+//!
+//! # Spawning things once
+//!
+//! If a mod spawns something each time the server starts, and it's also saved, there's one more after
+//! every restart. So first check in `OnEnter(ServerState::Running)` whether it was loaded.
 //!
 //! # While loading
 //!
@@ -64,8 +75,8 @@
 //! - **A required component may have its default value at first.** If a chest requires a store, adding
 //!   the chest also adds an empty store. The saved one then replaces it, without another `Add`.
 //! - **A required component that was removed comes back,** with its default value.
-//! - **Changes to a component from the save aren't saved,** unless it changes again later. Components
-//!   that an observer adds are saved.
+//! - **If an observer or hook changes a component that came from the save, that isn't saved,** unless
+//!   it changes again later. Components that they add are saved.
 //!
 //! So use `OnEnter(ServerState::Running)` for what reads or changes loaded components. Everything is
 //! there by then.
@@ -133,12 +144,15 @@
 //!
 //! **A world can't be opened if one of its components can't be read.** In debug builds, the server
 //! checks each component when it saves or converts it, and crashes with its id if it couldn't be
-//! loaded. So try out every kind of value in a debug build. These don't work:
+//! loaded. So try out every kind of value in a debug build. But it only notices what can't be read,
+//! not what is read as another value. These don't work:
 //!
 //! - **Some serde attributes:** `flatten`, `untagged`, `tag` and `skip_serializing_if`. The bytes are
 //!   in the format of `postcard`, which can't read them.
+//! - **`#[serde(skip)]` on a variant of an enum.** The variants after it are read as others. On a field,
+//!   it's fine.
 //! - **Made-up material numbers,** such as `u16::MAX` for "nothing chosen". Use an `Option<Voxel>`.
-//! - **Materials as the keys of a map,** as `material_numbers` can't change those. Use a
+//! - **Materials as the keys of a map, or in a set,** as `material_numbers` can't change those. Use a
 //!   `Vec<(Voxel, u32)>`, for example. If mods were removed, several entries can have the same
 //!   material after loading: the one called "Missing".
 //!
