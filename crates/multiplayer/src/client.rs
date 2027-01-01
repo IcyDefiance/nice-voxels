@@ -6,28 +6,6 @@
 
 mod joining;
 
-use std::{
-    net::{IpAddr, SocketAddr, ToSocketAddrs},
-    sync::Arc,
-    time::Duration,
-};
-
-use bevy::{
-    platform::time::Instant,
-    prelude::*,
-    tasks::{IoTaskPool, Task, futures::check_ready},
-};
-use bevy_replicon::{
-    prelude::*,
-    shared::{protocol::ProtocolHash, server_entity_map::ServerEntityMap},
-};
-use nice_voxels_modding::{Game, Registered};
-use nice_voxels_world::{
-    EditCommand, EditResult, EditedWorld, Registry,
-    player::{PlayerInput, feel::TICK_RATE},
-};
-use thiserror::Error;
-
 use crate::{
     link::{self, LocalEnd, client::ClientLink},
     mods::{self, NetworkPlugin},
@@ -38,8 +16,27 @@ use crate::{
         MAX_RELIEF, Player, PlayerId, PlayerPose, WorldMessage,
     },
 };
-
+use bevy::{
+    platform::time::Instant,
+    prelude::*,
+    tasks::{IoTaskPool, Task, futures::check_ready},
+};
+use bevy_replicon::{
+    prelude::*,
+    shared::{protocol::ProtocolHash, server_entity_map::ServerEntityMap},
+};
 use joining::Join;
+use nice_voxels_modding::{Game, Registered};
+use nice_voxels_world::{
+    EditCommand, EditResult, EditedWorld, Registry,
+    player::{PlayerInput, feel::TICK_RATE},
+};
+use std::{
+    net::{IpAddr, SocketAddr, ToSocketAddrs},
+    sync::Arc,
+    time::Duration,
+};
+use thiserror::Error;
 
 /// How long the server may take to send anything new while joining.
 const JOIN_TIMEOUT: Duration = Duration::from_secs(20);

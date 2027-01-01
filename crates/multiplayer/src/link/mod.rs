@@ -80,6 +80,10 @@
 //! Through memory nothing gets lost or piles up, so all changes are sent right away. The limits on
 //! sizes are the same, so that a mod which works alone also works with others.
 
+use bevy::platform::cell::SyncCell;
+use bevy_quinnet::shared::channels::{ChannelConfig, MAX_CHANNEL_COUNT, SendChannelsConfiguration};
+use bevy_replicon::prelude::*;
+use bytes::Bytes;
 use std::{
     sync::{
         Arc,
@@ -87,11 +91,6 @@ use std::{
     },
     time::Duration,
 };
-
-use bevy::platform::cell::SyncCell;
-use bevy_quinnet::shared::channels::{ChannelConfig, MAX_CHANNEL_COUNT, SendChannelsConfiguration};
-use bevy_replicon::prelude::*;
-use bytes::Bytes;
 
 pub(crate) mod client;
 pub(crate) mod server;

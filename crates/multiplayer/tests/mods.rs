@@ -4,8 +4,6 @@ mod common;
 #[path = "common/lamps.rs"]
 mod lamps;
 
-use std::{collections::HashSet, time::Duration};
-
 use bevy::{prelude::*, state::app::StatesPlugin, time::TimeUpdateStrategy};
 use bevy_replicon::shared::message::registry::RemoteMessageRegistry;
 use common::*;
@@ -21,6 +19,7 @@ use nice_voxels_multiplayer::{
     server::{self, ServerConfig},
 };
 use serde::{Deserialize, Serialize};
+use std::{collections::HashSet, time::Duration};
 
 fn with_lamps(app: &mut App) {
     app.add_plugins((lamps::plugin, mods));

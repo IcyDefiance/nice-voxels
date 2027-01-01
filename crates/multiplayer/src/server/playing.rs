@@ -1,11 +1,5 @@
 //! What players do: moving and editing.
 
-use std::time::Duration;
-
-use bevy::{platform::time::Instant, prelude::*};
-use bevy_replicon::prelude::*;
-use nice_voxels_world::{EditCommand, MaterialRegistry};
-
 use super::{ServerWorld, to_client};
 use crate::{
     allowance::Allowance,
@@ -13,6 +7,10 @@ use crate::{
     movement::SimulatedPlayer,
     protocol::{ActionMessage, MAX_EDITED_CHUNKS, PlayerId, PlayerPose, WorldMessage},
 };
+use bevy::{platform::time::Instant, prelude::*};
+use bevy_replicon::prelude::*;
+use nice_voxels_world::{EditCommand, MaterialRegistry};
+use std::time::Duration;
 
 /// Time between saving where the world's owner is, if they moved.
 const OWNER_INTERVAL: Duration = Duration::from_secs(60);

@@ -125,8 +125,8 @@
 //! The order in the queue is that of the mods, which is the same in the game and the server. If
 //! what they registered differs, so does the hash in `Hello`, and the server refuses the client.
 
-use std::time::Duration;
-
+pub use crate::server::PlayerEntity;
+use crate::{allowance::Allowance, replication::replicate};
 use bevy::prelude::*;
 use bevy_quinnet::shared::channels::MAX_CHANNEL_COUNT;
 pub use bevy_replicon::prelude::{
@@ -139,9 +139,7 @@ use bevy_replicon::{
     },
 };
 use serde::{Serialize, de::DeserializeOwned};
-
-pub use crate::server::PlayerEntity;
-use crate::{allowance::Allowance, replication::replicate};
+use std::time::Duration;
 
 /// How many seconds' worth of messages a client can send at once.
 const BURST: f32 = 5.0;

@@ -1,7 +1,11 @@
 //! The client's side of its connection.
 
-use std::net::SocketAddr;
-
+use super::{LocalEnd, Packet, channel_configs, large_changes_channel, transport};
+use crate::{
+    mods::ModMessages,
+    protocol::{MAX_CLIENT_MESSAGE, MAX_SERVER_MESSAGE},
+    replication::{CONFIRMATIONS, MUTATIONS, ReplicatedComponents},
+};
 use bevy::prelude::*;
 use bevy_quinnet::{
     client::{
@@ -14,13 +18,7 @@ use bevy_quinnet::{
 };
 use bevy_replicon::{client::ClientSystems, prelude::*};
 use bytes::Bytes;
-
-use super::{LocalEnd, Packet, channel_configs, large_changes_channel, transport};
-use crate::{
-    mods::ModMessages,
-    protocol::{MAX_CLIENT_MESSAGE, MAX_SERVER_MESSAGE},
-    replication::{CONFIRMATIONS, MUTATIONS, ReplicatedComponents},
-};
+use std::net::SocketAddr;
 
 /// Why a connection ended that worked before.
 const LOST: &str = "Lost the connection to the server.";

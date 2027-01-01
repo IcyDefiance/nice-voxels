@@ -1,5 +1,6 @@
 //! What clients and servers send each other, and the limits on it.
 
+use crate::replication::replicate;
 use bevy::{math::DVec3, prelude::*};
 use bevy_replicon::prelude::*;
 use bevy_replicon::shared::protocol::ProtocolHash;
@@ -10,8 +11,6 @@ use nice_voxels_world::{
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-
-use crate::replication::replicate;
 
 /// Change this when messages or their meaning change, so that old clients are refused.
 pub const PROTOCOL_VERSION: u32 = 7;

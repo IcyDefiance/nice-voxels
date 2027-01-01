@@ -1,7 +1,11 @@
 //! The server's side of its connections.
 
-use std::{error::Error, net::SocketAddr};
-
+use super::{Disconnected, LocalEnd, Packet, channel_configs, large_changes_channel, transport};
+use crate::{
+    mods::{ModAllowances, ModMessages},
+    protocol::{MAX_CLIENT_MESSAGE, MAX_SERVER_MESSAGE},
+    replication::{CONFIRMATIONS, MUTATIONS, MutationId},
+};
 use bevy::{
     ecs::system::SystemParam,
     platform::collections::{HashMap, HashSet},
@@ -22,15 +26,8 @@ use bevy_replicon::{
     server::ServerSystems,
     shared::backend::connected_client::{NetworkId, NetworkIdMap},
 };
-
 use bytes::Bytes;
-
-use super::{Disconnected, LocalEnd, Packet, channel_configs, large_changes_channel, transport};
-use crate::{
-    mods::{ModAllowances, ModMessages},
-    protocol::{MAX_CLIENT_MESSAGE, MAX_SERVER_MESSAGE},
-    replication::{CONFIRMATIONS, MUTATIONS, MutationId},
-};
+use std::{error::Error, net::SocketAddr};
 
 /// Messages taken from each client per update. The rest wait, which slows the client down.
 const MESSAGES_PER_UPDATE: usize = 256;

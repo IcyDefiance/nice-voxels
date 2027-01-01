@@ -1,17 +1,5 @@
 //! Clients that connect: accepting or refusing them, and sending them the world.
 
-use std::{collections::VecDeque, sync::Arc, time::Duration};
-
-use bevy::{
-    platform::time::Instant,
-    prelude::*,
-    tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
-};
-use bevy_replicon::{prelude::*, shared::protocol::ProtocolHash};
-use nice_voxels_modding::Game;
-use nice_voxels_world::{Chunk, ChunkDiff, ChunkPos, EditedWorld, player::spawn_point};
-use rayon::prelude::*;
-
 use super::{
     ServerWorld,
     playing::{FlyingAllowed, Joined, PlayerEntity},
@@ -22,6 +10,16 @@ use crate::{
     mods::ModAllowances,
     protocol::{Goodbye, Hello, JoinProgress, Player, PlayerId, PlayerPose, WorldMessage},
 };
+use bevy::{
+    platform::time::Instant,
+    prelude::*,
+    tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
+};
+use bevy_replicon::{prelude::*, shared::protocol::ProtocolHash};
+use nice_voxels_modding::Game;
+use nice_voxels_world::{Chunk, ChunkDiff, ChunkPos, EditedWorld, player::spawn_point};
+use rayon::prelude::*;
+use std::{collections::VecDeque, sync::Arc, time::Duration};
 
 /// How long a new client may take to say hello.
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
