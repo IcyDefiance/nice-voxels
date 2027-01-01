@@ -2,6 +2,8 @@
 
 ## 2027-01-01
 
+* **Saving**: Mods can [save components](/tech/writing-a-mod.md#saving). [Why it works this way](/decisions/mods.md#data-of-mods), also when a mod is removed or changes its format.
+* **Saving**: A crash of the server loses about [the last second](/decisions/saving.md#decision), so that edits and what mods save always match. Journals above 64 MiB are merged early.
 * **Code**: Docs in the code explain how it works. Why another library or design wasn't chosen goes in this folder, as [CODE_STANDARDS.md](https://github.com/IcyDefiance/nice-voxels/blob/main/CODE_STANDARDS.md) now says.
 * **Modding**: Messages of mods are always reliable for now. [Why, and when to change that](/decisions/mods.md#messages-and-components-of-mods).
 

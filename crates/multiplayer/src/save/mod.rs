@@ -1,7 +1,7 @@
 //! Saved worlds.
 //!
 //! A world is a folder. `world.save` holds the whole world at one moment, and is only ever
-//! replaced by a newer one. `world.journal` holds the edits made since, added to the end about
+//! replaced by a newer one. `world.journal` holds what happened since, added to the end about
 //! once a second. Every half hour the two are merged into a new `world.save`, and a copy goes into
 //! `backups`. A crash at any point leaves files that still load.
 //!
@@ -9,11 +9,13 @@
 //! - [`files`] reads and writes a world's files.
 //! - [`backups`] decides which backups to keep, and restores them.
 //! - `clock` tells the time, which tests can choose.
+//! - [`components`] is how mods save data of their own.
 //! - [`saver`] writes on a thread of its own, so the server never waits for the disk.
 //! - [`worlds`] lists, creates and deletes worlds.
 
 pub mod backups;
 mod clock;
+pub mod components;
 pub mod files;
 pub mod format;
 pub mod saver;
@@ -47,6 +49,14 @@ pub enum SaveError {
     /// The generator with this id makes other terrain than when the world was made.
     #[error("it was made with a version of the game whose \"{0}\" generates different terrain")]
     ChangedGenerator(String),
+    /// It has a component with this id, in a version that the game doesn't know yet.
+    #[error("its data of \"{0}\" was saved by a newer version of that mod")]
+    NewerComponent(String),
+    /// It has a component with this id, in a version that the mod no longer converts.
+    #[error(
+        "its data of \"{0}\" was saved by an older version of that mod, and can't be converted"
+    )]
+    OlderComponent(String),
     /// The contents make no sense.
     #[error("it's damaged: {0}")]
     Damaged(String),

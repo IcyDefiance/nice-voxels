@@ -266,7 +266,7 @@ mod tests {
     use nice_voxels_multiplayer::{
         client::{PlayerControl, SimWorld, WorldSettings},
         protocol::Player,
-        save::files,
+        save::{components::SavedTypes, files},
     };
     use nice_voxels_world::player::PlayerInput;
 
@@ -383,7 +383,7 @@ mod tests {
             if loaded {
                 update_until(&mut app, is_playing);
                 let registry = app.world().resource::<Registered>().0.clone();
-                assert!(files::open(&folder, &registry).is_err());
+                assert!(files::open(&folder, &registry, &SavedTypes::default()).is_err());
             }
             if close {
                 app.world_mut().write_message(AppExit::Success);
@@ -394,7 +394,7 @@ mod tests {
             }
             // Only once the server let go of it.
             let registry = app.world().resource::<Registered>().0.clone();
-            files::open(&folder, &registry).unwrap();
+            files::open(&folder, &registry, &SavedTypes::default()).unwrap();
             assert_eq!(notice(&app), None);
         }
     }

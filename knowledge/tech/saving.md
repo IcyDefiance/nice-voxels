@@ -6,7 +6,7 @@ tags: [saving, architecture, performance]
 resource: https://github.com/IcyDefiance/nice-voxels/tree/main/crates/multiplayer/src/save
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2026-12-31T17:01:52Z"
+  at: "2027-01-01T21:07:41Z"
 ---
 
 # Overview
@@ -15,6 +15,7 @@ The server saves its world; [the decision](/decisions/saving.md) says why it wor
 
 | Module | Purpose |
 | --- | --- |
+| `components` | What mods save: registering it, reading it, and bringing it up to date. |
 | `format` | Turns a save and a journal into bytes and back, and checks them. |
 | `files` | One world's folder: opening, adding to the journal, merging. |
 | `backups` | Making backups, choosing which to delete, and restoring them. |
@@ -27,10 +28,10 @@ Worlds are in `nice-voxels/worlds` in the user's data folder: `~/.local/share` o
 
 | File | Contents |
 | --- | --- |
-| `world.save` | The whole world at one moment: name, seed, relief, [the generator's id and fingerprint](/decisions/mods.md#generators), the ids of [the materials](/decisions/mods.md#materials) in the order of the numbers they had, the edited full-detail chunks as `ChunkDiff`s, and the owner's position. Never changed, only replaced. |
-| `world.journal` | What happened since: `EditCommand`s in order, and the owner's position. |
+| `world.save` | The whole world at one moment: name, seed, relief, [the generator's id and fingerprint](/decisions/mods.md#generators), the ids of [the materials](/decisions/mods.md#materials) in the order of the numbers they had, the edited full-detail chunks as `ChunkDiff`s, the owner's position, and [what mods save](#what-mods-save). Never changed, only replaced. |
+| `world.journal` | What happened since: `EditCommand`s in order, the owner's position, and changes to what mods save. |
 | `backups/<UTC time>.save` | Earlier versions of `world.save`. |
-| `backups/materials-<UTC time>-1/` | The save and journal as they were before [materials changed](#changed-materials). Only deleted if the player does it. |
+| `backups/mods-<UTC time>-1/` | The save and journal as they were before the world was adapted to [other mods](#changed-mods). Only deleted if the player does it. |
 | `backups/replaced-<UTC time>-1/` | The save and journal as they were before [a backup was restored](#restoring-a-backup). Only deleted if the player does it. |
 | `lock` | Locked while a program has the world open, so a second one can't open it. The system releases it after a crash. |
 
@@ -38,11 +39,12 @@ Coarse chunks aren't saved; `EditedWorld::from_diffs` rebuilds them.
 
 # Saving
 
-* The server sends each edit it applied to the saver thread and carries on. The thread gathers edits for a second, writes them as one batch, and flushes it to the disk.
+* About once a second, at the end of an update, the server sends the edits since the last time and all changed components of mods to the saver thread, and carries on. The thread writes them as one batch, and flushes it to the disk.
 * The owner's position is saved once a minute if it changed, and when the server stops.
 * Every half hour, counted across sessions, the thread merges: it replays the journal onto its own copy of the chunk differences and writes a new save. It never reads the server's world, so the server never waits for it.
+* A journal of more than 64 MiB is merged early, as loading reads all of it. That only makes a backup if the last one is half an hour old, so that the newest 20 still cover hours.
 * Stopping writes what's left. That covers quitting to the title, closing the window, Ctrl+C, `systemctl stop` and `docker stop`.
-* If the server itself crashes, for example because of a mod, the world is still saved when its thread drops it. Only the owner's position may be up to a minute old. This needs panics to unwind, so don't set `panic = "abort"`.
+* If the server itself crashes, for example because of a mod, what it sent to the saver is still written. The last second is lost, and the owner's position may be up to a minute old. Until 2027-01-01 no edits were lost then, but writing them without what mods had changed in the same update could separate a machine's blocks from its contents. This needs panics to unwind, so don't set `panic = "abort"`.
 * If writing fails, for example because the disk is full, the edits stay queued and it tries again every 5 seconds. The pause menu and the log say so. If only a merge or a backup fails, they say that the changes are saved, and it tries again every minute.
 
 # Crash safety
@@ -67,11 +69,24 @@ The game could convert version 1 until 2026-12-27. That code is in [`old.rs`](ht
 
 Version 3 stores the owner's position as it is in the game, where version 2 rounded it. It also gives saves ids instead of numbers that count up. Those repeated after going back to a backup, so a journal could be used with the wrong save.
 
-# Changed materials
+Version 4 added [what mods save](#what-mods-save).
+
+# What mods save
+
+Built for [issue 58](https://github.com/IcyDefiance/nice-voxels/issues/58). [Writing a mod](/tech/writing-a-mod.md#saving) explains how to use it, and [the decision](/decisions/mods.md#data-of-mods) says why it works this way.
+
+* A save has one list for each kind of component, under its id: the version of its format, and the bytes for each entity. Entities have a number of their own in the save, as Bevy gives them another one in each session.
+* The journal has the new bytes of each component that changed, or that it was removed. The saver keeps the latest of each, so a merge doesn't have to read the journal again.
+* `server/saving.rs` finds changes with Bevy's change detection, and removed components by comparing with what was saved. Entities that were just loaded don't count as changed.
+
+# Changed mods
+
+What [mods saved](#what-mods-save) is brought up to date when a world is opened: older versions are converted, and components that no mod registers are deleted. This happens in the same step as for materials, with the same copy of the original.
 
 A material's number depends on the plugins, so a world may have been saved with other numbers than the game has now. If the save's list of ids isn't exactly the game's, `MaterialRegistry::renumber` changes every number in the chunks and the journal:
 
 * **Materials that are still there** get their new number, and [renamed ones](/decisions/mods.md#renaming-a-material) that of their new id.
+* **Material numbers in components** change in the same way, which is why each has to list them.
 * **Materials whose plugin is gone** become [Missing](/decisions/mods.md#missing-materials), for good. The log lists them, and the pause menu shows the first few and where the original is.
 
 This is safe to interrupt at any point. The new numbers are checked in memory by building the world, then the originals are copied to a folder in `backups`, and only then are the new save and an empty journal written. All of it happens before play starts, so a journal never holds a number that means something else in its save. This also happens if plugins only added materials or changed their order.
@@ -90,7 +105,7 @@ By hand, for example for a server:
 
 1. Stop the server.
 2. Move `world.save` and `world.journal` to another folder. **Don't leave the journal:** the newest backup is often the same as the save, so the journal would continue it, and nothing would be restored.
-3. Copy the chosen file from `backups` to `world.save`. From a `materials-` or `replaced-` folder, copy both files.
+3. Copy the chosen file from `backups` to `world.save`. From a `mods-` or `replaced-` folder, copy both files.
 4. Start again.
 
 # Running it
@@ -127,9 +142,11 @@ cargo run --release -p nice-voxels-multiplayer --example measure_saving
   | During a merge | 0.16 ms | 0.7 ms | 3.1 ms | 24 ms |
 
   The differences are noise. On a less busy computer, 99% were within 0.35 ms. Stopping includes writing the last edits.
+* **10,000 machines that change in every update** add 176 KiB a second to the journal, with about 18 bytes each, so it's merged every 6 minutes. Updates took as long as without saving: 99% within 3.4 ms, against 3.5 ms. Measured on 2027-01-01. Most of that time is the edits, as they're in a new world there.
 
 # Known limits
 
+* What mods save is in memory three times: as components, as bytes for the saver, and for a moment as the batch that's written.
 * All edited chunks stay in memory, twice: once in the server's world and once as differences for the saver.
 * Leaving during a merge waits for it to finish.
 * A world hosted for others keeps only its owner's position.

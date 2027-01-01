@@ -1,8 +1,8 @@
 //! The bytes of saves and journals.
 //!
-//! Both start with a marker and [`VERSION`]. A save then has four sections in a fixed order:
-//! header, materials, chunks and owner. A journal has the id of the save it continues, then
-//! batches. Everything has a checksum.
+//! Both start with a marker and [`VERSION`]. A save then has five sections in a fixed order:
+//! header, materials, chunks, owner and the components of mods. A journal has the id of the save it
+//! continues, then batches. Everything has a checksum.
 //!
 //! **Raise [`VERSION`] when anything here changes,** including the types it holds, such as
 //! `ChunkDiff` and `EditCommand`, and what applying an edit does. A test notices when the layout
@@ -13,6 +13,7 @@ use nice_voxels_world::{
     ChunkDiff, ChunkDiffs, ChunkPos, EditCommand, MaterialRegistry, Registry, is_valid_id,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 use super::SaveError;
@@ -22,7 +23,7 @@ use crate::protocol::{MAX_RELIEF, PlayerPose};
 pub(super) static CRC: Crc<u32, Table<16>> = Crc::<u32, Table<16>>::new(&CRC_32_ISO_HDLC);
 
 /// The version of the file format.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 /// The most characters in a world's name.
 pub const MAX_NAME: usize = 60;
 
@@ -38,6 +39,8 @@ pub const HEADER_BYTES: u64 = 4096;
 pub const JOURNAL_START: usize = START + 20;
 /// A batch's length, the length's checksum, and the contents' checksum.
 const BATCH_START: usize = 12;
+/// No world gets this many entities, so there are always numbers left for new ones.
+const MAX_ENTITY: SavedEntity = SavedEntity(u64::MAX / 2);
 
 /// What's known of a world without reading all of it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -65,6 +68,54 @@ pub struct Save {
     pub chunks: ChunkDiffs,
     /// Where the player who runs the world was.
     pub owner: Option<PlayerPose>,
+    pub components: Components,
+}
+
+/// An entity with components of mods. In each session it's another [`Entity`](bevy::prelude::Entity),
+/// but this number stays the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct SavedEntity(pub u64);
+
+/// What entities have of one kind of component.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ComponentValues<V> {
+    /// The version of the component's own format.
+    pub version: u32,
+    pub values: BTreeMap<SavedEntity, V>,
+}
+
+impl<V> Default for ComponentValues<V> {
+    fn default() -> Self {
+        Self {
+            version: 0,
+            values: BTreeMap::new(),
+        }
+    }
+}
+
+/// The bytes of mods' components, by their ids. [`components`](super::components) gives them a
+/// meaning.
+pub type Components = BTreeMap<String, ComponentValues<Vec<u8>>>;
+
+/// New values of components, by their ids. `None` for those that were removed.
+pub type ComponentChanges = BTreeMap<String, ComponentValues<Option<Vec<u8>>>>;
+
+/// Changes the components of a save.
+pub fn apply_changes(components: &mut Components, changes: &ComponentChanges) {
+    for (id, changes) in changes {
+        let stored = components.entry(id.clone()).or_default();
+        stored.version = changes.version;
+
+        for (entity, value) in &changes.values {
+            match value {
+                Some(value) => stored.values.insert(*entity, value.clone()),
+                None => stored.values.remove(entity),
+            };
+        }
+    }
+
+    // A mod that's gone isn't missed if it left nothing.
+    components.retain(|_, stored| !stored.values.is_empty());
 }
 
 /// What happened in about a second: one entry of a journal.
@@ -72,28 +123,42 @@ pub struct Save {
 pub struct Batch {
     pub edits: Vec<EditCommand>,
     pub owner: Option<PlayerPose>,
+    pub components: ComponentChanges,
+}
+
+impl Batch {
+    /// Adds what happened after this batch.
+    pub fn add(&mut self, later: Batch) {
+        self.edits.extend(later.edits);
+        self.owner = later.owner.or(self.owner);
+
+        for (id, later) in later.components {
+            let changes = self.components.entry(id).or_default();
+            changes.version = later.version;
+            changes.values.extend(later.values);
+        }
+    }
 }
 
 /// The contents of a journal.
 #[derive(Clone, Debug, PartialEq)]
 pub struct JournalContents {
-    pub edits: Vec<EditCommand>,
-    /// The last one written.
-    pub owner: Option<PlayerPose>,
+    /// All batches together.
+    pub batch: Batch,
     /// How many bytes are complete. Less than all of them if writing the last batch was cut short.
     pub complete: usize,
 }
 
-fn damaged(what: impl Into<String>) -> SaveError {
+pub(super) fn damaged(what: impl Into<String>) -> SaveError {
     SaveError::Damaged(what.into())
 }
 
-fn to_bytes(value: &impl Serialize) -> Vec<u8> {
-    postcard::to_stdvec(value).expect("the save's types can always be written")
+pub(super) fn to_bytes(value: &impl Serialize) -> Vec<u8> {
+    postcard::to_stdvec(value).expect("saved types can always be written")
 }
 
 /// Reads a value that takes up all of `bytes`.
-fn from_bytes<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, SaveError> {
+pub(super) fn from_bytes<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, SaveError> {
     match postcard::take_from_bytes(bytes) {
         Ok((value, [])) => Ok(value),
         _ => Err(damaged("unreadable contents")),
@@ -174,6 +239,7 @@ pub fn write_save(save: &Save) -> Vec<u8> {
     write_section(&mut out, *b"MATL", &save.materials);
     write_section(&mut out, *b"CHNK", &chunks);
     write_section(&mut out, *b"OWNR", &save.owner);
+    write_section(&mut out, *b"MODS", &save.components);
 
     out
 }
@@ -209,17 +275,20 @@ fn start_of_save<'a>(
     }
 }
 
-/// Reads a save. Doesn't check the list of materials, which `MaterialRegistry::renumber` does, or
-/// the chunks' contents, which `ChunkDiff` does when it's applied.
+/// Reads a save. Doesn't check the list of materials, which `MaterialRegistry::renumber` does, the
+/// chunks' contents, which `ChunkDiff` does when it's applied, or the components' bytes, which
+/// `SavedTypes` does.
 pub fn read_save(bytes: &[u8], registry: &Registry) -> Result<Save, SaveError> {
     let (header, mut rest) = start_of_save(bytes, registry)?;
     let materials = read_section(&mut rest, *b"MATL")?;
     let list: Vec<(ChunkPos, ChunkDiff)> = read_section(&mut rest, *b"CHNK")?;
     let owner = read_section(&mut rest, *b"OWNR")?;
+    let components = read_section(&mut rest, *b"MODS")?;
     if !rest.is_empty() {
         return Err(damaged("there's something after its end"));
     }
     check_owner(owner)?;
+    check_components(&components)?;
 
     let count = list.len();
     let chunks: ChunkDiffs = list.into_iter().collect();
@@ -232,6 +301,7 @@ pub fn read_save(bytes: &[u8], registry: &Registry) -> Result<Save, SaveError> {
         materials,
         chunks,
         owner,
+        components,
     })
 }
 
@@ -240,6 +310,17 @@ fn check_owner(owner: Option<PlayerPose>) -> Result<(), SaveError> {
         Some(pose) if !pose.is_valid() => Err(damaged("the owner's position is impossible")),
         _ => Ok(()),
     }
+}
+
+fn check_components<V>(components: &BTreeMap<String, ComponentValues<V>>) -> Result<(), SaveError> {
+    let is_possible = |(id, stored): (&String, &ComponentValues<V>)| {
+        is_valid_id(id) && stored.values.keys().all(|entity| *entity < MAX_ENTITY)
+    };
+    if !components.iter().all(is_possible) {
+        return Err(damaged("the data of its mods makes no sense"));
+    }
+
+    Ok(())
 }
 
 // ---- Journals ----
@@ -311,16 +392,15 @@ pub fn continued_save(bytes: &[u8]) -> Result<Uuid, SaveError> {
 pub fn read_journal(bytes: &[u8]) -> Result<JournalContents, SaveError> {
     continued_save(bytes)?;
     let mut journal = JournalContents {
-        edits: Vec::new(),
-        owner: None,
+        batch: Batch::default(),
         complete: JOURNAL_START,
     };
 
     while let Some(contents) = complete_batch(&bytes[journal.complete..]) {
         let batch: Batch = from_bytes(contents)?;
         check_owner(batch.owner)?;
-        journal.edits.extend(batch.edits);
-        journal.owner = batch.owner.or(journal.owner);
+        check_components(&batch.components)?;
+        journal.batch.add(batch);
         journal.complete += BATCH_START + contents.len();
     }
 
@@ -346,6 +426,7 @@ pub(super) mod tests {
     use nice_voxels_world::{EditOp, EditShape, MAX_ID_BYTES, MaterialRegistry, Voxel, replay};
 
     use super::*;
+    use crate::save::components::tests::Furnace;
 
     /// Adds the base blocks and terrain.
     pub fn base(app: &mut App) {
@@ -391,8 +472,26 @@ pub(super) mod tests {
     pub fn batch(range: std::ops::Range<i32>) -> Batch {
         Batch {
             owner: (range.start % 2 == 0).then(|| pose(range.start.into())),
+            components: furnaces(range.start, |i| (i % 3 > 0).then(|| furnace(i))),
             edits: range.map(edit).collect(),
         }
+    }
+
+    fn furnace(i: i32) -> Vec<u8> {
+        to_bytes(&Furnace {
+            ore: Voxel::from_number(1 + (i % 8) as u16),
+            amount: i as u32,
+        })
+    }
+
+    /// What's stored for five entities, which `value` makes from different numbers.
+    fn furnaces<V>(start: i32, value: fn(i32) -> V) -> BTreeMap<String, ComponentValues<V>> {
+        let values = (0..5).map(|i| (SavedEntity(i as u64), value(start + i)));
+        let stored = ComponentValues {
+            version: 2,
+            values: values.collect(),
+        };
+        BTreeMap::from([("my_mod:furnace".into(), stored)])
     }
 
     pub fn save() -> Save {
@@ -413,6 +512,7 @@ pub(super) mod tests {
             materials: registry().materials().ids(),
             chunks,
             owner: Some(pose(1.0)),
+            components: furnaces(0, furnace),
         }
     }
 
@@ -429,7 +529,7 @@ pub(super) mod tests {
         ]
         .concat();
         let sums = [write_save(&save), journal].map(|bytes| CRC.checksum(&bytes));
-        assert_eq!((VERSION, sums), (3, [2_990_175_930, 3_578_595_485]));
+        assert_eq!((VERSION, sums), (4, [2_751_609_449, 223_610_920]));
     }
 
     #[test]
@@ -494,6 +594,11 @@ pub(super) mod tests {
             |s: &mut Save| s.header.generator = "\u{1b}[2J".into(),
             |s: &mut Save| s.header.name = "x".repeat(MAX_NAME + 1),
             |s: &mut Save| s.owner = Some(pose(f64::INFINITY)),
+            |s: &mut Save| _ = s.components.insert("\u{1b}[2J".into(), Default::default()),
+            |s: &mut Save| {
+                let furnaces = s.components.get_mut("my_mod:furnace").unwrap();
+                furnaces.values.insert(SavedEntity(u64::MAX), vec![]);
+            },
         ] {
             let mut bad = save();
             change(&mut bad);
@@ -534,18 +639,18 @@ pub(super) mod tests {
                     continue;
                 }
                 let read = read_journal(&left).unwrap();
-                assert_eq!(read.edits.len(), counts[whole], "cut at {cut}");
+                assert_eq!(read.batch.edits.len(), counts[whole], "cut at {cut}");
                 assert_eq!(read.complete, ends[whole]);
             }
             let read = read_journal(&bytes[..cut]).unwrap();
             assert_eq!(
-                read.edits,
+                read.batch.edits,
                 (0..counts[whole])
                     .map(|i| edit(i as i32))
                     .collect::<Vec<_>>()
             );
         }
-        assert_eq!(read_journal(&bytes).unwrap().owner, Some(pose(10.0)));
+        assert_eq!(read_journal(&bytes).unwrap().batch.owner, Some(pose(10.0)));
         assert!((0..ends[0]).all(|cut| read_journal(&bytes[..cut]).is_err()));
     }
 
@@ -561,7 +666,7 @@ pub(super) mod tests {
         for i in ends[2]..bytes.len() {
             let mut changed = bytes.clone();
             changed[i] ^= 0x10;
-            assert_eq!(read_journal(&changed).unwrap().edits.len(), 10);
+            assert_eq!(read_journal(&changed).unwrap().batch.edits.len(), 10);
         }
         // Two damaged batches at the end aren't one that wasn't finished.
         let mut changed = bytes;
@@ -578,11 +683,14 @@ pub(super) mod tests {
         };
         let batch = Batch {
             edits: vec![far],
-            owner: None,
+            ..Batch::default()
         };
         let bytes = [start_journal(Uuid::from_u128(1)), write_batch(&batch)].concat();
         assert!(matches!(
-            check_edits(&read_journal(&bytes).unwrap().edits, registry().materials()),
+            check_edits(
+                &read_journal(&bytes).unwrap().batch.edits,
+                registry().materials()
+            ),
             Err(SaveError::Damaged(_))
         ));
     }
@@ -596,7 +704,7 @@ pub(super) mod tests {
             registry.register(material).unwrap();
         }
         let bytes = [start_journal(Uuid::from_u128(1)), write_batch(&batch(0..8))].concat();
-        let read = read_journal(&bytes).unwrap();
+        let read = read_journal(&bytes).unwrap().batch;
         assert_eq!(read.edits.len(), 8);
         check_edits(&read.edits, &registry).unwrap();
         let unknown = MaterialRegistry::default();

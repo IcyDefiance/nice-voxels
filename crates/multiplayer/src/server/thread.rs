@@ -114,11 +114,14 @@ impl ServerThread {
             )),
             Some(Err(_)) => {
                 let mut error = "The server crashed.".to_string();
-                // Its thread still saved the world when dropping it.
+                // Its thread still wrote what it had started to save. The rest may be half done.
                 let problem = self.started.as_ref().and_then(|s| s.problem.as_ref());
                 if let Some(problem) = problem {
                     error += " ";
-                    error += problem.get().as_deref().unwrap_or("The world was saved.");
+                    error += problem
+                        .get()
+                        .as_deref()
+                        .unwrap_or("The world was saved, except for about the last second.");
                 }
                 Err(error)
             }

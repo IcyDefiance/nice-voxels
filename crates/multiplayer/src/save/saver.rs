@@ -2,12 +2,12 @@
 
 use super::{
     SaveError,
+    components::SavedTypes,
     files::{self, Loaded, WorldFiles},
     format::Batch,
 };
-use crate::protocol::PlayerPose;
 use bevy::log::error;
-use nice_voxels_world::{EditCommand, Registry};
+use nice_voxels_world::Registry;
 use std::{
     path::Path,
     sync::{
@@ -18,27 +18,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// How long edits are gathered before they are written together: about what a crash can lose.
-const GATHER: Duration = Duration::from_secs(1);
 /// How long to wait before trying again after writing failed.
 const RETRY: Duration = Duration::from_secs(5);
 /// The same for merging, which takes more work. The journal is safe in the meantime.
 const RETRY_MERGE: Duration = Duration::from_secs(60);
-
-/// Something to save.
-enum Job {
-    Edit(EditCommand),
-    Owner(PlayerPose),
-}
-
-impl Job {
-    fn add_to(self, batch: &mut Batch) {
-        match self {
-            Job::Edit(command) => batch.edits.push(command),
-            Job::Owner(pose) => batch.owner = Some(pose),
-        }
-    }
-}
 
 /// What doesn't work at the moment, in words for the player.
 #[derive(Default)]
@@ -89,49 +72,44 @@ fn replace_and_log(current: &mut Option<String>, new: Option<String>) {
 
 /// Saves a world in the background. Dropping it writes what's left, and waits for that.
 pub struct Saver {
-    jobs: Option<Sender<Job>>,
+    batches: Option<Sender<Batch>>,
     thread: Option<JoinHandle<Result<(), String>>>,
     problem: Problem,
 }
 
 impl Saver {
     /// Loads the world in `folder`, and starts saving what happens to it.
-    pub fn open(folder: &Path, registry: &Arc<Registry>) -> Result<(Self, Loaded), SaveError> {
-        let (files, loaded) = files::open(folder, registry)?;
+    pub fn open(
+        folder: &Path,
+        registry: &Registry,
+        types: &SavedTypes,
+    ) -> Result<(Self, Loaded), SaveError> {
+        let (files, loaded) = files::open(folder, registry, types)?;
         Ok((Self::start(files)?, loaded))
     }
 
     fn start(files: WorldFiles) -> Result<Self, SaveError> {
-        let (sender, jobs) = mpsc::channel();
+        let (sender, batches) = mpsc::channel();
         let problem = Problem::default();
         let thread = std::thread::Builder::new().name("saver".into()).spawn({
             let problem = problem.clone();
-            move || save_all(files, &jobs, &problem)
+            move || save_all(files, &batches, &problem)
         });
         let thread = thread.map_err(|error| SaveError::Io {
             doing: "Starting to save".into(),
             error,
         })?;
         Ok(Self {
-            jobs: Some(sender),
+            batches: Some(sender),
             thread: Some(thread),
             problem,
         })
     }
 
-    /// Saves an edit that was just applied. Doesn't wait.
-    pub fn edit(&self, command: EditCommand) {
-        self.send(Job::Edit(command));
-    }
-
-    /// Saves where the world's owner is. Doesn't wait.
-    pub fn owner(&self, pose: PlayerPose) {
-        self.send(Job::Owner(pose));
-    }
-
-    fn send(&self, job: Job) {
-        if let Some(jobs) = &self.jobs
-            && jobs.send(job).is_err()
+    /// Saves what happened. Doesn't wait. After a crash, either all of it is there or nothing.
+    pub fn save(&self, batch: Batch) {
+        if let Some(batches) = &self.batches
+            && batches.send(batch).is_err()
         {
             self.problem
                 .set_writing(Some("the saving thread crashed".into()));
@@ -148,7 +126,7 @@ impl Saver {
     }
 
     fn stop(&mut self) -> Result<(), String> {
-        self.jobs = None;
+        self.batches = None;
         match self.thread.take().map(JoinHandle::join) {
             Some(Ok(result)) => result,
             Some(Err(_)) => Err("the saving thread crashed".into()),
@@ -165,8 +143,12 @@ impl Drop for Saver {
     }
 }
 
-/// Saves until the sender of `jobs` is dropped and everything is written.
-fn save_all(mut files: WorldFiles, jobs: &Receiver<Job>, problem: &Problem) -> Result<(), String> {
+/// Saves until the sender of `batches` is dropped and everything is written.
+fn save_all(
+    mut files: WorldFiles,
+    batches: &Receiver<Batch>,
+    problem: &Problem,
+) -> Result<(), String> {
     let mut retry_merge = Instant::now();
     loop {
         let retry_in = retry_merge.saturating_duration_since(Instant::now());
@@ -180,56 +162,47 @@ fn save_all(mut files: WorldFiles, jobs: &Receiver<Job>, problem: &Problem) -> R
             continue;
         }
 
-        // The merge may be due long after the last edit.
-        let first = match merge_in {
-            Some(wait) => jobs.recv_timeout(wait),
-            None => jobs.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        // The merge may be due long after the last batch.
+        let next = match merge_in {
+            Some(wait) => batches.recv_timeout(wait),
+            None => batches.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };
 
-        match first {
-            Ok(job) => write_soon(&mut files, jobs, job, problem)?,
+        match next {
+            Ok(batch) => write(&mut files, batches, batch, problem)?,
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return Ok(()),
         }
     }
 }
 
-/// Gathers what happens for a moment, starting with `first`, then writes it. Keeps trying until it
-/// works, or fails if there's no more time because the server is stopping.
-fn write_soon(
+/// Writes a batch. Keeps trying until it works, together with what happens in the meantime. Fails if
+/// there's no more time because the server is stopping.
+fn write(
     files: &mut WorldFiles,
-    jobs: &Receiver<Job>,
-    first: Job,
+    batches: &Receiver<Batch>,
+    mut batch: Batch,
     problem: &Problem,
 ) -> Result<(), String> {
-    let mut batch = Batch::default();
-    first.add_to(&mut batch);
+    let mut stopping = false;
+    while let Err(error) = files.write(&batch) {
+        problem.set_writing(Some(error.to_string()));
+        if stopping {
+            return Err(error.to_string());
+        }
 
-    let mut wait = GATHER;
-    loop {
-        let until = Instant::now() + wait;
-        let stopping = loop {
-            match jobs.recv_timeout(until.saturating_duration_since(Instant::now())) {
-                Ok(job) => job.add_to(&mut batch),
+        let until = Instant::now() + RETRY;
+        stopping = loop {
+            match batches.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                Ok(later) => batch.add(later),
                 Err(RecvTimeoutError::Timeout) => break false,
                 Err(RecvTimeoutError::Disconnected) => break true,
             }
         };
-
-        match files.write(&batch) {
-            Ok(()) => {
-                problem.set_writing(None);
-                return Ok(());
-            }
-            Err(error) => {
-                problem.set_writing(Some(error.to_string()));
-                if stopping {
-                    return Err(error.to_string());
-                }
-            }
-        }
-        wait = RETRY;
     }
+
+    problem.set_writing(None);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -239,10 +212,11 @@ mod tests {
     use super::*;
     use crate::save::{
         backups,
+        components::tests::types,
         files::SAVE,
         format::{
             self,
-            tests::{edit, registry},
+            tests::{batch, edit, registry},
         },
         worlds::Worlds,
     };
@@ -272,18 +246,18 @@ mod tests {
         fs::write(folder.join(SAVE), format::write_save(&save)).unwrap();
         fs::write(folder.join(backups::FOLDER), "in the way").unwrap();
 
-        let (saver, _) = Saver::open(&folder, &registry()).unwrap();
+        let (saver, _) = Saver::open(&folder, &registry(), &types()).unwrap();
         let problem = saver.problem();
-        saver.edit(edit(0));
+        saver.save(batch(0..1));
         let merging = wait_for(&problem, |p| p.is_some()).unwrap();
         assert!(merging.starts_with("Your changes are saved"), "{merging}");
 
-        saver.edit(edit(1));
+        saver.save(batch(1..2));
         saver.finish().unwrap();
         assert_eq!(problem.get(), Some(merging));
 
         fs::remove_file(folder.join(backups::FOLDER)).unwrap();
-        let (_saver, loaded) = Saver::open(&folder, &registry()).unwrap();
+        let (_saver, loaded) = Saver::open(&folder, &registry(), &types()).unwrap();
         for edit in [edit(0), edit(1)] {
             assert!(loaded.world.apply(&edit).is_empty(), "it was saved");
         }

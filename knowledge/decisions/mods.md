@@ -5,7 +5,7 @@ description: "Bevy plugins register materials and terrain generators under perma
 tags: [modding, materials, terrain, saving, multiplayer]
 generated:
   by: claude-code/claude-opus-5-6
-  at: "2027-01-01T20:29:22Z"
+  at: "2027-01-01T21:07:41Z"
 ---
 
 # Status
@@ -27,7 +27,7 @@ The rest was proposed in this page, and merged with those pull requests.
 
 * A plugin registers each material with a permanent text id such as `my_mod:copper_ore`, a display name, a colour, and whether players can place it.
 * Voxels stay 16 bits, in a type of their own, `Voxel`, so a plain number can't be used as a material by accident. **A material's number is its place in the registry,** so it follows from the plugins and their order. 0 is air, and 1 is [Missing](#missing-materials).
-* A save has the list of ids that its numbers stood for. If that differs from the registry when the world is opened, [every number in it is changed](/tech/saving.md#changed-materials).
+* A save has the list of ids that its numbers stood for. If that differs from the registry when the world is opened, [every number in it is changed](/tech/saving.md#changed-mods).
 * An id is `mod:name`, in lower-case letters, digits and `_`, at most 64 bytes. There can be at most 16,383 materials. Their numbers take two bytes in a message, and with three, the changes in a single chunk might not fit in one.
 
 **Mods refer to each other's materials with constants,** such as `blocks::STONE`, and depend on each other's crates for that. Decided by the maintainer on 2026-12-31, so that a typo doesn't compile. Before, they typed the ids, and a mistake showed at startup. `MaterialId` is a type of its own that checks its form when compiling. Saves still hold text, and a mod's plugin can still be missing from the game, so the check at startup stays.
@@ -94,7 +94,19 @@ A plugin says `app.rename_material("my_mod:old", NEW)`. When a world is opened, 
 * **Both ids may be in the list,** if the world was played with both materials. They become one.
 * Renames can follow each other, as in a to b to c. A circle, a new id that isn't registered, or an old id that still is stops the program at startup.
 * Everything saved later, such as items and machines, should refer to materials by number too, and be renumbered in the same step. Then one rename covers all of it.
-* A mod that saves data of its own will need numbered migrations for that data. That can wait until one does.
+* What mods save has [versions](#data-of-mods) instead, as its id never changes.
+
+# Data of mods
+
+Decided by the maintainer on 2027-01-01, for [issue 58](https://github.com/IcyDefiance/nice-voxels/issues/58). [Writing a mod](/tech/writing-a-mod.md#saving) explains how to use it.
+
+* **Mods save components,** as they already keep their things on entities to replicate them. Each kind has its own id, so there's no section for a mod as a whole.
+* **Saving and replicating are separate.** A component can do both, either or neither.
+* **The data of a removed mod is deleted,** after a copy of the world is made, like its materials. If it were kept, its material numbers would go out of date.
+* **An id never changes, and the format has a version number.** Giving a new format a new id would need no versions, and work like renaming a material. But ids may be used elsewhere later, such as in scripts that players write for something like command blocks, and those would break.
+* **Each old version is converted straight to the current one,** by one function. Steps from each version to the next would need every old type to stay complete, and a mod can still do that inside its function.
+* **Each component lists its material numbers,** in a function that has no default, so it can't be forgotten. Finding them automatically would take a wrapper around all of serde, or Bevy's reflection on every type.
+* **References to entities can't be saved yet.** Mods use positions or ids of their own, as in messages. It can be added later without changing what's there.
 
 # Multiplayer
 

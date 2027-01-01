@@ -7,8 +7,8 @@ use nice_voxels_modding::{Material, MaterialId, RegisterExt, registered_by};
 use nice_voxels_world::{MAX_MATERIALS, MISSING};
 use std::collections::HashSet;
 
-/// The folders with originals of worlds whose materials changed.
-fn originals(folder: &Path) -> Vec<PathBuf> {
+/// The folders with originals of worlds that were adapted to other mods.
+pub fn originals(folder: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(folder.join(backups::FOLDER)) else {
         return Vec::new();
     };
@@ -86,7 +86,7 @@ fn mods_can_come_and_go() {
     // The mod is added. The new numbers are on the disk before anything is played.
     let with_ore = with_ore();
     let ore = with_ore.materials().number(ORE).unwrap();
-    let (mut files, loaded) = files::open(&folder, &with_ore).unwrap();
+    let (mut files, loaded) = files::open(&folder, &with_ore, &types()).unwrap();
     assert_eq!(loaded.notice, None);
     assert_same_materials((&loaded.world, &with_ore), (&played(&edits), &registry()));
     assert_eq!(materials_on_disk(&folder), with_ore.materials().ids());
@@ -119,7 +119,7 @@ fn mods_can_come_and_go() {
     drop(files);
 
     // The mod is back, but the ore isn't. The rest is as it was.
-    let (_files, loaded) = files::open(&folder, &with_ore).unwrap();
+    let (_files, loaded) = files::open(&folder, &with_ore, &types()).unwrap();
     assert_eq!(
         [60, 61].map(|y| loaded.world.voxel(0, at(y))),
         [AIR, MISSING]
@@ -148,21 +148,21 @@ fn renumbering_can_stop_at_every_step() {
     // The original can't be kept, or the new save can't be written, so nothing changes.
     let _ = fs::remove_dir_all(folder.join(backups::FOLDER));
     fs::write(folder.join(backups::FOLDER), "in the way").unwrap();
-    let result = files::open(&folder, &with_ore);
+    let result = files::open(&folder, &with_ore, &types());
     assert!(matches!(result, Err(SaveError::Io { .. })));
     fs::remove_file(folder.join(backups::FOLDER)).unwrap();
     assert_eq!(contents(&folder), before);
 
     fs::create_dir(folder.join("world.save.tmp")).unwrap();
-    let result = files::open(&folder, &with_ore);
+    let result = files::open(&folder, &with_ore, &types());
     assert!(matches!(result, Err(SaveError::Io { .. })));
     fs::remove_dir(folder.join("world.save.tmp")).unwrap();
     assert_eq!(contents(&folder), before);
 
     // The new save is there, but the journal is still the old one.
-    files::open(&folder, &with_ore).unwrap();
+    files::open(&folder, &with_ore, &types()).unwrap();
     fs::write(folder.join(JOURNAL), journal).unwrap();
-    let (_files, loaded) = files::open(&folder, &with_ore).unwrap();
+    let (_files, loaded) = files::open(&folder, &with_ore, &types()).unwrap();
     assert!(loaded.notice.unwrap().contains("nothing is missing"));
     assert_same_materials((&loaded.world, &with_ore), (&played(&edits), &registry()));
 }
@@ -199,14 +199,14 @@ fn renamed_materials_stay() {
         let (_temp, folder) = create();
         let mut places = Vec::new();
         for (x, id) in (0..).zip(ids.iter().copied()) {
-            let (mut files, _) = files::open(&folder, &before).unwrap();
+            let (mut files, _) = files::open(&folder, &before, &types()).unwrap();
             let old = before.materials().number(id).unwrap();
             assert_ne!(old, number);
             places.extend(place_in_both(&mut files, old, x));
         }
         let kept = originals(&folder).len();
         for _ in 0..2 {
-            let (_files, loaded) = files::open(&folder, &renamed).unwrap();
+            let (_files, loaded) = files::open(&folder, &renamed, &types()).unwrap();
             assert_eq!(loaded.notice, None);
             assert!(places.iter().all(|at| loaded.world.voxel(0, *at) == number));
             assert_eq!(materials_on_disk(&folder), renamed.materials().ids());
@@ -220,7 +220,7 @@ fn renamed_materials_stay() {
 fn a_backup_from_before_a_mod_can_be_restored() {
     let (_temp, folder) = create();
     let old_save = fs::read(folder.join(SAVE)).unwrap();
-    let (mut files, _) = files::open(&folder, &with_ore()).unwrap();
+    let (mut files, _) = files::open(&folder, &with_ore(), &types()).unwrap();
     write(
         &mut files,
         &[EditCommand {

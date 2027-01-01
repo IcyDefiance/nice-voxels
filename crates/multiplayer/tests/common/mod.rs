@@ -24,6 +24,7 @@ use nice_voxels_multiplayer::{
     movement::PredictedPlayer,
     protocol::PlayerPose,
     save::{
+        components::SavedTypes,
         files::{self, Loaded, WorldFiles},
         worlds::Worlds,
     },
@@ -418,5 +419,5 @@ pub fn load(folder: &Path) -> EditedWorld {
 /// Opens the files of the world in `folder`, which no server may be using.
 #[track_caller]
 pub fn open_files(folder: &Path) -> (WorldFiles, Loaded) {
-    files::open(folder, &registry()).unwrap()
+    files::open(folder, &registry(), &SavedTypes::default()).unwrap()
 }

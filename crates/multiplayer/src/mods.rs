@@ -49,6 +49,9 @@
 //! playing. But don't read messages in such a system: they can arrive while the world is still
 //! loading, and Bevy drops what nobody reads within two updates.
 //!
+//! Nothing of this is saved. To keep components when the server stops, see
+//! [`save::components`](crate::save::components).
+//!
 //! # Component or message?
 //!
 //! | What to send | Example | Use |

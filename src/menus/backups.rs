@@ -99,7 +99,7 @@ fn backup_row(backup: Backup, problem: Option<SaveError>) -> impl Scene {
 fn why(backup: &Backup) -> Option<&'static str> {
     match backup.reason {
         Reason::HalfHour => None,
-        Reason::MaterialsChanged => Some("Before the game's materials changed"),
+        Reason::ModsChanged => Some("Before the game's mods changed"),
         Reason::Restoring => Some("Before restoring a backup"),
     }
 }

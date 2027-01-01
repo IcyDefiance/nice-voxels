@@ -16,10 +16,16 @@ use std::{
 use bevy::prelude::*;
 use common::*;
 use nice_voxels_multiplayer::{
-    save::{files::WorldFiles, format::Batch, worlds::Worlds},
+    save::{
+        components::{SaveExt, SavedComponent},
+        files::WorldFiles,
+        format::Batch,
+        worlds::Worlds,
+    },
     server::{self, ServerConfig, ServerWorld},
 };
-use nice_voxels_world::{EditCommand, VOXEL_SIZE_F32};
+use nice_voxels_world::{EditCommand, VOXEL_SIZE_F32, Voxel};
+use serde::{Deserialize, Serialize};
 
 /// Updates to time for each case, at 60 a second.
 const UPDATES: u32 = 600;
@@ -37,6 +43,60 @@ fn main() {
         large = Some(measure_files(&worlds, edits, spread));
     }
     measure_server(&large.unwrap());
+    measure_machines(&worlds);
+}
+
+/// About what a simple machine would save.
+#[derive(Component, Serialize, Deserialize)]
+struct Machine {
+    at: IVec3,
+    ore: Voxel,
+    amount: u32,
+    progress: f32,
+}
+
+impl SavedComponent for Machine {
+    const ID: &str = "measure:machine";
+
+    fn materials(&mut self) -> Vec<&mut Voxel> {
+        vec![&mut self.ore]
+    }
+}
+
+/// Times a server's updates with machines that all change in every update.
+fn measure_machines(worlds: &Worlds) {
+    fn machines(app: &mut App) {
+        mods(app);
+        app.register_saved::<Machine>()
+            .add_systems(Update, |mut machines: Query<&mut Machine>| {
+                for mut machine in &mut machines {
+                    machine.progress += 0.01;
+                }
+            });
+    }
+
+    const COUNT: i32 = 10_000;
+    println!("The same with {COUNT} machines that always change:");
+    let folder = worlds.create("Machines", SEED, RELIEF).unwrap();
+    for (case, saved_world) in [("not saved", None), ("saved", Some(folder.clone()))] {
+        let config = ServerConfig {
+            mods: machines,
+            saved_world,
+            ..config()
+        };
+        let mut server = server::build(&config, []).unwrap();
+        server.world_mut().spawn_batch((0..COUNT).map(|i| Machine {
+            at: ivec3(i, 100, -i),
+            ore: WOOD,
+            amount: 64,
+            progress: 0.0,
+        }));
+        measure_updates(case, server);
+    }
+
+    let journal = std::fs::metadata(folder.join("world.journal")).unwrap();
+    let per_second = journal.len() as f64 / f64::from(UPDATES / 60);
+    println!("  journal: {:.0} KiB a second", per_second / 1024.0);
 }
 
 fn random_edits(count: usize, spread: i32) -> Vec<EditCommand> {
@@ -51,7 +111,7 @@ fn write(files: &mut WorldFiles, edits: &[EditCommand], at_once: usize) {
     for edits in edits.chunks(at_once) {
         let batch = Batch {
             edits: edits.to_vec(),
-            owner: None,
+            ..Batch::default()
         };
         files.write(&batch).unwrap();
     }
