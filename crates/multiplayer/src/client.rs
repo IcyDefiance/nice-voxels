@@ -171,15 +171,7 @@ pub fn connect(world: &mut World, to: ConnectTo) {
     };
 
     let registry = world.resource::<Registered>().0.clone();
-    world.insert_resource(Session {
-        stage,
-        heard: Instant::now(),
-        goodbye: None,
-        batches: 0,
-        next_edit: 0,
-        player: PlayerId(0),
-        registry,
-    });
+    world.insert_resource(Session::new(stage, registry));
 }
 
 /// Leaves the server, or stops trying to connect. Doesn't send [`SessionEnded`].

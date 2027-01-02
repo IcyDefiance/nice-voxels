@@ -9,7 +9,7 @@ use crate::{
     },
 };
 use bevy::{platform::time::Instant, prelude::*, tasks::Task};
-use nice_voxels_world::Registry;
+use nice_voxels_world::{EditCommand, Registry};
 use std::{net::SocketAddr, sync::Arc};
 use thiserror::Error;
 
@@ -32,9 +32,9 @@ pub(super) struct Session {
     /// Why the server says it's over.
     pub goodbye: Option<Goodbye>,
     /// Messages of chunks received while joining.
-    pub batches: u32,
+    batches: u32,
     /// The number of the next edit the server should send.
-    pub next_edit: u64,
+    next_edit: u64,
     pub player: PlayerId,
     pub registry: Arc<Registry>,
 }
@@ -57,6 +57,18 @@ impl From<&'static str> for Problem {
 }
 
 impl Session {
+    pub fn new(stage: Stage, registry: Arc<Registry>) -> Self {
+        Self {
+            stage,
+            heard: Instant::now(),
+            goodbye: None,
+            batches: 0,
+            next_edit: 0,
+            player: PlayerId(0),
+            registry,
+        }
+    }
+
     /// Handles a message, or says what's wrong with it.
     pub fn receive(
         &mut self,
@@ -70,66 +82,13 @@ impl Session {
             number, command, ..
         } = &message
         {
-            if *number != self.next_edit {
-                return Err("an edit from the server went missing".into());
-            }
-            // Only a bad server gets to the highest number.
-            self.next_edit = self.next_edit.wrapping_add(1);
-            command
-                .validate(self.registry.materials())
-                .map_err(|_| "the server sent an impossible edit")?;
+            self.check_edit(*number, command)?;
         }
+
         match (&mut self.stage, message) {
-            (
-                Stage::Connecting,
-                WorldMessage::Start(WorldStart {
-                    player,
-                    seed,
-                    relief,
-                    generator,
-                    fingerprint,
-                    materials,
-                    start,
-                    flying,
-                    chunks,
-                    next_edit,
-                }),
-            ) => {
-                let generator = self.registry.generator(&generator);
-                let generator = generator
-                    .filter(|generator| generator.fingerprint() == fingerprint)
-                    .filter(|_| self.registry.materials().fingerprint() == materials)
-                    .ok_or(Problem::DifferentVersion)?;
-
-                if !(0.0..=MAX_RELIEF).contains(&relief)
-                    || chunks as usize > MAX_EDITED_CHUNKS
-                    || !start.is_valid()
-                {
-                    return Err("the server's world isn't valid".into());
-                }
-
-                self.player = player;
-                self.next_edit = next_edit;
-
-                let settings = WorldSettings {
-                    seed,
-                    relief,
-                    start,
-                    flying,
-                };
-                let join = Join::new(settings, generator.clone(), chunks as usize);
-                self.stage = Stage::Joining(join);
-            }
+            (Stage::Connecting, WorldMessage::Start(start)) => self.start_joining(start)?,
             (Stage::Joining(join), WorldMessage::Chunks(chunks)) => {
-                let materials = self.registry.materials();
-                if chunks
-                    .iter()
-                    .any(|(_, diff)| diff.validate(materials).is_err())
-                {
-                    return Err("the server sent an impossible chunk".into());
-                }
-
-                join.add_chunks(chunks)?;
+                join.add_chunks(chunks, self.registry.materials())?;
                 self.batches += 1;
                 progress.write(JoinProgress {
                     batches: self.batches,
@@ -167,6 +126,49 @@ impl Session {
             }
             _ => return Err(UNEXPECTED.into()),
         }
+        Ok(())
+    }
+
+    /// Checks that no edit is missing before this one, and that it's possible.
+    fn check_edit(&mut self, number: u64, command: &EditCommand) -> Result<(), Problem> {
+        if number != self.next_edit {
+            return Err("an edit from the server went missing".into());
+        }
+        // Only a bad server gets to the highest number.
+        self.next_edit = self.next_edit.wrapping_add(1);
+
+        command
+            .validate(self.registry.materials())
+            .map_err(|_| "the server sent an impossible edit")?;
+        Ok(())
+    }
+
+    /// Gets ready for the world's chunks, if the server has the same mods and its world is valid.
+    fn start_joining(&mut self, start: WorldStart) -> Result<(), Problem> {
+        let generator = self.registry.generator(&start.generator);
+        let generator = generator
+            .filter(|generator| generator.fingerprint() == start.fingerprint)
+            .filter(|_| self.registry.materials().fingerprint() == start.materials)
+            .ok_or(Problem::DifferentVersion)?;
+
+        let chunks = start.chunks as usize;
+        if !(0.0..=MAX_RELIEF).contains(&start.relief)
+            || chunks > MAX_EDITED_CHUNKS
+            || !start.start.is_valid()
+        {
+            return Err("the server's world isn't valid".into());
+        }
+
+        let settings = WorldSettings {
+            seed: start.seed,
+            relief: start.relief,
+            start: start.start,
+            flying: start.flying,
+        };
+        let join = Join::new(settings, generator.clone(), chunks);
+        self.stage = Stage::Joining(join);
+        self.player = start.player;
+        self.next_edit = start.next_edit;
         Ok(())
     }
 }
