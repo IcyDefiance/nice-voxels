@@ -5,6 +5,7 @@
 //! the world, and [`WorldChanged`] says what changed. [`SessionEnded`] says when it's over.
 
 mod joining;
+mod session;
 
 use crate::{
     link::{self, LocalEnd, client::ClientLink},
@@ -12,31 +13,30 @@ use crate::{
     movement::PredictedPlayer,
     prediction::PredictedWorld,
     protocol::{
-        self, ActionMessage, DEFAULT_PORT, Goodbye, Hello, JoinProgress, MAX_EDITED_CHUNKS,
-        MAX_RELIEF, Player, PlayerId, PlayerPose, WorldMessage,
+        self, ActionMessage, DEFAULT_PORT, Goodbye, Hello, JoinProgress, MAX_EDITED_CHUNKS, Player,
+        PlayerId, PlayerPose, WorldMessage,
     },
 };
 use bevy::{
     platform::time::Instant,
     prelude::*,
-    tasks::{IoTaskPool, Task, futures::check_ready},
+    tasks::{IoTaskPool, futures::check_ready},
 };
 use bevy_replicon::{
     prelude::*,
     shared::{protocol::ProtocolHash, server_entity_map::ServerEntityMap},
 };
-use joining::Join;
 use nice_voxels_modding::{Game, Registered};
 use nice_voxels_world::{
-    EditCommand, EditResult, EditedWorld, Registry,
+    EditCommand, EditResult, EditedWorld,
     player::{PlayerInput, feel::TICK_RATE},
 };
+use session::{Session, Stage};
 use std::{
     net::{IpAddr, SocketAddr, ToSocketAddrs},
     sync::Arc,
     time::Duration,
 };
-use thiserror::Error;
 
 /// How long the server may take to send anything new while joining.
 const JOIN_TIMEOUT: Duration = Duration::from_secs(20);
@@ -154,32 +154,6 @@ pub enum ConnectTo {
     Local(LocalEnd),
     /// A host name or IP address, with or without a port.
     Address(String),
-}
-
-/// How far the connection has come.
-enum Stage {
-    /// Looking up the server's address.
-    Resolving(Task<Result<SocketAddr, String>>),
-    /// Waiting for the server to accept.
-    Connecting,
-    Joining(Join),
-    Playing(PredictedWorld),
-}
-
-/// Being connected, or trying to be.
-#[derive(Resource)]
-struct Session {
-    stage: Stage,
-    /// When the server last sent something, or the session started.
-    heard: Instant,
-    /// Why the server says it's over.
-    goodbye: Option<Goodbye>,
-    /// Messages of chunks received while joining.
-    batches: u32,
-    /// The number of the next edit the server should send.
-    next_edit: u64,
-    player: PlayerId,
-    registry: Arc<Registry>,
 }
 
 /// Starts connecting, ending any connection there was.
@@ -307,138 +281,6 @@ fn receive_world(
             end_session(&mut commands, problem.to_string());
             return;
         }
-    }
-}
-
-/// Why a message from the server ends the session.
-#[derive(Debug, Error)]
-enum Problem {
-    /// The server has other mods, though it said nothing.
-    #[error("{}", Goodbye::DifferentVersion)]
-    DifferentVersion,
-    /// The server did something wrong.
-    #[error("Disconnected: {0}.")]
-    Server(&'static str),
-}
-
-impl From<&'static str> for Problem {
-    fn from(what: &'static str) -> Self {
-        Problem::Server(what)
-    }
-}
-
-impl Session {
-    /// Handles a message, or says what's wrong with it.
-    fn receive(
-        &mut self,
-        message: WorldMessage,
-        body: Option<&mut PredictedPlayer>,
-        progress: &mut MessageWriter<JoinProgress>,
-        changes: &mut MessageWriter<WorldChanged>,
-    ) -> Result<(), Problem> {
-        const UNEXPECTED: &str = "the server sent something unexpected";
-        if let WorldMessage::Edit {
-            number, command, ..
-        } = &message
-        {
-            if *number != self.next_edit {
-                return Err("an edit from the server went missing".into());
-            }
-            // Only a bad server gets to the highest number.
-            self.next_edit = self.next_edit.wrapping_add(1);
-            command
-                .validate(self.registry.materials())
-                .map_err(|_| "the server sent an impossible edit")?;
-        }
-        match (&mut self.stage, message) {
-            (
-                Stage::Connecting,
-                WorldMessage::Start {
-                    player,
-                    seed,
-                    relief,
-                    generator,
-                    fingerprint,
-                    materials,
-                    start,
-                    flying,
-                    chunks,
-                    next_edit,
-                },
-            ) => {
-                let generator = self.registry.generator(&generator);
-                let generator = generator
-                    .filter(|generator| generator.fingerprint() == fingerprint)
-                    .filter(|_| self.registry.materials().fingerprint() == materials)
-                    .ok_or(Problem::DifferentVersion)?;
-
-                if !(0.0..=MAX_RELIEF).contains(&relief)
-                    || chunks as usize > MAX_EDITED_CHUNKS
-                    || !start.is_valid()
-                {
-                    return Err("the server's world isn't valid".into());
-                }
-
-                self.player = player;
-                self.next_edit = next_edit;
-
-                let settings = WorldSettings {
-                    seed,
-                    relief,
-                    start,
-                    flying,
-                };
-                let join = Join::new(settings, generator.clone(), chunks as usize);
-                self.stage = Stage::Joining(join);
-            }
-            (Stage::Joining(join), WorldMessage::Chunks(chunks)) => {
-                let materials = self.registry.materials();
-                if chunks
-                    .iter()
-                    .any(|(_, diff)| diff.validate(materials).is_err())
-                {
-                    return Err("the server sent an impossible chunk".into());
-                }
-
-                join.add_chunks(chunks)?;
-                self.batches += 1;
-                progress.write(JoinProgress {
-                    batches: self.batches,
-                });
-            }
-            (Stage::Joining(join), WorldMessage::Edit { command, .. }) => join.add_edit(command)?,
-            (
-                Stage::Playing(world),
-                WorldMessage::Edit {
-                    by, id, command, ..
-                },
-            ) => {
-                if !world.world().has_room_for(&command, MAX_CLIENT_CHUNKS) {
-                    return Err("the server's world is too large".into());
-                }
-
-                let started = Instant::now();
-                let result = if by == self.player {
-                    world.confirm_own(id, command)
-                } else {
-                    world.apply_other(command)
-                };
-                report(changes, started, result);
-            }
-            (Stage::Playing(world), WorldMessage::EditRefused { id }) => {
-                debug!("The server refused edit {id}");
-                let started = Instant::now();
-                let result = world.refuse(id);
-                report(changes, started, result);
-            }
-            (Stage::Playing(world), WorldMessage::Correction { ticks, state }) => {
-                debug!("The server corrected the player's position");
-                let body = body.ok_or(UNEXPECTED)?;
-                body.correct(ticks, state, &**world.world())?;
-            }
-            _ => return Err(UNEXPECTED.into()),
-        }
-        Ok(())
     }
 }
 
