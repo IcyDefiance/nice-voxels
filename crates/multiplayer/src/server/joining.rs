@@ -214,18 +214,7 @@ pub(super) fn accept_hellos(
 
         messages.write(to_client(
             client,
-            WorldMessage::Start {
-                player: id,
-                seed: server.seed,
-                relief: server.relief,
-                generator: server.generator.clone(),
-                fingerprint: server.fingerprint,
-                materials: server.registry.materials().fingerprint(),
-                start,
-                flying: flying.0,
-                chunks: snapshot.len() as u32,
-                next_edit: server.next_edit,
-            },
+            WorldMessage::Start(server.describe(id, start, flying.0, snapshot.len())),
         ));
 
         let player = commands.spawn((Player(id), start, Replicated)).id();

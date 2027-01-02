@@ -1,12 +1,12 @@
 //! Collecting the world while joining, and building it.
 
-use std::sync::Arc;
-
+use super::{MAX_CLIENT_CHUNKS, WorldSettings};
 use bevy::tasks::{AsyncComputeTaskPool, Task, futures::check_ready};
 use nice_voxels_modding::Generator;
-use nice_voxels_world::{ChunkDiff, ChunkPos, EditCommand, EditedWorld, Registry};
-
-use super::{MAX_CLIENT_CHUNKS, WorldSettings};
+use nice_voxels_world::{
+    ChunkDiff, ChunkPos, EditCommand, EditedWorld, MaterialRegistry, Registry,
+};
+use std::sync::Arc;
 
 /// The most edits a client keeps while joining. With 16 players who all edit as fast as they may,
 /// that's 13 minutes of them.
@@ -42,8 +42,17 @@ impl Join {
         self.task.is_none()
     }
 
-    /// Adds chunks that have only known materials.
-    pub fn add_chunks(&mut self, chunks: Vec<(ChunkPos, ChunkDiff)>) -> Result<(), &'static str> {
+    /// Adds chunks, unless they have unknown materials or there are too many.
+    pub fn add_chunks(
+        &mut self,
+        chunks: Vec<(ChunkPos, ChunkDiff)>,
+        materials: &MaterialRegistry,
+    ) -> Result<(), &'static str> {
+        let is_bad = |(_, diff): &(ChunkPos, ChunkDiff)| diff.validate(materials).is_err();
+        if chunks.iter().any(is_bad) {
+            return Err("the server sent an impossible chunk");
+        }
+
         self.chunks.extend(chunks);
         if self.chunks.len() > self.expected || self.task.is_some() {
             return Err("the server sent too many chunks");
@@ -101,12 +110,11 @@ fn apply_all(world: EditedWorld, edits: &[EditCommand]) -> Result<EditedWorld, S
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::protocol::PlayerPose;
     use bevy::{math::ivec3, tasks::TaskPool};
     use nice_voxels_modding::{Game, ModdingPlugin, registered_by};
     use nice_voxels_world::{ChunkSource, EditOp, EditShape, Voxel};
-
-    use super::*;
-    use crate::protocol::PlayerPose;
 
     fn registry() -> Arc<Registry> {
         registered_by(|app| {

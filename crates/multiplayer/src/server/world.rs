@@ -2,7 +2,7 @@
 
 use super::ServerConfig;
 use crate::{
-    protocol::PlayerPose,
+    protocol::{PlayerId, PlayerPose, WorldStart},
     save::{
         SaveError, backups,
         components::{LoadedComponents, SavedTypes},
@@ -41,13 +41,13 @@ pub struct ServerWorld {
     pub world: Arc<EditedWorld>,
     /// Has the materials that the numbers in `world` stand for.
     pub registry: Arc<Registry>,
-    pub(super) seed: u64,
-    pub(super) relief: f32,
+    seed: u64,
+    relief: f32,
     /// The id and fingerprint of the generator that made the terrain.
-    pub(super) generator: String,
-    pub(super) fingerprint: u64,
+    generator: String,
+    fingerprint: u64,
     /// The number the next edit gets.
-    pub(super) next_edit: u64,
+    next_edit: u64,
     /// Where the player in this process is, or was when the world was last played.
     pub(super) owner: Option<PlayerPose>,
     saved_owner: Option<PlayerPose>,
@@ -104,6 +104,28 @@ impl ServerWorld {
             notice: loaded.notice,
         };
         Ok((server, loaded.components))
+    }
+
+    /// Describes the world to `player`, who joins it now and is sent this many edited `chunks`.
+    pub(super) fn describe(
+        &self,
+        player: PlayerId,
+        start: PlayerPose,
+        flying: bool,
+        chunks: usize,
+    ) -> WorldStart {
+        WorldStart {
+            player,
+            seed: self.seed,
+            relief: self.relief,
+            generator: self.generator.clone(),
+            fingerprint: self.fingerprint,
+            materials: self.registry.materials().fingerprint(),
+            start,
+            flying,
+            chunks: chunks as u32,
+            next_edit: self.next_edit,
+        }
     }
 
     /// Applies an edit, which is saved within about a second. Returns its number, or `None` if it
