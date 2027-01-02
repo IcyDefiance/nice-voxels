@@ -178,6 +178,30 @@ pub struct JoinProgress {
     pub batches: u32,
 }
 
+/// What a client needs to know when it joins a world.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WorldStart {
+    /// The client's own player.
+    pub player: PlayerId,
+    pub seed: u64,
+    pub relief: f32,
+    /// The id and [`fingerprint`](nice_voxels_world::Generator::fingerprint) of the world's
+    /// generator, as clients generate the terrain themselves.
+    pub generator: String,
+    pub fingerprint: u64,
+    /// The [`fingerprint`](nice_voxels_world::MaterialRegistry::fingerprint) of the server's
+    /// materials. The client must have the same, as voxels only hold their numbers.
+    pub materials: u64,
+    /// Where the player starts.
+    pub start: PlayerPose,
+    /// Whether players may fly.
+    pub flying: bool,
+    /// How many chunks follow in [`WorldMessage::Chunks`].
+    pub chunks: u32,
+    /// The number of the first [`WorldMessage::Edit`] that isn't already in the chunks.
+    pub next_edit: u64,
+}
+
 /// What the server says about the world, and about the client's own player.
 ///
 /// It's a single type because replicon gives each type a channel of its own, and only keeps the
@@ -185,27 +209,7 @@ pub struct JoinProgress {
 #[derive(Message, Clone, Debug, Serialize, Deserialize)]
 pub enum WorldMessage {
     /// Accepts a client. Its edits so far follow in `Chunks`.
-    Start {
-        /// The client's own player.
-        player: PlayerId,
-        seed: u64,
-        relief: f32,
-        /// The id and [`fingerprint`](nice_voxels_world::Generator::fingerprint) of the world's
-        /// generator, as clients generate the terrain themselves.
-        generator: String,
-        fingerprint: u64,
-        /// The [`fingerprint`](nice_voxels_world::MaterialRegistry::fingerprint) of the server's
-        /// materials. The client must have the same, as voxels only hold their numbers.
-        materials: u64,
-        /// Where the player starts.
-        start: PlayerPose,
-        /// Whether players may fly.
-        flying: bool,
-        /// How many chunks follow.
-        chunks: u32,
-        /// The number of the first `Edit` that isn't already in the chunks.
-        next_edit: u64,
-    },
+    Start(WorldStart),
     /// Some of the edited full-detail chunks. `Edit`s may come between them.
     Chunks(Vec<(ChunkPos, ChunkDiff)>),
     /// An edit was applied.

@@ -4,7 +4,9 @@ use super::{MAX_CLIENT_CHUNKS, WorldChanged, WorldSettings, joining::Join, repor
 use crate::{
     movement::PredictedPlayer,
     prediction::PredictedWorld,
-    protocol::{Goodbye, JoinProgress, MAX_EDITED_CHUNKS, MAX_RELIEF, PlayerId, WorldMessage},
+    protocol::{
+        Goodbye, JoinProgress, MAX_EDITED_CHUNKS, MAX_RELIEF, PlayerId, WorldMessage, WorldStart,
+    },
 };
 use bevy::{platform::time::Instant, prelude::*, tasks::Task};
 use nice_voxels_world::Registry;
@@ -80,7 +82,7 @@ impl Session {
         match (&mut self.stage, message) {
             (
                 Stage::Connecting,
-                WorldMessage::Start {
+                WorldMessage::Start(WorldStart {
                     player,
                     seed,
                     relief,
@@ -91,7 +93,7 @@ impl Session {
                     flying,
                     chunks,
                     next_edit,
-                },
+                }),
             ) => {
                 let generator = self.registry.generator(&generator);
                 let generator = generator

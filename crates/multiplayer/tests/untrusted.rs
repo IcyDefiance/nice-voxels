@@ -26,7 +26,7 @@ use nice_voxels_multiplayer::{
     link::{LocalEnd, local_link},
     protocol::{
         ActionMessage, Goodbye, Hello, JoinProgress, MAX_CLIENT_MESSAGE, MAX_EDITED_CHUNKS,
-        MAX_SERVER_MESSAGE, MoveMessage, PlayerId, PlayerPose, WorldMessage,
+        MAX_SERVER_MESSAGE, MoveMessage, PlayerId, PlayerPose, WorldMessage, WorldStart,
     },
     server::{self, EditLimits, ServerConfig, ServerWorld},
 };
@@ -541,45 +541,21 @@ fn record_replication() -> [Vec<Vec<u8>>; 2] {
     out
 }
 
-/// The start of a world, by default a valid one without any chunks.
-struct Start {
-    relief: f32,
-    generator: String,
-    fingerprint: u64,
-    materials: u64,
-    chunks: u32,
-    next_edit: u64,
-}
-
-impl Start {
-    fn message(self) -> WorldMessage {
-        WorldMessage::Start {
-            player: PlayerId(0),
-            seed: SEED,
-            relief: self.relief,
-            generator: self.generator,
-            fingerprint: self.fingerprint,
-            materials: self.materials,
-            start: PlayerPose::default(),
-            flying: true,
-            chunks: self.chunks,
-            next_edit: self.next_edit,
-        }
-    }
-}
-
-impl Default for Start {
-    fn default() -> Self {
-        let registry = registry();
-        let generator = registry.default_generator();
-        Self {
-            relief: RELIEF,
-            generator: generator.id().into(),
-            fingerprint: generator.fingerprint(),
-            materials: registry.materials().fingerprint(),
-            chunks: 0,
-            next_edit: 0,
-        }
+/// The start of a valid world without any chunks.
+fn start() -> WorldStart {
+    let registry = registry();
+    let generator = registry.default_generator();
+    WorldStart {
+        player: PlayerId(0),
+        seed: SEED,
+        relief: RELIEF,
+        generator: generator.id().into(),
+        fingerprint: generator.fingerprint(),
+        materials: registry.materials().fingerprint(),
+        start: PlayerPose::default(),
+        flying: true,
+        chunks: 0,
+        next_edit: 0,
     }
 }
 
@@ -604,11 +580,10 @@ fn some_chunk() -> WorldMessage {
 /// A client must survive a bad server too.
 #[test]
 fn nonsense_from_a_server_does_no_harm() {
-    let start = Start {
+    let start = WorldMessage::Start(WorldStart {
         chunks: 1,
-        ..default()
-    }
-    .message();
+        ..start()
+    });
     let chunk = some_chunk();
     let correction = WorldMessage::Correction {
         ticks: 0,
@@ -658,12 +633,11 @@ fn nonsense_from_a_server_does_no_harm() {
 #[test]
 fn impossible_messages_end_the_session() {
     let start = |relief, chunks| {
-        let start = Start {
+        WorldMessage::Start(WorldStart {
             relief,
             chunks,
-            ..default()
-        };
-        start.message()
+            ..start()
+        })
     };
     let unknown = Voxel::from_number(MAX_MATERIALS as u16);
     let diff = ChunkDiff::between(&Chunk::AIR, &Chunk::Uniform(unknown));
@@ -759,7 +733,7 @@ fn many_changes_at_once_are_all_confirmed() {
 fn a_server_cant_fill_the_memory_of_a_playing_client() {
     let (client, end) = local_link();
     let mut app = join_local(client);
-    let start = Start::default().message();
+    let start = WorldMessage::Start(start());
     send(&end, WORLD, &start);
     run_until("playing", &mut [&mut app], |apps| is_playing(apps[0]));
     let world = client_world(&app);
@@ -805,28 +779,18 @@ fn a_server_cant_fill_the_memory_of_a_playing_client() {
 
 #[test]
 fn other_terrain_or_materials_end_the_session() {
-    let Start {
-        fingerprint,
-        materials,
-        ..
-    } = default();
-    for start in [
-        Start {
-            fingerprint: fingerprint ^ 1,
-            ..default()
-        },
-        Start {
-            generator: "my_mod:islands".into(),
-            ..default()
-        },
-        Start {
-            materials: materials ^ 1,
-            ..default()
-        },
-    ] {
+    let changes: [fn(&mut WorldStart); 3] = [
+        |start| start.fingerprint ^= 1,
+        |start| start.generator = "my_mod:islands".into(),
+        |start| start.materials ^= 1,
+    ];
+    for change in changes {
+        let mut start = start();
+        change(&mut start);
+
         let (client, end) = local_link();
         let mut app = join_local(client);
-        send(&end, WORLD, &start.message());
+        send(&end, WORLD, &WorldMessage::Start(start));
         let reason = run_until_ended(&mut [&mut app]);
         assert_eq!(reason, Goodbye::DifferentVersion.to_string());
     }
@@ -837,11 +801,11 @@ fn other_terrain_or_materials_end_the_session() {
 fn the_highest_edit_number_does_no_harm() {
     let (client, end) = local_link();
     let mut app = join_local(client);
-    let start = Start {
+    let start = WorldStart {
         next_edit: u64::MAX,
-        ..default()
+        ..start()
     };
-    send(&end, WORLD, &start.message());
+    send(&end, WORLD, &WorldMessage::Start(start));
     for (number, x) in [(u64::MAX, 0), (0, 1)] {
         send(&end, WORLD, &edit_by_other(number, ivec3(x, 100, 0)));
     }
